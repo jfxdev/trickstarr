@@ -232,6 +232,8 @@ Every commit on `main` is released automatically once all gates pass and nothing
   or identity tokens. Other jobs may at most start workflows and write commit statuses.
 - The logic is in `scripts/release`: strict TypeScript, Node.js only. Test every change with the order of events it is about.
 - Images carry an SBOM and provenance, and the same commit gives the same image digest. Keep it that way.
+- The exact source code of the Debian and MPL packages is published next to each image, and before it
+  ([ADR 031](docs/adr/031-corresponding-source.md)).
 - `release/blockers.json` holds legal and other blockers. Remove an entry only with documented evidence.
 
 ## Definition of done
@@ -268,5 +270,5 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
   [022](docs/adr/022-plugin-lifecycle.md), [024](docs/adr/024-declarative-plugins.md), [026](docs/adr/026-plugin-recovery.md)
 - **API, sessions, diagnostics:** [018](docs/adr/018-http-api.md), [021](docs/adr/021-operator-sessions.md), [023](docs/adr/023-administrative-api.md), [025](docs/adr/025-provider-diagnostics.md)
 - **Web UI:** [020](docs/adr/020-web-ui.md)
-- **Deployment and operation:** [007](docs/adr/007-configuration-and-persistence.md), [012](docs/adr/012-container-distribution.md), [028](docs/adr/028-observability.md), [030](docs/adr/030-continuous-release.md)
+- **Deployment and operation:** [007](docs/adr/007-configuration-and-persistence.md), [012](docs/adr/012-container-distribution.md), [028](docs/adr/028-observability.md), [030](docs/adr/030-continuous-release.md), [031](docs/adr/031-corresponding-source.md)
 - **Name:** [029](docs/adr/029-project-name.md). Old spellings that remain there are intentional.
