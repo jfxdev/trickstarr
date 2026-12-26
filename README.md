@@ -41,11 +41,11 @@ You need Docker with Compose v2 on an `amd64` Linux machine.
 ```sh
 mkdir trickstarr && cd trickstarr
 curl -fsSLO https://raw.githubusercontent.com/jfxdev/trickstarr/main/docker/seccomp.json
+install -m 600 /dev/null .env
 cat > .env <<END
 TRICKSTARR_PASSWORD=$(openssl rand -base64 24)
 TRICKSTARR_API_KEY=$(openssl rand -hex 32)
 END
-chmod 600 .env
 ```
 
 **2. Save this as `compose.yaml`:**
@@ -70,6 +70,7 @@ services:
     cpus: 2
     pids_limit: 512
     stop_grace_period: 15s
+    logging: { driver: json-file, options: { max-size: 10m, max-file: '3' } }
 volumes:
   data:
 ```
