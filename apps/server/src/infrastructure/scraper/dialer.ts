@@ -19,9 +19,28 @@ export const systemNetworkIo: NetworkIo = Object.freeze({
 });
 
 export interface Dialer {
-  /** Opens a connection to port 443 of a declared host. */
+  /** Where every connection goes. */
+  readonly port: number;
+  /** Opens a connection to that port of a declared host. */
   dial(host: string, allowedHosts: readonly string[], signal: AbortSignal): Promise<Socket>;
 }
+
+/** What a dialer may connect to, besides that the host has to be a declared one. */
+export interface DestinationPolicy {
+  readonly port: number;
+  readonly acceptsHost: (host: string) => boolean;
+  readonly acceptsAddress: (address: string) => boolean;
+}
+
+/**
+ * For everything but a plugin registry that the operator has configured. The scraper has no other, so no
+ * provider and no page can use what is opened for a registry.
+ */
+export const PUBLIC_DESTINATIONS: DestinationPolicy = Object.freeze({
+  port: HTTPS_PORT,
+  acceptsHost: isExactHostname,
+  acceptsAddress: isPublicAddress,
+});
 
 /** Rejects as soon as the signal aborts, for work that cannot itself be cancelled. */
 export function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -55,20 +74,24 @@ function opened(socket: Socket, signal: AbortSignal): Promise<Socket> {
  * The only way out of the process. The name is resolved once, every answer is checked, and the
  * connection goes to a checked address, so a second lookup cannot redirect it (DNS rebinding).
  */
-export function createDialer(io: NetworkIo): Dialer {
+export function createDialer(
+  io: NetworkIo,
+  { port, acceptsHost, acceptsAddress }: DestinationPolicy = PUBLIC_DESTINATIONS,
+): Dialer {
   return {
+    port,
     dial: async (host, allowedHosts, signal) => {
-      if (!allowedHosts.includes(host) || !isExactHostname(host)) {
+      if (!allowedHosts.includes(host) || !acceptsHost(host)) {
         throw new PolicyViolation(`"${host}" is not an allowed host`);
       }
       const addresses = await abortable(io.lookup(host), signal);
-      if (!addresses.every(isPublicAddress)) {
-        throw new PolicyViolation(`"${host}" resolves to an address that is not public`);
+      if (!addresses.every(acceptsAddress)) {
+        throw new PolicyViolation(`"${host}" resolves to an address that is not allowed`);
       }
       let failure: unknown = new Error(`"${host}" has no address`);
       for (const address of addresses) {
         try {
-          return await opened(io.connect(address, HTTPS_PORT), signal);
+          return await opened(io.connect(address, port), signal);
         } catch (error) {
           if (signal.aborted) throw error;
           failure = error;

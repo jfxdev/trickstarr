@@ -128,7 +128,8 @@ const STATIC_LOADER = `${SRC}/infrastructure/static-provider-loader.ts`;
 const IMPORTER = `${SRC}/infrastructure/plugins/import-artifact.ts`;
 
 /**
- * Server modules that lead to a provider's code, and the only files that may import them (ADR 013).
+ * Server modules that lead to a provider's code (ADR 013) or into private networks (ADR 032), and the only files
+ * that may import them.
  * With `names`, only these exports are restricted; importing the module as a whole counts too,
  * because it would include them.
  */
@@ -161,6 +162,18 @@ const RESTRICTED = [
   { module: PLUGIN_LOADER, files: [ROOT, PUBLIC] },
   { module: STATIC_LOADER, files: [PUBLIC] },
   { module: IMPORTER, files: [PLUGIN_LOADER] },
+  // Opens private addresses, which nothing but a configured plugin registry may have (ADR 032).
+  {
+    module: `${SRC}/infrastructure/plugin-sources/registry-destination.ts`,
+    messageId: 'privateNetwork',
+    files: [`${SRC}/infrastructure/plugin-sources/artifact-sources.ts`],
+  },
+  {
+    module: `${SRC}/infrastructure/scraper/address-policy.ts`,
+    messageId: 'privateNetwork',
+    names: ['allowingPrivate'],
+    files: [`${SRC}/infrastructure/plugin-sources/registry-destination.ts`],
+  },
   // One admission policy, and no scheduler besides it and the one of the network governor.
   { module: CALLS, names: ['createProviderCalls'], files: [ROOT, PUBLIC] },
   {
@@ -200,6 +213,8 @@ export default {
       dynamic: 'The {{layer}} layer may not load modules dynamically.',
       execution:
         '"{{what}}" leads to provider code. Call providers through ProviderCalls (ADR 013).',
+      privateNetwork:
+        '"{{what}}" opens private addresses. Only the plugin registries may use it (ADR 032).',
     },
   },
   create(context) {
@@ -227,13 +242,13 @@ export default {
       if (!path.startsWith(`${SRC}/`)) return;
       const module = target(specifier);
       const taken = namesOf(node);
-      for (const { module: restricted, names, files } of RESTRICTED) {
+      for (const { module: restricted, names, files, messageId = 'execution' } of RESTRICTED) {
         if (module !== restricted || files.includes(path)) continue;
         if (names === undefined || taken === undefined) {
-          context.report({ node, messageId: 'execution', data: { what: specifier } });
+          context.report({ node, messageId, data: { what: specifier } });
         } else {
           for (const what of taken.filter((name) => names.includes(name))) {
-            context.report({ node, messageId: 'execution', data: { what } });
+            context.report({ node, messageId, data: { what } });
           }
         }
       }

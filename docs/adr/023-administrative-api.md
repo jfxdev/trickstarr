@@ -30,18 +30,18 @@ and what one door refuses for its content, the other refuses, too. Each route ca
 
 ### Operations
 
-| Request                                 | Does                                                           |
-| --------------------------------------- | -------------------------------------------------------------- |
-| `GET /plugins`, `GET /plugins/:id`      | Versions, origin, digests, desired and active state            |
-| `POST /plugin-previews`                 | Fetches and checks a package from npm or GitHub, keeps nothing |
-| `POST /plugin-previews/upload`          | The same for a `.tgz` in the body                              |
-| `POST /plugin-installations`            | Fetches it again and stores it, if it is the approved one      |
-| `POST /plugin-installations/upload`     | The same for a `.tgz` in the body                              |
-| `POST /plugins/:id/enable`, `…/disable` | Changes what is desired                                        |
-| `POST /plugins/:id/update`              | Chooses an installed version, with approval of its content     |
-| `POST /plugins/:id/rollback`            | Goes back to `previousVersion`, which the request has to name  |
-| `DELETE /plugins/:id/versions/:version` | Removes one version                                            |
-| `DELETE /plugins/:id`                   | Removes the plugin                                             |
+| Request                                 | Does                                                                  |
+| --------------------------------------- | --------------------------------------------------------------------- |
+| `GET /plugins`, `GET /plugins/:id`      | Versions, origin, digests, desired and active state                   |
+| `POST /plugin-previews`                 | Fetches and checks a package from a registry or GitHub, keeps nothing |
+| `POST /plugin-previews/upload`          | The same for a `.tgz` in the body                                     |
+| `POST /plugin-installations`            | Fetches it again and stores it, if it is the approved one             |
+| `POST /plugin-installations/upload`     | The same for a `.tgz` in the body                                     |
+| `POST /plugins/:id/enable`, `…/disable` | Changes what is desired                                               |
+| `POST /plugins/:id/update`              | Chooses an installed version, with approval of its content            |
+| `POST /plugins/:id/rollback`            | Goes back to `previousVersion`, which the request has to name         |
+| `DELETE /plugins/:id/versions/:version` | Removes one version                                                   |
+| `DELETE /plugins/:id`                   | Removes the plugin                                                    |
 
 - **Each change answers with the new state of all plugins,** including `restartRequired`. A client never has to guess what
   a change has led to, or ask in between.
@@ -76,8 +76,9 @@ needs a new version of the lockfile, and is left to a later issue.
 
 ### What a request can name
 
-An npm package with an exact version, or a repository, tag and file on GitHub. Fields for URLs, registries, paths and
-commands do not exist, and unknown fields are refused instead of ignored.
+An npm package with an exact version, or a repository, tag and file on GitHub. Fields for URLs, credentials, paths and
+commands do not exist, and unknown fields are refused instead of ignored. `registry` is the ID of a private registry that the
+configuration has, and never an address ([ADR 032](032-private-registries.md)). Without it, the package is from the public npm.
 
 ### Uploads
 

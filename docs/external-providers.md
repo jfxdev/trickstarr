@@ -108,6 +108,9 @@ sha256sum *.tgz                                       # publish this as well, no
 At most 16 MiB, 64 MiB unpacked and 1000 entries. `package.json` is not read: nothing in it is installed or run, so the
 bundle must be self-contained.
 
+For providers of your own that are not for the public, [Plugins from a private registry](private-registries.md) has a
+pipeline that publishes to Forgejo.
+
 ## Compatibility
 
 `sdk` in the manifest is the range you have tested, with an upper bound. While the SDK is `0.x`, each

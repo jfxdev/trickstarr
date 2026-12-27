@@ -40,7 +40,8 @@ Replace the example digests with the SHA-256 of `manifest.json`, `plugin.mjs`, a
 accepts the `sha256:…` and npm `sha512-…` forms. Use only archives from sources you are authorized to use.
 For remote acquisition, set `source` to one explicit [npm or GitHub selection](#where-plugins-come-from). For example,
 `{ type: npm, package: '@owner/plugin', version: 1.2.3 }` selects an exact package version, and
-`{ type: github, repository: owner/plugin, tag: v1.2.3, asset: plugin.tgz }` selects an exact release asset.
+`{ type: github, repository: owner/plugin, tag: v1.2.3, asset: plugin.tgz }` selects an exact release asset. A package in a
+[private registry](private-registries.md) also names it: `{ type: npm, registry: forge, package: '@owner/plugin', version: 1.2.3 }`.
 The manifest's provider ID and version must match the declaration. The npm package name and version are independent
 of the provider's ID and version. Local paths are relative to `bundleDirectory` and symlinks below it are refused.
 
@@ -230,11 +231,12 @@ The rest, with `example-id` as the plugin:
 
 You choose one exact package. There is no catalog, no search and no automatic update.
 
-| Source   | You name                                     | Vouched for by                                        |
-| -------- | -------------------------------------------- | ----------------------------------------------------- |
-| npm      | Package and exact version                    | The SHA-512 digest in the public registry             |
-| GitHub   | Repository, tag and file of a public release | The SHA-256 digest that GitHub shows, if there is one |
-| Uploaded | A `.tgz` file that you send                  | Nobody but you                                        |
+| Source           | You name                                     | Vouched for by                                        |
+| ---------------- | -------------------------------------------- | ----------------------------------------------------- |
+| npm              | Package and exact version                    | The SHA-512 digest in the public registry             |
+| Private registry | Its ID, package and exact version            | The SHA-512 digest in that registry                   |
+| GitHub           | Repository, tag and file of a public release | The SHA-256 digest that GitHub shows, if there is one |
+| Uploaded         | A `.tgz` file that you send                  | Nobody but you                                        |
 
 1. **Preview.** Trickstarr downloads the archive, checks its digest, and shows the manifest, the hosts the plugin
    wants to reach, all digests, and whether it is installed already. It keeps nothing and runs nothing.
@@ -246,31 +248,34 @@ You choose one exact package. There is no catalog, no search and no automatic up
 You can skip the preview if you have the digest from the author: hexadecimal SHA-256, or `sha512-…` as npm shows it.
 [External providers](external-providers.md#build) describes what the archive has to contain.
 
+A [private registry](private-registries.md), such as that of Forgejo, has to be in the configuration file. Without its ID, a
+package always comes from the public npm.
+
 The server needs HTTPS access to `registry.npmjs.org`, or to `api.github.com`,
 `release-assets.githubusercontent.com` and `objects.githubusercontent.com`. It connects directly, not through a proxy,
-and without credentials, so private packages and repositories have to be uploaded. Installed plugins need none of this.
+and to these without credentials. So private packages of npmjs.com and private repositories on GitHub have to be uploaded. Installed plugins need none of this.
 
 ### When a plugin cannot be fetched
 
 The API answers with these codes, and the log with `PLUGIN_ACQUISITION_FAILED` and the reason. The store has not been
 changed.
 
-| Reason                                              | What to do                                                                                                                                                                                                          |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SELECTION_INVALID`                                 | Name one exact version, tag or file, and no URL                                                                                                                                                                     |
-| `NOT_APPROVED`                                      | Confirm the installation with the digest of the archive                                                                                                                                                             |
-| `DIGEST_MISMATCH`                                   | **Do not install it.** The archive is not the published or approved one. Ask the author                                                                                                                             |
-| `INTEGRITY_MISSING`                                 | npm has no SHA-512 digest of this version, which is probably very old. Ask for a new release                                                                                                                        |
-| `PACKAGE_NOT_FOUND`                                 | Check the names. The source may be private, or have been renamed                                                                                                                                                    |
-| `ARCHIVE_INVALID`, `ARCHIVE_UNSAFE`                 | The archive is damaged, or contains links or unsafe names. Ask the author                                                                                                                                           |
-| `LAYOUT_INVALID`                                    | It is not a Trickstarr plugin, or was not packed as described                                                                                                                                                       |
-| `TOO_LARGE`                                         | The archive exceeds 16 MiB, 64 MiB unpacked or 1000 entries, or the plugin [its own limits](external-providers.md#install-a-plugin). If npm or GitHub describes it with more than 2 MiB, upload the archive instead |
-| `RATE_LIMITED`                                      | Wait. GitHub allows 60 requests per hour and address                                                                                                                                                                |
-| `SOURCE_REFUSED`                                    | The source denied access or asked for a challenge. GitHub also does this at its rate limit, so waiting may help. Otherwise get the archive in a way you are authorized to, and upload it                            |
-| `SOURCE_UNAVAILABLE`, `TIMEOUT`, `ACQUISITION_BUSY` | Try again. Downloads take at most two minutes, two at a time                                                                                                                                                        |
-| `SOURCE_INVALID`                                    | The source answered unexpectedly. Try again later, or upload the archive                                                                                                                                            |
-| `DESTINATION_REFUSED`                               | The source led to a host other than those above, or a name to an address that is not public. Check the DNS server; if the file is kept elsewhere, upload it                                                         |
-| `CANCELLED`                                         | The request was ended, or the server is stopping                                                                                                                                                                    |
+| Reason                                              | What to do                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SELECTION_INVALID`                                 | Name one exact version, tag or file, and no URL. A registry is named by an ID from the configuration                                                                                                                                                                            |
+| `NOT_APPROVED`                                      | Confirm the installation with the digest of the archive                                                                                                                                                                                                                         |
+| `DIGEST_MISMATCH`                                   | **Do not install it.** The archive is not the published or approved one. Ask the author                                                                                                                                                                                         |
+| `INTEGRITY_MISSING`                                 | npm has no SHA-512 digest of this version, which is probably very old. Ask for a new release                                                                                                                                                                                    |
+| `PACKAGE_NOT_FOUND`                                 | Check the names. The source may be private, or have been renamed. No other registry is asked                                                                                                                                                                                    |
+| `ARCHIVE_INVALID`, `ARCHIVE_UNSAFE`                 | The archive is damaged, or contains links or unsafe names. Ask the author                                                                                                                                                                                                       |
+| `LAYOUT_INVALID`                                    | It is not a Trickstarr plugin, or was not packed as described                                                                                                                                                                                                                   |
+| `TOO_LARGE`                                         | The archive exceeds 16 MiB, 64 MiB unpacked or 1000 entries, or the plugin [its own limits](external-providers.md#install-a-plugin). If npm or GitHub describes it with more than 2 MiB, upload the archive instead                                                             |
+| `RATE_LIMITED`                                      | Wait. GitHub allows 60 requests per hour and address                                                                                                                                                                                                                            |
+| `SOURCE_REFUSED`                                    | The source denied access or asked for a challenge. With a private registry, check [its token](private-registries.md#if-it-does-not-work). GitHub also does this at its rate limit, so waiting may help. Otherwise get the archive in a way you are authorized to, and upload it |
+| `SOURCE_UNAVAILABLE`, `TIMEOUT`, `ACQUISITION_BUSY` | Try again. Downloads take at most two minutes, two at a time                                                                                                                                                                                                                    |
+| `SOURCE_INVALID`                                    | The source answered unexpectedly. Try again later, or upload the archive                                                                                                                                                                                                        |
+| `DESTINATION_REFUSED`                               | The source led to another host, or a name to an address that is not public. Check the DNS server; if the file is kept elsewhere, upload it. With a private registry, [see there](private-registries.md#if-it-does-not-work)                                                     |
+| `CANCELLED`                                         | The request was ended, or the server is stopping                                                                                                                                                                                                                                |
 
 ## Errors
 
@@ -326,7 +331,7 @@ directory. Change those files outside Trickstarr if a manual plugin prevents nor
 In managed or declarative safe mode, **Download backup** makes one versioned snapshot of the committed
 lockfile and all referenced artifacts, including disabled and previous versions. Keep a backup
 before upgrading or replacing plugin state. It excludes the YAML file, provider settings,
-password, API key, other environment variables, secret files, sessions and cache. Back up the
+password, API key, tokens of registries, other environment variables, secret files, sessions and cache. Back up the
 deployment configuration and secrets separately through your normal secure backup system.
 Plugins are trusted code and may include data of their own. Protect the backup as you protect the
 plugin store.

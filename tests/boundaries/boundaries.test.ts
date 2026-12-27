@@ -70,6 +70,29 @@ describe('provider boundary', () => {
   });
 });
 
+describe('private networks', () => {
+  const POLICY = "import '../plugin-sources/registry-destination.js';";
+  const OPEN = "import { allowingPrivate } from '../scraper/address-policy.js';";
+  it.each([
+    ['the scraper', 'apps/server/src/infrastructure/scraper/network-runtime.ts', POLICY],
+    ['the browser', 'apps/server/src/infrastructure/scraper/egress-proxy.ts', POLICY],
+    ['the executor', 'apps/server/src/infrastructure/execution/in-process-executor.ts', OPEN],
+    ['the plugin loader', 'apps/server/src/infrastructure/plugins/import-artifact.ts', OPEN],
+    [
+      'the composition',
+      'apps/server/src/composition-root.ts',
+      "import { registryDestination } from './infrastructure/plugin-sources/registry-destination.js';",
+    ],
+  ])('cannot be opened for %s', async (_name, path, code) => {
+    await expect(broken(path, code)).resolves.toEqual(['local/boundaries']);
+  });
+
+  it('are opened by the sources of plugins alone', async () => {
+    const path = 'apps/server/src/infrastructure/plugin-sources/artifact-sources.ts';
+    await expect(broken(path, "import './registry-destination.js';")).resolves.toEqual([]);
+  });
+});
+
 describe('layer boundaries', () => {
   it.each([
     ['SDK', 'packages/sdk/src/text.ts', "import 'fastify';"],

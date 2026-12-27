@@ -412,6 +412,85 @@ describe('installing', () => {
     expect(page.button('Enable').disabled).toBe(false);
   });
 
+  const registry = (page: Page) => page.one<HTMLSelectElement>('dialog select');
+  const choose = async (page: Page, id: string): Promise<void> => {
+    registry(page).value = id;
+    registry(page).dispatchEvent(new Event('change'));
+    await settle();
+  };
+  const FORGE = { id: 'forge', host: 'git.example' };
+  /** An installed plugin of a private registry. */
+  const fromForge = () =>
+    plugins({
+      plugins: [
+        plugin('one', {
+          versions: [
+            pluginVersion('1.0.0', {
+              source: {
+                type: 'npm',
+                registry: FORGE.host,
+                package: '@scope/one',
+                version: '1.0.0',
+                integrity: 'sha512-x',
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+
+  it('offers private registries only if there are any, and names the chosen one', async () => {
+    expect((await start()).all('dialog select')).toHaveLength(0);
+    await closeAll();
+    server.routes['GET status'] = status({ pluginMode: 'managed', pluginRegistries: [FORGE] });
+    const page = await start();
+    expect([...registry(page).options].map(({ text }) => text)).toEqual(['npm', 'forge']);
+    expect(registry(page).value).toBe('');
+    await choose(page, 'forge');
+    server.routes['POST plugin-previews'] = preview();
+    await fromNpm(page);
+    expect(server.to('POST plugin-previews')[0]?.body).toEqual({
+      source: { type: 'npm', registry: 'forge', package: '@scope/one', version: '1.0.0' },
+    });
+  });
+
+  it('gets another version from the registry that an installed plugin came from', async () => {
+    server.routes['GET status'] = status({
+      pluginMode: 'managed',
+      pluginRegistries: [{ id: 'other', host: 'other.example' }, FORGE],
+    });
+    server.routes['GET plugins'] = fromForge();
+    const page = await openApp('/plugins');
+    await openPlugin(page, 'one');
+    await page.click('Get another version');
+    expect(registry(page).value).toBe('forge');
+  });
+
+  it.each([
+    ['is not configured any more', []],
+    ['could be one of two', [FORGE, { ...FORGE, id: 'second' }]],
+  ])(
+    'never falls back to the public registry when the private one %s',
+    async (_name, pluginRegistries) => {
+      server.routes['GET status'] = status({ pluginMode: 'managed', pluginRegistries });
+      server.routes['GET plugins'] = fromForge();
+      const page = await openApp('/plugins');
+      await openPlugin(page, 'one');
+      await page.click('Get another version');
+      await page.fill('Exact version', '1.1.0');
+      await page.submit();
+      expect(registry(page).getAttribute('aria-invalid')).toBe('true');
+      expect(server.to('POST plugin-previews')).toHaveLength(0);
+      // It can be meant, but somebody has to say so.
+      await choose(page, '');
+      server.routes['POST plugin-previews'] = preview();
+      await page.submit();
+      expect(server.to('POST plugin-previews')[0]?.body).toEqual({
+        source: { type: 'npm', package: '@scope/one', version: '1.1.0' },
+      });
+    },
+  );
+
   it('names what is missing, and asks for a file of a release', async () => {
     const page = await start();
     await page.submit();

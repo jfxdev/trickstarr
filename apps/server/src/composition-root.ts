@@ -38,6 +38,7 @@ import { createInProcessExecutor } from './infrastructure/execution/in-process-e
 import { createRootLogger, createScopedLogger } from './infrastructure/logger.js';
 import { directoryProviderLoader } from './infrastructure/plugins/directory-provider-loader.js';
 import { processStats } from './infrastructure/process-stats.js';
+import { loadRegistryAccess, type RegistryAccess } from './infrastructure/registry-access.js';
 import { loadSecrets } from './infrastructure/secrets.js';
 import {
   createNetworkRuntime,
@@ -84,7 +85,7 @@ export interface Application {
    */
   readonly plugins: PluginManager | undefined;
   /**
-   * Gets plugins from npm, GitHub or an upload, for `plugins` to store. Absent when that is, and as
+   * Gets plugins from npm, a private registry, GitHub or an upload, for `plugins` to store. Absent when that is, and as
    * unprotected.
    */
   readonly acquisition: PluginAcquisition | undefined;
@@ -102,6 +103,8 @@ export interface Application {
 interface Foundation {
   readonly secrets: ReturnType<typeof loadSecrets>;
   readonly configured: Settings;
+  /** Holds tokens. Only what acquires plugins may get it. */
+  readonly registries: readonly RegistryAccess[];
   readonly clock: Clock;
   readonly root: ReturnType<typeof createRootLogger>;
   readonly correlation: Correlation;
@@ -112,6 +115,7 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
   const { env, clock = systemClock } = options;
   const secrets = loadSecrets(env);
   const configured = loadSettings(env);
+  const registries = loadRegistryAccess(env, configured.registries);
   const root = createRootLogger(configured.logging.level, options.logDestination);
 
   if (
@@ -128,6 +132,7 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
     clock,
     logger,
     network: options.network,
+    registries,
     register: (source, settings) =>
       registerProviders({
         loader: directoryProviderLoader(source),
@@ -137,7 +142,7 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
       }),
   });
   try {
-    const foundation = { secrets, configured, clock, root, correlation, startup };
+    const foundation = { secrets, configured, registries, clock, root, correlation, startup };
     return await assemble(options, foundation);
   } catch (error) {
     // Nobody gets an application to stop, and the next attempt needs the store.
@@ -148,7 +153,7 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
 
 async function assemble(
   options: ApplicationOptions,
-  { secrets, configured, clock, root, correlation, startup }: Foundation,
+  { secrets, configured, registries, clock, root, correlation, startup }: Foundation,
 ): Promise<Application> {
   const { env } = options;
   const scopedLogger = (providerId?: string) =>
@@ -224,6 +229,7 @@ async function assemble(
       : createAcquisition({
           manager: plugins,
           network: options.network,
+          registries,
           clock,
           logger: scopedLogger(),
         });
@@ -290,7 +296,13 @@ async function assemble(
         maintenance: startup.maintenance,
         diagnostics: createProviderDiagnostics({ calls, counters, history, network }),
         managed:
-          plugins === undefined || acquisition === undefined ? undefined : { plugins, acquisition },
+          plugins === undefined || acquisition === undefined
+            ? undefined
+            : {
+                plugins,
+                acquisition,
+                registries: settings.registries.map(({ id, host }) => ({ id, host })),
+              },
         ...(settings.pluginStore.mode === 'declarative' && plugins !== undefined
           ? {
               declarative: {

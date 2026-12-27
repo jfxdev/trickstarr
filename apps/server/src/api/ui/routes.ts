@@ -121,6 +121,7 @@ export function createUiApi(options: UiApiOptions): FastifyPluginAsync {
               : admin.managed === undefined
                 ? 'manual'
                 : 'managed'),
+          pluginRegistries: (admin.managed?.registries ?? []).map(({ id, host }) => ({ id, host })),
           safeMode: admin.maintenance?.safeMode ?? false,
         }),
       );

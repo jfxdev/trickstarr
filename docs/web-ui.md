@@ -48,7 +48,8 @@ state and any reconciliation error. Deploy changes through the configuration fil
 **Install** has three steps.
 
 1. **Choose** an exact version from npm, a file of a GitHub release, or a `.tgz` file from your computer. Enter the
-   digest of the author if you have it.
+   digest of the author if you have it. With a [private registry](private-registries.md) in the configuration, npm asks
+   which registry you mean.
 2. **Review.** Nothing is stored or run until you approve the archive with exactly the digest that is shown. Three
    statements stay apart, because none of them implies another:
 

@@ -1,6 +1,7 @@
 # ADR 006: network security and threat model
 
-Status: accepted (issue #3); egress proxy amended by issue #24, plugin sources by issue #11
+Status: accepted (issue #3); egress proxy amended by issue #24, plugin sources by issue #11, private
+registries by [ADR 032](032-private-registries.md)
 
 ## Threats
 
@@ -80,7 +81,9 @@ SHA-256 in `filters.lock.json` and downloaded with `pnpm filters:fetch`; they ca
 licenses, so they are not committed. A downloaded list that does not match its digest stops startup.
 
 **Plugin sources** (ADR 019) are reached through the same dialer, TLS and HTTP code. Their hosts are constants in the
-code instead of a manifest, and only downloads are redirected.
+code instead of a manifest, and only downloads are redirected. A **private registry** (ADR 032) is the one destination that
+can have a private address or another port: only for what the configuration file lists, never for loopback, link-local or
+metadata addresses, and through a dialer that neither the scraper nor a provider can get.
 
 ## Container prerequisites (for #8)
 
@@ -126,4 +129,5 @@ code instead of a manifest, and only downloads are redirected.
   takes a few lines, against a new dependency in the most sensitive place.
 - **Validate the address, then let the client resolve again.** Open to DNS rebinding.
 - **A configurable "allow private networks" switch.** Easier testing, but one setting away from
-  disabling the policy. Tests substitute the resolver and socket instead.
+  disabling the policy. Tests substitute the resolver and socket instead. ADR 032 opens listed addresses for one
+  registry, which is not such a switch.

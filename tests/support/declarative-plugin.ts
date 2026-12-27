@@ -8,12 +8,19 @@ export function declarativeBundle(
   directory: string,
   id = 'sample',
   version = '1.0.0',
-  { name = version, extra = '' } = {},
+  {
+    name = version,
+    extra = '',
+    allowedHosts = sampleManifestInput.allowedHosts,
+    /** Code that runs with each search, and has `context`. */
+    onSearch = '',
+  } = {},
 ) {
   const manifest = JSON.stringify({
     ...sampleManifestInput,
     id,
     version,
+    allowedHosts,
     capabilities: {
       transports: ['http'],
       pagination: { mode: 'cursor', maxPageSize: 1 },
@@ -25,7 +32,8 @@ ${extra}
 const metadata = { name: ${JSON.stringify(name)}, description: null, bio: null, releaseDate: null, attributes: {} };
 export default {
   manifest: ${manifest},
-  search({ cursor }) {
+  async search({ cursor }, context) {
+    ${onSearch}
     return {
       items: [{
         ref: cursor ?? 'first', category: 'movie', metadata,

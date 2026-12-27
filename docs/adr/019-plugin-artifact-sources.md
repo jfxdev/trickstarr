@@ -1,6 +1,6 @@
 # ADR 019: plugin artifact sources
 
-Status: accepted (issue #11)
+Status: accepted (issue #11); private registries added by [ADR 032](032-private-registries.md)
 
 ## Context
 
@@ -31,8 +31,9 @@ keeps its lock, quotas and crash recovery the only ones.
 
 ### Selections
 
-An operator names a source and never a URL. The hosts are constants, and neither a caller nor the
-configuration can add one.
+An operator names a source and never a URL. The hosts are constants, and no caller can add one. The configuration can add
+private registries, which a selection names by their ID ([ADR 032](032-private-registries.md)). What follows is about the
+public sources.
 
 | Type     | Fields                       | Refused                                                                   |
 | -------- | ---------------------------- | ------------------------------------------------------------------------- |
@@ -73,7 +74,7 @@ connection pinned to a checked address, and every redirect checked again.
   that would install something under a name that may belong to somebody else by now.
 - They have a **governor of their own** (ADR 003): the same rate limits, retries and cooldowns, but providers and
   installations cannot use up each other's requests.
-- No credentials are sent, and none can be configured. Signed URLs that GitHub redirects to appear in no error,
+- No credentials are sent to them, and none can be configured. Signed URLs that GitHub redirects to appear in no error,
   log or result.
 
 ### Archives
@@ -141,7 +142,7 @@ A new source is a new kind of selection and of `PluginProvenance`, hence a new v
 - **A tar library.** `tar` and `tar-stream` are good, but accept what is refused here, and `tar` is made to write
   to disk. The part that is needed is small, and its tests read archives of GNU tar and npm.
 - **Any registry or URL.** Needs credentials, and turns the server into a client for whatever an
-  operator, or somebody with their session, asks for.
+  operator, or somebody with their session, asks for. ADR 032 adds registries without this: only the configuration file can.
 - **Keeping the archive between preview and installation.** Saves a download, but needs a second quota, expiry and
   cleanup. ADR 016 decided against it for the store as well.
 - **Accepting a published digest as the approval.** One step less, but then nobody would have confirmed _which_

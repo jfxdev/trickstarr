@@ -30,10 +30,17 @@ const trusted = z
 const npmSelection = z
   .strictObject({
     type: z.literal('npm'),
+    registry: z
+      .exactOptional(z.string().min(1).max(32))
+      .describe(
+        'ID of a private registry in the configuration of the service. Without it, the public npm registry.',
+      ),
     package: z.string().min(1).max(214),
     version: z.string().min(1).max(128).describe('Exact. No range and no tag such as `latest`.'),
   })
-  .describe('One version of one package in the public npm registry.');
+  .describe(
+    'One version of one package in the public npm registry, or in a configured private one.',
+  );
 const githubSelection = z
   .strictObject({
     type: z.literal('github'),
@@ -48,7 +55,7 @@ const selection = named(
   z.discriminatedUnion('type', [npmSelection, githubSelection]),
   {
     description:
-      'What to download. It names a source; URLs, other registries and paths are refused.',
+      'What to download. It names a source; URLs, registries that are not configured, and paths are refused.',
     examples: [{ type: 'npm', package: '@example/trickstarr-plugin', version: '1.2.0' }],
   },
 );
@@ -110,7 +117,7 @@ const origin = named(
     z.object({ type: z.literal('local') }).describe('Uploaded by the operator.'),
     z.object({
       type: z.literal('npm'),
-      registry: z.string(),
+      registry: z.string().describe('Host name.'),
       package: z.string(),
       version: z.string(),
       integrity: z.string(),

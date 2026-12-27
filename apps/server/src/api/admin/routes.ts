@@ -246,7 +246,7 @@ export function createAdminRoutes(
       {
         schema: describe({
           operationId: 'previewPlugin',
-          summary: 'Preview a plugin from npm or GitHub',
+          summary: 'Preview a plugin from a registry or GitHub',
           description:
             'Downloads and checks the archive, runs nothing and keeps nothing. Compare the digest with one that the ' +
             'author has published elsewhere: `integrity` only says that the source is consistent, and `publisher` ' +
@@ -271,7 +271,7 @@ export function createAdminRoutes(
       {
         schema: describe({
           operationId: 'installPlugin',
-          summary: 'Install a plugin from npm or GitHub that you have approved',
+          summary: 'Install a plugin from a registry or GitHub that you have approved',
           description:
             'Downloads and checks the archive again, and stores it only if it is the approved one. **A plugin runs ' +
             'with all rights of the service and is not sandboxed.** A new one is disabled; a new version of an ' +
