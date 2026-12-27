@@ -6,7 +6,8 @@ Status: accepted (issue #13). Builds on ADRs 010, 016, 019 and 022.
 
 Declarative mode reads the complete desired plugin set from the mounted configuration at startup. Each entry names a
 provider ID, exact provider version, enabled state, manifest and code digests, and an explicitly trusted archive with
-a digest. The existing acquisition adapters handle npm, GitHub releases and local bundles. The archive digest applies
+a digest. The existing acquisition adapters handle npm, GitHub releases and local bundles, and
+[private registries](032-private-registries.md) that the same file configures. The archive digest applies
 when fetching a bundle. On restart, verified manifest and code files are sufficient to reuse a stored version offline.
 
 The exclusive store owner reconciles the set in one transaction. It verifies existing files and stages missing or

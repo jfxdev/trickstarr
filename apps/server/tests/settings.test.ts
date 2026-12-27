@@ -18,6 +18,7 @@ import { DEFAULT_SEARCH, SEARCH_CEILINGS } from '../src/application/search/setti
 import { AppError } from '../src/domain/errors.js';
 import { loadSettings } from '../src/infrastructure/config.js';
 import { ajvConfigValidator } from '../src/infrastructure/config-validator.js';
+import { loadRegistryAccess } from '../src/infrastructure/registry-access.js';
 import { loadSecrets } from '../src/infrastructure/secrets.js';
 import { API_KEY, ENV, PASSWORD } from '../../../tests/support/env.js';
 
@@ -289,6 +290,7 @@ describe('settings', () => {
       cache: DEFAULT_CACHE,
       plugins: { directory: undefined, allow: [] },
       pluginStore: { mode: 'manual', dataDirectory: '/data', limits: DEFAULT_PLUGIN_STORE },
+      registries: [],
       providers: {},
     });
     expect(loadSettings({ TRICKSTARR_CONFIG_FILE: '', TRICKSTARR_PORT: '' }).server.port).toBe(
@@ -327,6 +329,7 @@ describe('settings', () => {
       cache: DEFAULT_CACHE,
       plugins: { directory: undefined, allow: [] },
       pluginStore: { mode: 'manual', dataDirectory: '/data', limits: DEFAULT_PLUGIN_STORE },
+      registries: [],
       providers: {
         mock: { enabled: true, priority: 0, config: { maxResults: 2 } },
         other: { enabled: false, priority: -5 },
@@ -554,6 +557,20 @@ describe('settings', () => {
     expect(() => declare([{ ...declaration, ...override }])).toThrow('plugins.desired');
   });
 
+  it('accepts only registries that are configured', () => {
+    const pin = (registry: unknown) => [
+      { ...declaration, source: { type: 'npm', registry, package: '@owner/p', version: '1.0.0' } },
+    ];
+    const registries = [{ id: 'forge', url: 'https://git.lan.example/' }];
+    expect(declare(pin('forge'), { registries }).declaration?.desired).toEqual(pin('forge'));
+    expect(() => declare(pin('other'), { registries })).toThrow(
+      'plugins.desired.0.source.registry: is not in plugins.registries',
+    );
+    for (const registry of ['git.lan.example', 'https://git.lan.example/', '', null, 'npm']) {
+      expect(() => declare(pin(registry), { registries })).toThrow('plugins.desired');
+    }
+  });
+
   it('refuses a second opinion about managed plugins', () => {
     const digests = `manifestSha256: ${'a'.repeat(64)}, artifactSha256: ${'a'.repeat(64)}`;
     const load = (content: string, env: NodeJS.ProcessEnv = {}) =>
@@ -641,5 +658,156 @@ describe('configuration validator', () => {
     expect(ajvConfigValidator.validate(schema, { key: Number.NaN }).ok).toBe(false);
     expect(ajvConfigValidator.validate({ type: 'object', nope: 1 }, {}).ok).toBe(false);
     expect(ajvConfigValidator.validate({ type: 'object', required: ['a'] }, {}).ok).toBe(false);
+  });
+});
+
+describe('private registries', () => {
+  const TOKEN = 'a3f1c07e5b9d2846a3f1c07e5b9d2846a3f1c07e';
+  const URL_ = 'https://git.lan.example:3443/api/packages/owner/npm';
+  const configure = (registries: unknown, mode = 'managed') =>
+    loadSettings(
+      file('registries.yaml', JSON.stringify({ version: 1, plugins: { mode, registries } })),
+    ).registries;
+  const access = (env: NodeJS.ProcessEnv, registry: object = {}) =>
+    loadRegistryAccess(env, configure([{ id: 'my-forge', url: URL_, ...registry }]));
+  const failureOf = (work: () => unknown): string => {
+    try {
+      work();
+    } catch (error) {
+      if (error instanceof AppError) return error.issues.join('\n');
+    }
+    throw new Error('it was accepted');
+  };
+  const written = (name: string, content: string) => {
+    const path = join(directory, name);
+    writeFileSync(path, content);
+    return path;
+  };
+
+  it('are described by the file, without any secret', () => {
+    expect(configure([{ id: 'my-forge', url: URL_ }])).toEqual([
+      {
+        id: 'my-forge',
+        host: 'git.lan.example',
+        port: 3443,
+        path: '/api/packages/owner/npm/',
+        authentication: 'bearer',
+        privateAddresses: [],
+      },
+    ]);
+    expect(configure([{ id: 'a', url: 'https://git.home.arpa' }])).toMatchObject([
+      { host: 'git.home.arpa', port: 443, path: '/' },
+    ]);
+  });
+
+  it.each<[string, object, string]>([
+    ['plain HTTP', { url: 'http://git.lan.example/' }, 'url'],
+    ['credentials in the URL', { url: `https://owner:${TOKEN}@git.lan.example/` }, 'url'],
+    ['a query', { url: `https://git.lan.example/?token=${TOKEN}` }, 'url'],
+    ['a fragment', { url: 'https://git.lan.example/#x' }, 'url'],
+    ['an address', { url: 'https://192.168.1.20/' }, 'url'],
+    ['an IPv6 address', { url: 'https://[fd00::1]/' }, 'url'],
+    ['a name without a dot', { url: 'https://localhost/' }, 'url'],
+    ['an empty segment', { url: 'https://git.lan.example//evil.example/' }, 'url'],
+    ['a token in the file', { token: TOKEN }, 'Unrecognized key: "token"'],
+    ['an ID with a dot', { id: 'git.lan.example' }, 'id'],
+    ['an ID in capitals', { id: 'Forge' }, 'id'],
+    ['the ID of the public registry', { id: 'npm' }, 'id'],
+    ['another authentication', { authentication: 'basic' }, 'authentication'],
+    ['loopback', { privateAddresses: ['127.0.0.1'] }, 'privateAddresses.0'],
+    ['cloud metadata', { privateAddresses: ['169.254.169.254'] }, 'privateAddresses.0'],
+    ['a whole private range', { privateAddresses: ['10.0.0.0/8'] }, 'privateAddresses.0'],
+    ['a relative CA file', { caFile: 'ca.pem' }, 'caFile'],
+  ])('refuse %s, without repeating it', (_name, change, message) => {
+    const failure = failureOf(() => configure([{ id: 'forge', url: URL_, ...change }]));
+    expect(failure).toContain(message);
+    expect(failure).toContain('plugins.registries.0');
+    expect(failure).not.toContain(TOKEN);
+  });
+
+  it('need unique IDs, and a mode that has a use for them', () => {
+    const forge = { id: 'forge', url: URL_ };
+    expect(failureOf(() => configure([forge, forge]))).toContain('unique IDs');
+    expect(failureOf(() => configure([forge], 'manual'))).toContain('manual plugin mode');
+  });
+
+  it('take the token from a variable or a file, and never show it', () => {
+    const path = written('forge-token', `${TOKEN}\n`);
+    for (const env of [
+      { TRICKSTARR_REGISTRY_MY_FORGE_TOKEN: TOKEN },
+      { TRICKSTARR_REGISTRY_MY_FORGE_TOKEN: '', TRICKSTARR_REGISTRY_MY_FORGE_TOKEN_FILE: path },
+    ]) {
+      const [registry] = access(env);
+      expect(registry?.token?.authorization()).toBe(`Bearer ${TOKEN}`);
+      const printed = `${String(registry?.token)} ${JSON.stringify(registry)} ${inspect(registry, { depth: 9, showHidden: true })}`;
+      expect(printed).toContain('[REDACTED]');
+      expect(printed).not.toContain(TOKEN);
+    }
+  });
+
+  it.each<[string, NodeJS.ProcessEnv, object, string]>([
+    ['is missing', {}, {}, 'TRICKSTARR_REGISTRY_MY_FORGE_TOKEN is required'],
+    [
+      'could end the header',
+      { TRICKSTARR_REGISTRY_MY_FORGE_TOKEN: `${TOKEN}\r\nx: y` },
+      {},
+      'is not a bearer token',
+    ],
+    [
+      'comes with its scheme',
+      { TRICKSTARR_REGISTRY_MY_FORGE_TOKEN: `Bearer ${TOKEN}` },
+      {},
+      'is not a bearer token',
+    ],
+    [
+      'comes twice',
+      {
+        TRICKSTARR_REGISTRY_MY_FORGE_TOKEN: TOKEN,
+        TRICKSTARR_REGISTRY_MY_FORGE_TOKEN_FILE: '/run/secrets/token',
+      },
+      {},
+      'must not both be set',
+    ],
+    [
+      'is in a file that is not there',
+      { TRICKSTARR_REGISTRY_MY_FORGE_TOKEN_FILE: `/nowhere/${TOKEN}` },
+      {},
+      'names a file that cannot be read',
+    ],
+    [
+      'would not be used',
+      { TRICKSTARR_REGISTRY_MY_FORGE_TOKEN: TOKEN },
+      { authentication: 'none' },
+      'authentication: none',
+    ],
+  ])('stop the start if the token %s', (_name, env, registry, message) => {
+    const failure = failureOf(() => access(env, registry));
+    expect(failure).toContain(message);
+    expect(failure).not.toContain(TOKEN);
+  });
+
+  it('can do without a token, if that is said', () => {
+    expect(access({}, { authentication: 'none' })[0]).not.toHaveProperty('token');
+  });
+
+  it('can have certificate authorities of their own', () => {
+    const paths = [join(directory, 'ca.key'), join(directory, 'ca.pem')] as const;
+    const args = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
+    execFileSync(
+      'openssl',
+      ['req', '-x509', ...args, '-subj', '/CN=CA', '-keyout', paths[0], '-out', paths[1]],
+      { stdio: 'pipe' },
+    );
+    const load = (caFile: string) => access({}, { authentication: 'none', caFile })[0];
+    expect(load(paths[1])?.ca).toMatch(/^-----BEGIN CERTIFICATE-----/);
+    const broken = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----';
+    for (const [path, message] of [
+      [paths[0], 'has no certificate in PEM format'],
+      [written('broken.pem', broken), 'has a certificate that cannot be read'],
+      [join(directory, 'none.pem'), 'names a file that cannot be read'],
+    ] as const) {
+      const failure = failureOf(() => load(path));
+      expect(failure).toBe(`plugins.registries: caFile of my-forge ${message}`);
+    }
   });
 });

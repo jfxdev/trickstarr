@@ -9,15 +9,20 @@ import {
 } from '../../application/plugins/acquisition/limits.js';
 import type { AcquisitionCall } from '../../application/plugins/acquisition/ports.js';
 import { PluginAcquisitionError } from '../../domain/plugin-acquisition.js';
-import { createDialer, systemNetworkIo, type NetworkIo } from '../scraper/dialer.js';
+import {
+  createDialer,
+  systemNetworkIo,
+  type DestinationPolicy,
+  type NetworkIo,
+} from '../scraper/dialer.js';
 import { createHttpClient, ResponseTooLarge } from '../scraper/http-client.js';
 import { USER_AGENT } from '../scraper/network-runtime.js';
 import { PolicyViolation } from '../scraper/violation.js';
 
-/** What a source may be asked for: always a path of a host that is fixed in the code. */
+/** What a source may be asked for: always a path of a host that the code or the configuration fixes. */
 export interface RemoteRequest {
   /** Whose rate limit, retries and cooldown apply. */
-  readonly source: 'npm' | 'github';
+  readonly source: string;
   readonly host: string;
   readonly path: string;
   readonly headers: Readonly<Record<string, string>>;
@@ -39,7 +44,10 @@ export interface RemoteClientOptions {
   readonly logger: Logger;
   /** Test substitutes for the network. */
   readonly io?: NetworkIo;
+  /** Replaces the certificate authorities of the system. */
   readonly ca?: string;
+  /** Where it may connect to, if not only to public addresses. */
+  readonly destinations?: DestinationPolicy;
 }
 
 // An installation takes two or three requests, and usually follows a preview with as many.
@@ -89,7 +97,10 @@ function translated(error: unknown): PluginAcquisitionError {
 function assertFound({ status }: ScraperResponse): void {
   if (status === 200) return;
   if (status === 404 || status === 410) {
-    throw new PluginAcquisitionError('NOT_FOUND', 'the source does not have it, or not publicly');
+    throw new PluginAcquisitionError(
+      'NOT_FOUND',
+      'the source does not have it, or does not show it',
+    );
   }
   if (status >= 300 && status < 400) {
     // Following would install something under a name that now may belong to somebody else.
@@ -99,13 +110,13 @@ function assertFound({ status }: ScraperResponse): void {
 }
 
 /**
- * The way to npm and GitHub: the dialer, TLS and HTTP code of the shared scraper, and a governor
+ * The way to npm, GitHub or one private registry: the dialer, TLS and HTTP code of the shared scraper, and a governor
  * of its own, so that providers and installations cannot use up each other's requests.
  */
 export function createRemoteClient(options: RemoteClientOptions): RemoteClient {
-  const { clock, logger, io = systemNetworkIo, ca } = options;
+  const { clock, logger, io = systemNetworkIo, ca, destinations } = options;
   const transport = {
-    dialer: createDialer(io),
+    dialer: createDialer(io, destinations),
     clock,
     userAgent: USER_AGENT,
     ...(ca === undefined ? {} : { ca }),

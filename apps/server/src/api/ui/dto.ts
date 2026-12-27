@@ -25,6 +25,8 @@ const serviceStatus = z.object({
   startedAt: isoTime,
   safeMode: z.boolean(),
   pluginMode: z.enum(['manual', 'managed', 'declarative']),
+  /** Private registries from which plugins can be installed, by the ID that a selection names. */
+  pluginRegistries: z.array(z.object({ id: z.string(), host: z.string() })),
 });
 export type ServiceStatusDto = z.output<typeof serviceStatus>;
 

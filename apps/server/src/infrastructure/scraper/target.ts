@@ -14,11 +14,11 @@ export function targetUrl(
   return url;
 }
 
-/** Whether a URL found in a response or a page may be followed. */
-export function isAllowedUrl(url: URL, allowedHosts: readonly string[]): boolean {
+/** Whether a URL found in a response or a page may be followed. The port is part of the destination. */
+export function isAllowedUrl(url: URL, allowedHosts: readonly string[], port = 443): boolean {
   return (
     url.protocol === 'https:' &&
-    url.port === '' &&
+    Number(url.port || 443) === port &&
     url.username === '' &&
     url.password === '' &&
     allowedHosts.includes(url.hostname)

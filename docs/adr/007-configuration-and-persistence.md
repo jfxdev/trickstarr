@@ -34,7 +34,8 @@ of JSON that names the setting. It never repeats the value. Settings cannot chan
 
 There are two required secrets, `TRICKSTARR_PASSWORD` and `TRICKSTARR_API_KEY`, and one optional, `TRICKSTARR_REDIS_URL`,
 which may contain a password. Each can also be read from a file, which the variable of the same name with `_FILE` at the
-end names. That is how Docker secrets reach a container.
+end names. That is how Docker secrets reach a container. Each private registry adds one more, its token, under the same rules
+([ADR 032](032-private-registries.md)).
 
 - **Both ways at once are refused** for the same secret. A precedence would let a forgotten variable win over the file
   that was just changed, or the reverse, and a rotation would seem to work without having any effect.

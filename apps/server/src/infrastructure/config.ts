@@ -43,13 +43,18 @@ import {
   type SearchSettings,
 } from '../application/search/settings.js';
 import { AppError } from '../domain/errors.js';
+import { isRegistryHost } from '../domain/managed-plugin.js';
 import {
+  isRegistryId,
   isRemoteSelection,
   parseArchiveDigest,
+  type PluginRegistry,
   type RemoteSelection,
 } from '../domain/plugin-acquisition.js';
 import type { PluginSource } from '../domain/plugin.js';
 import { isSafeRelativePath } from './plugins/confined-file.js';
+import { isPrivateNetwork } from './scraper/address-policy.js';
+import { HTTPS_PORT } from './scraper/dialer.js';
 
 export const CONFIG_SCHEMA_VERSION = 1;
 
@@ -154,10 +159,58 @@ const declaredPluginSchema = z.strictObject({
   ]),
 });
 
+/** `https://` only, because the token and the code of a plugin would otherwise travel unprotected. */
+const registryUrlSchema = z
+  .string()
+  .max(500)
+  .refine((value) => {
+    if (!/^https:\/\/[^\s\\@?#%]+$/i.test(value) || !URL.canParse(value)) return false;
+    const { hostname, pathname } = new URL(value);
+    return isRegistryHost(hostname) && !pathname.includes('//');
+  }, 'must be an https URL with a host name that has a dot, and without credentials, query or fragment')
+  .transform((value) => {
+    const { hostname: host, port, pathname } = new URL(value);
+    return {
+      host,
+      port: port === '' ? HTTPS_PORT : Number(port),
+      path: pathname.endsWith('/') ? pathname : `${pathname}/`,
+    };
+  });
+
+const registrySchema = z
+  .strictObject({
+    id: z
+      .string()
+      .refine(isRegistryId, 'must have only a-z, 0-9 and single hyphens, and must not be "npm"'),
+    url: registryUrlSchema,
+    authentication: z.enum(['bearer', 'none']).default('bearer'),
+    privateAddresses: z
+      .array(
+        z
+          .string()
+          .refine(
+            isPrivateNetwork,
+            'must be a private address, or a private network of at most /24 or, with IPv6, /64',
+          ),
+      )
+      .max(8)
+      .default([]),
+    caFile: directorySchema.refine(isAbsolute, 'must be an absolute path').optional(),
+  })
+  .transform(({ url, ...registry }): RegistrySettings => ({ ...registry, ...url }));
+
 const pluginsSchema = z
   .strictObject({
     mode: modeSchema.optional(),
     store: limitsSchema(PLUGIN_STORE_CEILINGS),
+    registries: z
+      .array(registrySchema)
+      .max(10)
+      .refine(
+        (registries) => new Set(registries.map(({ id }) => id)).size === registries.length,
+        'must have unique IDs',
+      )
+      .default([]),
     bundleDirectory: directorySchema.refine(isAbsolute, 'must be an absolute path').optional(),
     desired: z
       .array(declaredPluginSchema)
@@ -180,7 +233,7 @@ const pluginsSchema = z
       .max(100)
       .default([]),
   })
-  .default({ allow: [], store: {} });
+  .default({ allow: [], store: {}, registries: [] });
 
 const fileSchema = z.strictObject({
   version: z.literal(CONFIG_SCHEMA_VERSION),
@@ -229,6 +282,18 @@ const fileSchema = z.strictObject({
     .default({}),
 });
 
+/** A private registry as the file describes it. Its token has no place there. */
+export interface RegistrySettings extends PluginRegistry {
+  readonly port: number;
+  /** Where the registry begins on its host. Has a slash at both ends. */
+  readonly path: string;
+  readonly authentication: 'bearer' | 'none';
+  /** Private addresses that the name of this registry, and nothing else, may lead to. */
+  readonly privateAddresses: readonly string[];
+  /** Certificate authorities that replace those of the system, for this registry alone. */
+  readonly caFile?: string | undefined;
+}
+
 export interface ServerSettings {
   readonly host: string;
   readonly port: number;
@@ -259,6 +324,8 @@ export interface Settings {
     readonly dataDirectory: string;
     readonly limits: PluginStoreLimits;
   };
+  /** Besides the public npm registry. */
+  readonly registries: readonly RegistrySettings[];
   readonly declaration?: {
     readonly desired: readonly DeclarativePlugin[];
     readonly bundleDirectory: string | undefined;
@@ -334,7 +401,10 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
   const mode =
     fromEnvironment(env, 'TRICKSTARR_PLUGIN_MODE', modeSchema) ?? file.plugins.mode ?? 'manual';
   if (mode !== 'manual') assertSingleSource(plugins, file.providers);
-  const { desired, bundleDirectory } = file.plugins;
+  const { desired, bundleDirectory, registries } = file.plugins;
+  if (mode === 'manual' && registries.length > 0) {
+    return invalid(['plugins.registries is not allowed in manual plugin mode']);
+  }
   if (mode !== 'declarative' && (desired !== undefined || bundleDirectory !== undefined)) {
     return invalid([
       'plugins.desired and plugins.bundleDirectory are only allowed in declarative mode',
@@ -349,6 +419,13 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
   ) {
     return invalid(['plugins.bundleDirectory is required for local bundles']);
   }
+  const known = new Set(registries.map(({ id }) => id));
+  const unknown = (desired ?? []).flatMap(({ source }, index) =>
+    source.type === 'npm' && source.registry !== undefined && !known.has(source.registry)
+      ? [`plugins.desired.${String(index)}.source.registry: is not in plugins.registries`]
+      : [],
+  );
+  if (unknown.length > 0) return invalid(unknown);
   const digits = (value: string) => (/^\d+$/.test(value) ? Number(value) : value);
   const flag = (value: string) => (value === 'true' ? true : value === 'false' ? false : value);
   const list = (value: string) => value.split(',').map((item) => item.trim());
@@ -388,6 +465,7 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
         '/data',
       limits: withDefaults(DEFAULT_PLUGIN_STORE, file.plugins.store),
     },
+    registries,
     ...(desired === undefined ? {} : { declaration: { desired, bundleDirectory } }),
     providers: Object.fromEntries(
       Object.entries(file.providers).map(([id, { enabled = false, ...provider }]) => [

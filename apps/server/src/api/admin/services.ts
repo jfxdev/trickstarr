@@ -2,6 +2,7 @@ import type { PluginAcquisition } from '../../application/plugins/acquisition/pl
 import type { PluginMaintenance } from '../../application/plugins/maintenance.js';
 import type { PluginManager } from '../../application/plugins/plugin-manager.js';
 import type { ProviderDiagnostics } from '../../application/provider-diagnostics.js';
+import type { PluginRegistry } from '../../domain/plugin-acquisition.js';
 
 /**
  * What administration may use. The services check neither who is calling nor where a request comes from, so only
@@ -19,6 +20,8 @@ export interface AdminServices {
     | {
         readonly plugins: Omit<PluginManager, 'inspect' | 'install' | 'close'>;
         readonly acquisition: Omit<PluginAcquisition, 'close'>;
+        /** Private registries that a selection can name. */
+        readonly registries?: readonly PluginRegistry[];
       }
     | undefined;
 }

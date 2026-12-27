@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { isPublicAddress } from '../../src/infrastructure/scraper/address-policy.js';
+import {
+  allowingPrivate,
+  isPrivateNetwork,
+  isPublicAddress,
+} from '../../src/infrastructure/scraper/address-policy.js';
 import { createDialer, systemNetworkIo } from '../../src/infrastructure/scraper/dialer.js';
 import { isAllowedUrl, targetUrl } from '../../src/infrastructure/scraper/target.js';
 
@@ -46,6 +50,56 @@ describe('address policy', () => {
     '',
   ])('refuses %s', (address) => {
     expect(isPublicAddress(address)).toBe(false);
+  });
+});
+
+describe('private networks', () => {
+  it.each([
+    '10.1.2.3',
+    '172.16.0.0/24',
+    '192.168.1.20/32',
+    '100.64.1.1',
+    'fd12:3456::1',
+    'fd12:3456::/64',
+  ])('accept %s', (text) => {
+    expect(isPrivateNetwork(text)).toBe(true);
+    expect(allowingPrivate([text])(text.split('/')[0] ?? '')).toBe(true);
+  });
+
+  it.each([
+    ['loopback', '127.0.0.1'],
+    ['loopback', '::1'],
+    ['link-local addresses', '169.254.1.1'],
+    ['link-local addresses', 'fe80::1'],
+    ['cloud metadata', '169.254.169.254'],
+    ['cloud metadata of Azure', '168.63.129.16'],
+    ['cloud metadata of Alibaba', '100.100.100.200'],
+    ['cloud metadata of AWS', 'fd00:ec2::254'],
+    ['cloud metadata of Google', 'fd20:ce::254'],
+    ['public addresses', '93.184.215.14'],
+    ['everything', '0.0.0.0/0'],
+    ['a whole range', '10.0.0.0/8'],
+    ['more than a site', '192.168.0.0/23'],
+    ['more than a site', 'fd12:3456::/63'],
+    ['impossible prefixes', '10.0.0.1/33'],
+    ['impossible prefixes', 'fd12:3456::/129'],
+    ['mapped addresses', '::ffff:10.0.0.1'],
+    ['mapped networks', '::ffff:10.0.0.0/64'],
+    ['names', 'git.lan.example'],
+    ['nothing', ''],
+  ])('refuse %s: %s', (_name, text) => {
+    expect(isPrivateNetwork(text)).toBe(false);
+    expect(() => allowingPrivate([text])).toThrow('not a private network');
+  });
+
+  it('open what they name and nothing else', () => {
+    const accepts = allowingPrivate(['192.168.1.20', '100.100.100.0/24', 'fd12:3456::/64']);
+    const all = [
+      ...['192.168.1.20', '100.100.100.7', 'fd12:3456::9', '93.184.215.14', '2606:2800:21f::1'],
+      ...['192.168.1.21', '10.0.0.1', 'fd12:3456:0:1::9', '127.0.0.1', '169.254.169.254', '::1'],
+      ...['::ffff:192.168.1.20', '100.100.100.200', 'localhost', ''],
+    ];
+    expect(all.filter(accepts)).toEqual(all.slice(0, 5));
   });
 });
 
@@ -125,6 +179,15 @@ describe('targets', () => {
     'ftp://a.example/',
   ])('does not follow %s', (url) => {
     expect(isAllowedUrl(new URL(url), ['a.example'])).toBe(false);
+  });
+
+  it.each([
+    ['https://a.example:8443/x', true],
+    ['https://a.example/x', false],
+    ['https://a.example:9443/x', false],
+    ['http://a.example:8443/x', false],
+  ])('treats the port as part of the destination: %s', (url, allowed) => {
+    expect(isAllowedUrl(new URL(url), ['a.example'], 8443)).toBe(allowed);
   });
 
   it('follows an allowed URL', () => {

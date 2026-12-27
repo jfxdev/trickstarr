@@ -24,6 +24,7 @@ import { BACKUP_SCHEMA_VERSION } from './infrastructure/plugin-store/backup.js';
 import { LEGACY_LOCKFILE_VERSION } from './infrastructure/plugin-store/lockfile.js';
 import { describePlugins } from './infrastructure/plugins/discover-plugin-files.js';
 import { openFilesystemPluginStore } from './infrastructure/plugin-store/filesystem-plugin-store.js';
+import type { RegistryAccess } from './infrastructure/registry-access.js';
 import type { NetworkOverrides } from './infrastructure/scraper/network-runtime.js';
 
 const NO_SOURCE = { directory: undefined, allow: [] };
@@ -45,6 +46,8 @@ export interface PluginStartupOptions<Registration> {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly network?: NetworkOverrides | undefined;
+  /** Used by a declaration only. The manager gets plugins from somebody else. */
+  readonly registries: readonly RegistryAccess[];
   readonly register: (
     source: PluginSource,
     settings: Readonly<Record<string, ProviderSettings>>,

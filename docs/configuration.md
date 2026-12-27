@@ -26,7 +26,8 @@ restart.
 
 The password, the API key and the Redis URL can be read from files instead: set `TRICKSTARR_PASSWORD_FILE`,
 `TRICKSTARR_API_KEY_FILE` or `TRICKSTARR_REDIS_URL_FILE` to a path, and leave the variable itself out. See
-[Secrets in files](container.md#secrets-in-files).
+[Secrets in files](container.md#secrets-in-files). Each private registry has one more variable for its token,
+`TRICKSTARR_REGISTRY_<ID>_TOKEN`, or the same with `_FILE`.
 
 To rotate a secret, change it and restart. A new API key also gives every release
 [a new GUID](api.md#credentials).
@@ -56,6 +57,7 @@ providers:
 [Managed](plugin-management.md#turn-on-managed-mode) and [declarative](plugin-management.md#declarative-mode-gitops) mode
 refuse `plugins.allow`, `plugins.directory`, `TRICKSTARR_PLUGIN_DIR` and `providers.<id>.enabled`, so leave these out.
 If nothing is left below `plugins:`, remove that line too: an empty one stops the start.
+Both modes can also install from [private registries](private-registries.md), which `plugins.registries` lists.
 [Searching](search.md) describes `search:` and the cache.
 
 ## Scraper

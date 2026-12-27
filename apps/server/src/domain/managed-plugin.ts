@@ -33,6 +33,10 @@ export type PluginProvenance =
     };
 
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+/** A name with a dot, and no address. Unlike a source of a provider, it may be one of a private network. */
+export const isRegistryHost = (host: string): boolean =>
+  HOST.test(host) && /\.[a-z][^.]*$/.test(host);
+
 const PROVENANCE_FIELDS: Readonly<Record<string, Readonly<Record<string, RegExp>>>> = {
   local: {},
   npm: {

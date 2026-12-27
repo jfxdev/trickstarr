@@ -7,11 +7,27 @@ const REDACTED = '[REDACTED]';
 const MAX_SECRET_FILE_BYTES = 4096;
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
 
-/** Holds a secret so that printing or serializing it never reveals the value. */
-export class Secret {
+/** Printing or serializing it never reveals what it holds. */
+class Redacted {
+  toString(): string {
+    return REDACTED;
+  }
+
+  toJSON(): string {
+    return REDACTED;
+  }
+
+  [inspect.custom](): string {
+    return REDACTED;
+  }
+}
+
+/** Holds a secret that others have to know. It cannot be got back. */
+export class Secret extends Redacted {
   readonly #digest: Buffer;
 
   constructor(value: string) {
+    super();
     this.#digest = digest(value);
   }
 
@@ -25,17 +41,20 @@ export class Secret {
     // The former name of the project, on purpose: another label would change every GUID (ADR 029).
     return Buffer.from(hkdfSync('sha256', this.#digest, '', `trickster/${purpose}`, 32));
   }
+}
 
-  toString(): string {
-    return REDACTED;
+/** Holds a secret that the server presents to somebody else. */
+export class BearerToken extends Redacted {
+  readonly #value: string;
+
+  constructor(value: string) {
+    super();
+    this.#value = value;
   }
 
-  toJSON(): string {
-    return REDACTED;
-  }
-
-  [inspect.custom](): string {
-    return REDACTED;
+  /** Reveals it, as the header of a request to the one place that it is for. */
+  authorization(): string {
+    return `Bearer ${this.#value}`;
   }
 }
 
@@ -78,14 +97,17 @@ function weakness(value: string, minLength: number, allowed: RegExp): string | u
 }
 
 /** The content without the line break that editors and `echo` leave at the end, or what is wrong. */
-function readSecretFile(path: string): { readonly value: string } | { readonly issue: string } {
+export function readSecretFile(
+  path: string,
+  maxBytes = MAX_SECRET_FILE_BYTES,
+): { readonly value: string } | { readonly issue: string } {
   let file: number | undefined;
   try {
     // Non-blocking, so that a named pipe cannot hang startup.
     file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     const status = fstatSync(file);
     if (!status.isFile()) return { issue: 'does not name a regular file' };
-    if (status.size > MAX_SECRET_FILE_BYTES) return { issue: 'names a file that is too large' };
+    if (status.size > maxBytes) return { issue: 'names a file that is too large' };
     const value = readFileSync(file, 'utf8').replace(/\r?\n$/, '');
     return value === '' ? { issue: 'names an empty file' } : { value };
   } catch {
@@ -99,7 +121,11 @@ function readSecretFile(path: string): { readonly value: string } | { readonly i
 type SecretName = 'TRICKSTARR_PASSWORD' | 'TRICKSTARR_API_KEY' | 'TRICKSTARR_REDIS_URL';
 
 /** Takes a secret from its variable or from the file that `<name>_FILE` names, never from both. */
-function readSecret(env: NodeJS.ProcessEnv, name: SecretName, issues: string[]) {
+export function readSecret(
+  env: NodeJS.ProcessEnv,
+  name: SecretName | `TRICKSTARR_REGISTRY_${string}_TOKEN`,
+  issues: string[],
+): string | undefined {
   const value = env[name] ?? '';
   const path = env[`${name}_FILE`] ?? '';
   if (path === '') return value;

@@ -16,11 +16,14 @@ import { contentHasher } from './infrastructure/content-hasher.js';
 import { archiveReader } from './infrastructure/plugin-sources/archive-reader.js';
 import { createArtifactSources } from './infrastructure/plugin-sources/artifact-sources.js';
 import { readLocalBundle } from './infrastructure/plugins/declared-bundle.js';
+import type { RegistryAccess } from './infrastructure/registry-access.js';
 import type { NetworkOverrides } from './infrastructure/scraper/network-runtime.js';
 
 interface ArtifactStartupOptions {
   /** Test substitutes for the network. */
   readonly network?: NetworkOverrides | undefined;
+  /** Private registries with what is needed to reach them. */
+  readonly registries: readonly RegistryAccess[];
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -30,9 +33,11 @@ export interface AcquisitionStartupOptions extends ArtifactStartupOptions {
   readonly manager: PluginManager;
 }
 
-function artifactOptions({ clock, logger, network: { io, ca } = {} }: ArtifactStartupOptions) {
+function artifactOptions(options: ArtifactStartupOptions) {
+  const { clock, logger, registries, network: { io, ca } = {} } = options;
   return {
     sources: createArtifactSources({
+      registries,
       clock,
       logger,
       ...(io === undefined ? {} : { io }),

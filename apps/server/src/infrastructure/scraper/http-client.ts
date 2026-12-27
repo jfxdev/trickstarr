@@ -149,7 +149,8 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
         method,
         path: `${url.pathname}${url.search}`,
         headers: {
-          host,
+          // With the port, if it is not the usual one.
+          host: url.host,
           'user-agent': userAgent,
           accept: '*/*',
           ...headers,
@@ -170,7 +171,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     const next = URL.canParse(location, exchange.url.href)
       ? new URL(location, exchange.url)
       : undefined;
-    if (next === undefined || !isAllowedUrl(next, call.allowedHosts)) {
+    if (next === undefined || !isAllowedUrl(next, call.allowedHosts, dialer.port)) {
       throw new PolicyViolation('The source redirected to a destination that is not allowed');
     }
     next.hash = '';
@@ -216,8 +217,10 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   }
 
   return async (request, call) => {
+    const url = targetUrl(request.host, request.path, request.query);
+    url.port = String(dialer.port);
     const start: Exchange = {
-      url: targetUrl(request.host, request.path, request.query),
+      url,
       method: request.method ?? 'GET',
       headers: request.headers ?? {},
       body: request.body === undefined ? undefined : encode(request.body),

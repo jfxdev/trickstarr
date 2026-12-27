@@ -15,6 +15,7 @@ import {
   previewPlugin,
   type Plugins,
   type Preview,
+  type Registry,
   type Selection,
   type Source,
 } from '../api/plugins.js';
@@ -31,15 +32,19 @@ import NoticeBox from './NoticeBox.vue';
 import PluginTrust from './PluginTrust.vue';
 import StatusTag from './StatusTag.vue';
 
-const { source } = defineProps<{
+const { source, registries } = defineProps<{
   /** Where an installed plugin came from, if this is about another version of it. */
   source?: Source | undefined;
+  /** Private ones, besides the public one. */
+  registries: readonly Registry[];
 }>();
 const emit = defineEmits<{ close: []; installed: [Plugins]; open: [string] }>();
 
 const id = useId();
 const root = useTemplateRef('root');
-const form = shallowReactive(createForm(source));
+const form = shallowReactive(createForm(source, registries));
+// The registry of an installed plugin that is not, or not clearly, one of those that are configured.
+const isUnclear = form.registry === undefined;
 const isChecked = ref(false);
 const busy = ref<'preview' | 'install'>();
 const error = shallowRef<ApiError>();
@@ -161,6 +166,22 @@ const choose = (event: Event): void => {
         </fieldset>
 
         <div v-if="form.type === 'npm'" class="fields">
+          <div v-if="registries.length > 0 || isUnclear" class="field">
+            <label :for="`${id}-registry`">Registry</label>
+            <select
+              :id="`${id}-registry`"
+              v-model="form.registry"
+              class="input"
+              :aria-invalid="issue('registry') !== undefined"
+              :aria-describedby="issue('registry') ? `${id}-registry-issue` : undefined"
+            >
+              <option value="">npm</option>
+              <option v-for="one in registries" :key="one.id" :value="one.id">{{ one.id }}</option>
+            </select>
+            <span v-if="issue('registry')" :id="`${id}-registry-issue`" class="issue"
+              >Required</span
+            >
+          </div>
           <FormField
             v-model="form.package"
             label="Package"
@@ -217,8 +238,8 @@ const choose = (event: Event): void => {
             The file is sent to your Trickstarr server, and to nobody else.
           </template>
           <template v-else>
-            Trickstarr downloads exactly this from the public source. Private ones have to be
-            uploaded.
+            Trickstarr downloads exactly this from the source. Private ones have to be configured,
+            or uploaded.
           </template>
           Nothing is installed or run at this step.
         </p>

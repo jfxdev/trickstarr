@@ -67,7 +67,8 @@ docker compose -f docker/compose.yaml -f docker/compose.secrets.yaml up -d --wai
 - `compose.secrets.yaml` needs Compose 2.24 or later.
 
 Without Compose, mount the files and name them with `TRICKSTARR_PASSWORD_FILE`, `TRICKSTARR_API_KEY_FILE` and
-`TRICKSTARR_REDIS_URL_FILE`. Setting both a variable and its file is refused. See
+`TRICKSTARR_REDIS_URL_FILE`. The token of a private registry [works the same way](private-registries.md#tell-trickstarr).
+Setting both a variable and its file is refused. See
 [ADR 007](adr/007-configuration-and-persistence.md#secrets).
 
 ## Redis

@@ -8,6 +8,7 @@ import type {
   PluginRollbackRequestDto,
   PluginsResponseDto,
   PluginUpdateRequestDto,
+  ServiceStatusDto,
   UploadInstallationQueryDto,
   UploadPreviewQueryDto,
 } from '@trickstarr/server/contract';
@@ -20,6 +21,7 @@ export type Plugin = PluginDto;
 export type Plugins = PluginsResponseDto;
 export type Version = Plugin['versions'][number];
 export type Source = Version['source'];
+export type Registry = ServiceStatusDto['pluginRegistries'][number];
 export type Preview = PluginPreviewDto;
 export type Manifest = Preview['plugin'];
 

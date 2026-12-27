@@ -180,6 +180,7 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
   <PluginInstall
     v-if="installing !== undefined"
     :source="installing ? sourceOf(installing) : undefined"
+    :registries="status?.pluginRegistries ?? []"
     @close="installing = undefined"
     @installed="adopt"
     @open="open"

@@ -2,9 +2,14 @@ import { isExactVersion } from '@trickstarr/sdk';
 import { AppError } from './errors.js';
 import { isPluginProvenance } from './managed-plugin.js';
 
-/** One package of the public npm registry. Ranges and tags such as `latest` are refused. */
+/** One package of an npm registry. Ranges and tags such as `latest` are refused. */
 export interface NpmSelection {
   readonly type: 'npm';
+  /**
+   * ID of a registry that the operator has configured. Without one it is the public registry. Neither ever
+   * stands in for the other, so nobody can offer a private package under its name elsewhere.
+   */
+  readonly registry?: string;
   readonly package: string;
   /** Exact version. */
   readonly version: string;
@@ -32,8 +37,21 @@ export interface LocalSelection {
 
 export type ArtifactSelection = RemoteSelection | LocalSelection;
 
-/** The only npm registry. Another one would need credentials or widen what can be reached. */
+/** The public npm registry, which needs no configuration. */
 export const NPM_REGISTRY = 'registry.npmjs.org';
+
+/** A registry that the configuration file adds. A request can name it, but neither add nor change one. */
+export interface PluginRegistry {
+  readonly id: string;
+  /** What an installed version records as its origin. */
+  readonly host: string;
+}
+
+/** `npm` is refused, because it would look like the public registry. No ID looks like a host name. */
+export const isRegistryId = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^(?=.{1,32}$)[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(value) &&
+  value !== 'npm';
 
 const ANY_INTEGRITY = `sha512-${'A'.repeat(86)}==`;
 const ANY_SHA256 = '0'.repeat(64);
@@ -48,7 +66,8 @@ export function isRemoteSelection(value: unknown): value is RemoteSelection {
   switch (selection['type']) {
     case 'npm':
       return (
-        !('registry' in selection || 'integrity' in selection) &&
+        !('integrity' in selection) &&
+        (!('registry' in selection) || isRegistryId(selection['registry'])) &&
         isPluginProvenance({
           ...selection,
           registry: NPM_REGISTRY,
