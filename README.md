@@ -129,7 +129,8 @@ A provider is one JavaScript module for one source. Start with the [minimal prov
 ## License and security
 
 Trickstarr is [MIT licensed](LICENSE). The container image also contains software of others, under the GPL, the LGPL, the
-MPL and [more](docs/licensing.md). Its [source code](docs/licensing.md#get-the-source-code) is published next to each image.
+MPL and [more](docs/licensing.md). Its [source code](docs/licensing.md#get-the-source-code) is offered next to each image and as a
+download of its release.
 
 **Plugins are trusted code and are not sandboxed.** They run inside the server and can read its secrets, so install only
 those whose author you trust. To report a vulnerability, follow the

@@ -52,6 +52,8 @@ interface Release {
   draft: boolean;
   body: string;
   assets: string[];
+  /** What was uploaded, by name. */
+  files: Record<string, Buffer>;
   make_latest?: string;
   upload_url: string;
 }
@@ -164,6 +166,7 @@ export function createWorld(): World {
       GITHUB_REPOSITORY: 'jfxdev/trickstarr',
       RUN_URL: 'https://github.com/jfxdev/trickstarr/actions/runs/1',
       ASSETS: join(root, 'assets'),
+      BUNDLE: join(root, 'bundle'),
     } as Record<string, string>,
     settings: new Map<string, unknown>([
       ['issues/9', { state: 'closed', state_reason: 'completed' }],
@@ -193,6 +196,8 @@ export function createWorld(): World {
   // Registry
   const blobs = new Map<string, ImageLabels>();
   const configs = new Map<string, string>();
+  /** Every file of an artifact, by digest, and its manifest. */
+  const artifacts = new Map<string, Map<string, Buffer>>();
   const archives = new Map<string, { digest: string; labels: ImageLabels }>();
   const registry: Registry = {
     digest: (reference) =>
@@ -228,12 +233,27 @@ export function createWorld(): World {
         config: { digest: string };
         layers: { digest: string }[];
       };
-      for (const layer of manifest.layers) blob(layer.digest);
+      artifacts.set(
+        digest,
+        new Map([
+          ['manifest.json', Buffer.from(blob(digest))],
+          ...manifest.layers.map(
+            (layer) =>
+              [layer.digest.replace('sha256:', ''), Buffer.from(blob(layer.digest))] as const,
+          ),
+        ]),
+      );
       world.actions.push('push source');
       configs.set(digest, blob(manifest.config.digest));
       blobs.set(digest, {});
     },
     config: (digest) => configs.get(digest) ?? '',
+    pull(digest, directory) {
+      attempt('registry.pull');
+      const files = artifacts.get(digest);
+      if (files === undefined || !blobs.has(digest)) throw new Error(`No ${digest}`);
+      for (const [name, content] of files) writeFileSync(join(directory, name), content);
+    },
     tag(digest, tag) {
       const operation = tag === 'latest' ? 'latest' : tag.endsWith('-source') ? 'sourceTag' : 'tag';
       attempt(`registry.${operation}`);
@@ -296,6 +316,7 @@ export function createWorld(): World {
           ...(input as unknown as Release),
           id: releaseIds,
           assets: [],
+          files: {},
           upload_url: `https://uploads.example/${String(releaseIds)}{?name}`,
         };
         world.releases.push(release);
@@ -310,15 +331,16 @@ export function createWorld(): World {
       }
       return Promise.resolve(undefined);
     },
-    upload(url, name) {
-      try {
-        attempt('upload');
-      } catch (error) {
-        return Promise.reject(error as Error);
-      }
+    async upload(url, name, content) {
+      attempt('upload');
       const id = Number(/\/(\d+)\{/.exec(url)?.[1]);
-      world.releases.find((entry) => entry.id === id)?.assets.push(name);
-      return Promise.resolve();
+      const release = world.releases.find((entry) => entry.id === id);
+      release?.assets.push(name);
+      if (release !== undefined) {
+        release.files[name] = Buffer.from(
+          content instanceof Blob ? new Uint8Array(await content.arrayBuffer()) : content,
+        );
+      }
     },
   };
 

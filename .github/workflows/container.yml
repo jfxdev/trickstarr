@@ -37,7 +37,7 @@ jobs:
   image:
     name: Image (amd64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       RELEASE_VERSION: ${{ inputs.version }}
     steps:
@@ -112,6 +112,27 @@ jobs:
         run: |
           scripts/container-build.sh again.tar --no-cache
           test "$(scripts/container-digest.sh again.tar)" = "$(cat out/digest.txt)"
+
+      # Whoever can download the image of this run can download its source code next to it, for as long. It goes first,
+      # so that there is no image without it. Most runs have the packages of the one before; the cache saves Debian's
+      # archive 1.5 GB then, and every file is checked against the list again. See docs/licensing.md.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/source
+          key: source-${{ hashFiles('out/sources.json') }}
+      - name: Download the source code
+        run: node scripts/release/cli.ts bundle
+        env:
+          SOURCES: out/sources.json
+          LAYOUT: ${{ runner.temp }}/source
+          BUNDLE: ${{ runner.temp }}/bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-amd64-source
+          path: ${{ runner.temp }}/bundle
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

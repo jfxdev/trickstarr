@@ -150,7 +150,8 @@ jobs:
       (needs.plan.outputs.action == 'resume' ||
       (needs.image.result == 'success' && needs.publish-source.result == 'success'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The release gets the source code as files, too: 1.5 GB from the registry and to GitHub.
+    timeout-minutes: 45
     environment: release
     permissions:
       contents: write # Creates the tag and the release.
@@ -221,6 +222,7 @@ jobs:
         run: node scripts/release/cli.ts complete
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ runner.temp }}/bundle
 
   packages:
     needs: plan

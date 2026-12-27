@@ -39,6 +39,14 @@ The artifact says nothing about the version or commit of Trickstarr. What belong
 names the digests of the image and of the source. A list with the origin of every file, and the checksums, are also part
 of the release on GitHub.
 
+**The same files are part of the release on GitHub,** so that a browser is enough to get them (decided by the maintainer on
+2026-12-26). They are one tar archive in parts of 1 GiB, because a file of a release has to be smaller than 2 GiB; GitHub
+sets no limit on the size of a release. The archive is made from the artifact in the registry, so it has the same content,
+also when a later run finishes a release. It depends on nothing but the manifest of the artifact.
+
+**Images of candidates come with their source,** as an artifact of the same run, for as long as the image (decided on the
+same day). CI downloads the files for that, and keeps them in its cache.
+
 **The source comes first.** It is uploaded before the image, and gets its tag before the image does. `reserve` and `complete`
 refuse to go on without it. So there is no moment at which somebody can get an image and not its source, whichever step a
 run ends after.
@@ -58,12 +66,15 @@ as [ADR 030](030-continuous-release.md) does with `latest`.
 - **An image with the source, for `docker pull` and `docker cp`.** Needs archives around the files, whose digests are only
   known after downloading everything. One layer for each package would be more than Docker can mount, and one layer for all
   would be uploaded again for each change. The artifact can be downloaded with `oras`, `skopeo` or `curl`.
-- **Files of the release on GitHub.** Another place than that of the image, and 1.5 GB again for every release.
+- **Files of the release on GitHub instead of the artifact.** Another place than that of the image. They are offered in
+  addition, at the price of 1.5 GB again for every release.
 - **`apt-get source` while the image is built.** Fits Debian, but downloads everything for each pull request.
 
 ## Consequences
 
-- A release with a new package takes a minute or two longer. The other ones take seconds longer.
+- Every release moves 1.5 GB from the registry to GitHub, also if no package has changed. Its job may take 45 minutes.
+- Every run that builds an image keeps another 1.5 GB of artifacts for 7 days, and takes the time to make and upload them.
+- A release or a part of it that somebody deletes is not noticed by later runs, unlike an artifact in the registry.
 - GHCR grows with every update of Chromium by about 700 MB. Files that did not change are stored once.
 - Deleting something in GHCR needs care: [one artifact belongs to many versions](../supply-chain.md#keep-the-source-code).
 - That Debian names everything that was linked in statically is Debian's responsibility. It does so by its policy, and we

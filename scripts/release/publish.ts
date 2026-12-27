@@ -1,7 +1,8 @@
 // Publishes one tested image in steps that can each be repeated:
 //   0. upload its source code, without a tag, in a job before this one (`source` in commands.ts)
 //   1. upload it without a tag      2. reserve the version for commit and digests, with a tag in Git
-//   3. attest it (in the workflow)  4. tag it in the registry, its source first   5. publish the GitHub release
+//   3. attest it (in the workflow)  4. tag it in the registry, its source first   5. publish the GitHub release,
+//                                                                                    with the source as files
 //   6. move `latest`, unless a newer commit has it
 // The source code always comes before the image, so whoever can get one can get the other. Until step 2 nothing is
 // decided. From then on everything that is needed is in Git and in the registry, so
@@ -127,7 +128,14 @@ export async function completeRelease(
     ledger,
     registry,
     releases,
-  }: { readonly ledger: Ledger; readonly registry: Registry; readonly releases: Releases },
+    download,
+  }: {
+    readonly ledger: Ledger;
+    readonly registry: Registry;
+    readonly releases: Releases;
+    /** The source code as files for the release, made from what the registry has. */
+    readonly download: (version: string, source: string) => Promise<readonly Asset[]>;
+  },
   request: CompleteRequest,
 ): Promise<{ readonly latest: boolean }> {
   const { version } = request;
@@ -175,7 +183,11 @@ export async function completeRelease(
     await releases.publish({
       version,
       body: describe(request, own, notes),
-      assets: [...request.assets, ...sourceAssets(registry, own)],
+      assets: [
+        ...request.assets,
+        ...sourceAssets(registry, own),
+        ...(await download(version, source)),
+      ],
       latest: newest === own,
     });
   }
@@ -223,8 +235,17 @@ docker pull ${image}:${version}
 Check where it comes from with \`gh attestation verify oci://${image}@${digest} --repo ${repository}\`.
 
 The image contains software under the GPL, the LGPL, the MPL and other licenses. The exact source code of its packages
-is next to it, at no charge: \`oras pull ${image}:${sourceTag(version)}\`. What it consists of is in
-\`trickstarr-${version}.sources.json\` below, and how to get it without \`oras\` is in
+is next to it, at no charge: \`oras pull ${image}:${sourceTag(version)}\`. The same files can also be downloaded
+here, without a tool for registries:
+
+\`\`\`sh
+gh release download ${version} --repo ${repository} --pattern 'trickstarr-${version}.sources.tar.*'
+sha256sum --check trickstarr-${version}.sources.tar.sha256
+cat trickstarr-${version}.sources.tar.part* | tar -x
+sha256sum --check SHA256SUMS
+\`\`\`
+
+What it consists of is in \`trickstarr-${version}.sources.json\` below, and more is in
 [licensing.md](https://github.com/${repository}/blob/${commit}/docs/licensing.md#get-the-source-code).
 
 ${notes}

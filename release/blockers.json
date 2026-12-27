@@ -1,6 +1,6 @@
 {
   "image": [
-    "The maintainer has not decided the open questions about offering the source code. See \"What is not settled\" in docs/licensing.md."
+    "Patents on the codecs that the image contains have not been investigated, and the maintainer has not decided about them. See \"What is not settled\" in docs/licensing.md."
   ],
   "sdk": [],
   "provider-testing": []

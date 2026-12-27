@@ -94,6 +94,25 @@ describe('workflows', () => {
     expect(job.match(/uses: actions\/attest@/g)).toHaveLength(2);
   });
 
+  it('an image that CI keeps has its source code next to it, for as long', () => {
+    const container = read('.github/workflows/container.yml');
+    const uploads = [
+      ...container.matchAll(
+        /name: (image-amd64[\w-]*)\n +path: .+\n(?: +[\w-]+: .+\n)*? +retention-days: (\d+)/g,
+      ),
+    ];
+    // The source code first: there is no image without it.
+    expect(uploads.map(([, name, days]) => `${name ?? ''} ${days ?? ''}`)).toEqual([
+      'image-amd64-source 7',
+      'image-amd64 7',
+    ]);
+    expect(container).toContain('run: node scripts/release/cli.ts bundle');
+  });
+
+  it('a release gets the source code as files', () => {
+    expect(read('.github/workflows/release.yml')).toContain('BUNDLE: ${{ runner.temp }}/bundle');
+  });
+
   it('what runs once a week does not run in the hourly release', () => {
     // In a workflow that another one calls, this is the event of the caller.
     for (const [, text] of workflows) {
