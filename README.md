@@ -31,8 +31,8 @@ releases, magnet links and torrent files. You are responsible for being authoriz
 
 ## Quick start
 
-> **The public image is not released yet.** Until it is, [build it from a checkout](docs/container.md#start). The steps
-> below apply from the first release on.
+> **Look at the [releases](https://github.com/jfxdev/trickstarr/releases) first.** If there is none, there is no public image
+> yet, so [build it from a checkout](docs/container.md#start). The steps below need a release.
 
 You need Docker with Compose v2 on an `amd64` Linux machine.
 

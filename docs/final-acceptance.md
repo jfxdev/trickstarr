@@ -1,13 +1,14 @@
 # Final acceptance of the MVP (#9)
 
-**Recommendation: go for the MVP on `linux/amd64`, once this change is merged. No-go for the first public release** until the
-[blockers](#what-blocks-a-public-release) are settled.
+**The MVP is accepted on `linux/amd64`.** The maintainer closed #9 as completed on 2026-12-27, after the change with this page
+was merged. What the first public release still needs is [below](#what-the-first-public-release-needs). The rest of this page
+is as it was tested on 2026-12-26.
 
 - Every criterion below that can be tested here passes on [one image](#the-release-candidate). `main` before this change does
   **not** pass: there, pages that need Chromium [failed under load](#defects-found).
 - Not tested, because the hardware was not there: an Intel N5105, and Safari on an iPhone or iPad.
   [Procedures](#what-needs-hardware) are below.
-- Issue #9 stays open until somebody has accepted these gaps or closed them.
+  They remain untested.
 
 [Acceptance per issue](acceptance.md) has the evidence of the single issues. This page is about the whole product.
 
@@ -204,16 +205,18 @@ one replica, isolation of plugins, external metadata, and a marketplace.
 5. Rotate the device, change between light and dark, enlarge the text to 200 %, and repeat step 2 with VoiceOver.
 6. Record device, version of iOS, commit, and everything that was cut off, covered by the keyboard or out of reach.
 
-## What blocks a public release
+## What the first public release needs
 
-| Blocker                                                                                                                 | Who can settle it |
-| ----------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Patents on the codecs in the image are not investigated or decided ([licensing](licensing.md#what-is-not-settled))      | The maintainer    |
-| The [settings](supply-chain.md#set-up-once) of the repository and of npm                                                | The maintainer    |
-| #9 is open: this change must be merged with green CI, and the two items that were not tested must be accepted or tested | The maintainer    |
+| Question                           | State on 2026-12-27                                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Final acceptance (#9)              | Closed as completed                                                                                                                        |
+| Patents on the codecs in the image | Not investigated. The maintainer [accepts the risk](licensing.md#what-is-not-settled), which is no legal clearance. No longer a blocker    |
+| Settings of the repository         | The run of _Release_ for 986c249 found nothing missing. The gate [cannot see all of them](supply-chain.md#set-up-once)                     |
+| Packages at npm                    | npm does not know them, which holds back the packages and not the image. See [the first version](supply-chain.md#the-first-version-on-npm) |
+| Public access to the image         | Only possible [after the first release](supply-chain.md#set-up-once)                                                                       |
 
-`pnpm check:release` lists what a program can find out. #9 needs nothing that is published, so neither has to wait for the other in a circle.
-**Releases are automatic.** When #9 is closed and the other blockers are gone, the next run of _Release_ publishes without asking anybody.
+`pnpm check:release` lists what a program can find out. **Releases are automatic:** when nothing blocks a target any more, the next
+run of _Release_ publishes it without asking anybody.
 
 ## Release checklist
 

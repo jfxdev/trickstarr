@@ -1,8 +1,8 @@
 # Run Trickstarr in a container
 
-One container, no database, cache or other service. Once there are releases, set
-`TRICKSTARR_IMAGE=ghcr.io/jfxdev/trickstarr:<version>` ([versions](supply-chain.md#release)). None is published yet, so you build
-it. It serves the [REST API](api.md), [Torznab](torznab.md) and their documentation at `/docs`.
+One container, no database, cache or other service. To run a [release](https://github.com/jfxdev/trickstarr/releases), set
+`TRICKSTARR_IMAGE=ghcr.io/jfxdev/trickstarr:<version>` ([versions](supply-chain.md#release)). If there is none yet, build the
+image as shown below. It serves the [REST API](api.md), [Torznab](torznab.md) and their documentation at `/docs`.
 
 ## Start
 
