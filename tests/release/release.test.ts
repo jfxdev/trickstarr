@@ -98,6 +98,7 @@ beforeEach(() => {
     mkdirSync(join(work, 'packages', name), { recursive: true });
     writeFileSync(join(work, 'packages', name, 'package.json'), JSON.stringify({ version }));
   }
+  writeFileSync(join(work, 'Dockerfile'), `FROM x\nARG SOURCE_SET=${'b'.repeat(64)}\nRUN true\n`);
   npmHas();
   git('init', '--quiet', '--initial-branch=main');
   git('config', 'user.name', 'Test');
@@ -199,10 +200,24 @@ describe('finish', () => {
     expect(created).toContain('--generate-notes');
     expect(created).toContain('--latest=true');
     expect(created).toContain(`ghcr.io/jfxdev/trickstarr:2026.12.26@${DIGEST}`);
-    expect(rest.join('\n')).toContain('Get its source code');
+    const sources = `https://github.com/owner/name/releases/tag/sources-${'b'.repeat(64)}`;
+    expect(rest.join('\n')).toContain(`[Download its source code](${sources})`);
+    // There is no version before the first one.
+    expect(created).not.toContain('--notes-start-tag');
 
     expect(finish('2026.12.26').status).toBe(0);
     expect(log().filter((line) => line.startsWith('release '))).toHaveLength(1);
+  });
+
+  it('takes the notes from the version before, and not from a release of source code', () => {
+    git('tag', '2026.12.26.9');
+    commit('second');
+    git('tag', '2026.12.26.10');
+    git('tag', `sources-${'c'.repeat(64)}`);
+    commit('third');
+    git('tag', '2026.12.27');
+    expect(finish('2026.12.27').status).toBe(0);
+    expect(log().join('\n')).toContain('--notes-start-tag 2026.12.26.10 ');
   });
 
   it('leaves latest where it is if a later commit was released', () => {

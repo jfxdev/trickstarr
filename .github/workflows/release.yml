@@ -211,15 +211,18 @@ jobs:
       - run: npm install --global pnpm@10.34.10
       - run: pnpm install --frozen-lockfile
       - run: scripts/container-scan.sh trickstarr:ci
-      # Whoever passes the image on has to offer the source code of what is in it. This downloads only the index.
-      - name: The source code can be found
-        run: scripts/fetch-sources.sh trickstarr:ci
       - run: scripts/container-browser-tests.sh trickstarr:ci
       # The scan waits until problems are rated. This does not, but an outdated browser must not stop unrelated changes.
       - name: The browser is up to date
         run: node scripts/check-browser.mjs $STRICT
         env:
           STRICT: ${{ needs.image.outputs.version && '--strict' }}
+      # Whoever passes the image on owes the source code of what is in it. This downloads only its checksums. If it
+      # fails: docs/supply-chain.md#publish-the-source-code
+      - name: The source code can be downloaded
+        run: scripts/source-set.sh check
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # The same archive, as an operator runs it: behind TLS, with plugins, Redis, Prometheus, real browsers and
   # the applications that people use it with. See docs/final-acceptance.md.

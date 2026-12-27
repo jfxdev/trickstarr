@@ -52,14 +52,14 @@ image keeps the `copyright` file of each and the texts in `/usr/share/common-lic
 
 Read in the texts that Debian's `base-files` 13.8+deb13u8 puts into the image, in `/usr/share/common-licenses/`:
 
-| License          | For passing on binaries by download                                                                                                                                                | Met by                                                                                             |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| GPL-2.0, § 3     | One of: the source with it or at the same place; "a written offer, valid for at least three years, to give any third party" the source, for no more than the cost of passing it on | The [written offer](#written-offer)                                                                |
-| GPL-3.0, § 6d    | Access to the source, also on "a different server (operated by you or a third party)", with "clear directions next to the object code", for as long as needed                      | Debian's archive; this page, which is in the image and linked from every release                   |
-| LGPL-2.1, § 4, 6 | The source with the library or at the same place. A program that uses the library must leave it replaceable, and say that it uses it                                               | The offer and the archive, [with a remainder](#what-is-not-settled); shared libraries; this page   |
-| LGPL-3.0, § 4    | As the GPL-3.0 for the library, and the same for programs that use it                                                                                                              | As for the GPL-3.0                                                                                 |
-| MPL-2.0, § 3.2   | The source has to be available, and recipients have to be told how to get it                                                                                                       | The table below                                                                                    |
-| All of these     | Their text and the copyright notices                                                                                                                                               | `/usr/share/common-licenses/`, `/usr/share/doc/<package>/copyright`, `LICENSE` in each npm package |
+| License          | For passing on binaries by download                                                                                                                                                                                         | Met by                                                                                                                           |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| GPL-2.0, § 3     | The source with it. "Offering equivalent access to copy the source code from the same place counts as distribution of the source code". Or a written offer, valid for three years                                           | The [download](#get-the-source-code), and the [offer](#written-offer)                                                            |
+| GPL-3.0, § 6d    | "Equivalent access" to the source "through the same place", or on "a different server (operated by you or a third party)", with "clear directions next to the object code", for as long as needed                           | The download, linked from the notes of every release and from the image                                                          |
+| LGPL-2.1, § 4, 6 | The source with the library, or "equivalent access to copy the source code from the same place". **No rule for a written offer in § 4.** A program that uses the library must leave it replaceable, and say that it uses it | The download, [with a remainder](#what-is-not-settled); shared libraries, and the source of what is linked statically; this page |
+| LGPL-3.0, § 4    | As the GPL-3.0 for the library, and the same for programs that use it                                                                                                                                                       | As for the GPL-3.0                                                                                                               |
+| MPL-2.0, § 3.2   | The source has to be available, and recipients have to be told how to get it                                                                                                                                                | The download, and the table below                                                                                                |
+| All of these     | Their text and the copyright notices                                                                                                                                                                                        | `/usr/share/common-licenses/`, `/usr/share/doc/<package>/copyright`, `LICENSE` in each npm package                               |
 
 **That Trickstarr is non-commercial changes none of this.** The GPL-2.0 has one easier rule for non-commercial distribution,
 § 3c, but only for whoever got the program with a written offer. Debian offers its source at the same place instead.
@@ -69,17 +69,38 @@ Products", § 6) do not concern an image for download. Whoever sells a device wi
 
 ### Get the source code
 
-**Debian packages.** `/licenses/debian-sources.txt` in the image names every source package in its exact version, also of
-rebuilds and of what was linked in statically. Debian keeps them all in its [dated archive](https://snapshot.debian.org), with
-its patches and build scripts. This downloads them, about 1.5 GB, and checks them against Debian's signature:
+**Download it from the [releases of this repository](https://github.com/jfxdev/trickstarr/releases?q=%22Source+code%22).** The notes of
+every version link to its source code. So does the image:
 
 ```sh
-scripts/fetch-sources.sh ghcr.io/jfxdev/trickstarr:<version> sources
+docker image inspect ghcr.io/jfxdev/trickstarr:<version> \
+  --format '{{ index .Config.Labels "io.github.jfxdev.trickstarr.sources" }}'
+```
+
+There, everybody gets without an account:
+
+- `sources.tar.00`, and further parts if it does not fit into one file: about 1.5 GB. Every Debian source package with
+  Debian's patches and build scripts, as Debian signed it, and the MPL packages of the table below
+- `sources.txt`, the list of all of it, as it is in the image as `/licenses/sources.txt`
+- `SHA256SUMS` of both
+
+```sh
+sha256sum --check SHA256SUMS
+cat sources.tar.* | tar --extract
 dpkg-source --extract sources/tini_0.19.0-3.dsc      # the package dpkg-dev
 ```
 
-It needs only Docker and [the script](../scripts/fetch-sources.sh). For a single package, look it up at
-<https://snapshot.debian.org/source/>. No image is published before CI has found all of them in Debian's signed index.
+**Many versions share one download,** because the packages change less often than Trickstarr. Its name is `sources-` and the SHA-256 of
+`/licenses/sources.txt`, so the list proves that both belong together. The build of an image computes it, and no image is
+published before CI has seen that the download is there.
+
+**Version `2026.12.27`** has neither label nor link. It was built from the same pinned packages as the versions after it, and its
+source code is [`sources-93c624a5…`](https://github.com/jfxdev/trickstarr/releases/tag/sources-93c624a555c87b69f257efa7fba32f5854525a6db984b1f877f6b05b571d9ad5).
+
+**Straight from Debian and GitHub** the same files come with a [script](../scripts/fetch-sources.sh), which needs Docker and curl:
+`scripts/fetch-sources.sh <image> <directory>`. Debian keeps all versions in its [dated archive](https://snapshot.debian.org).
+Use the script from the tag of the version.
+
 How the image is put together from the packages is in the `Dockerfile`, in the tag of this repository with the name of the
 version, which is also in the label `org.opencontainers.image.version` of the image.
 
@@ -91,8 +112,8 @@ version, which is also in the label `org.opencontainers.image.version` of the im
 | `@ghostery/url-parser@1.3.1`                                                                                                                                            | [ghostery/url-parser](https://github.com/ghostery/url-parser/archive/d866962e2d65f03fc461425801b603d905cb4bbc.tar.gz) |
 | `@remusao/guess-url-type@2.1.0`, `@remusao/small@2.1.0`, `@remusao/smaz@2.2.0`, `@remusao/smaz-compress@2.2.0`, `@remusao/smaz-decompress@2.2.0`, `@remusao/trie@2.1.0` | [remusao/mono](https://github.com/remusao/mono/archive/27c72bf6f12f8e500b19509eef5eb14445e6e2d5.tar.gz)               |
 
-**Whoever updates one of them must update the table.** `npm view <package> gitHead` names the commit; compare it with the tag
-of its repository.
+**Whoever updates one of them must update the table,** from which the build of the image takes the list.
+`npm view <package> gitHead` names the commit; compare it with the tag of its repository.
 
 ### Written offer
 
@@ -102,35 +123,45 @@ used for software interchange, for no more than the cost of physically passing i
 the last day on which that version was offered for download. To take it up, open an
 [issue](https://github.com/jfxdev/trickstarr/issues) that names the version.
 
-It covers what this repository publishes, including the images that CI keeps for some days as artifacts of its runs. How the
-maintainer can keep it is in [Supply chain](supply-chain.md#keep-the-offer).
+The offer comes in addition to the download, also for the versions before there was one. It covers what this repository
+publishes, including the images that CI keeps for some days as artifacts of its runs. How the maintainer can keep it is in
+[Supply chain](supply-chain.md#keep-the-source-code).
 
 ### Passing it on
 
 **Whoever passes the image on,** for example in a registry of their own, has the same duties, and this offer does not meet them
-for others. Give the source with it, for example with the script above, or make an offer of your own. A local build has the version
-`0.0.0-dev`, and nobody offers its source but whoever passes it on.
+for others. Give the source with it: the download above contains all of it. A link to our copy may not be enough, see the
+[table above](#what-the-licenses-ask-for). A local build has the version `0.0.0-dev`, and nobody offers its source but whoever passes it on.
 
 ### What the maintainer has decided
 
 These are decisions about how to meet the duties, not legal advice, and no lawyer has reviewed them.
 
-1. **Releases do not carry the source code.** An archive of 1.5 GB for each release and each build of CI was tried, and stopped the
-   first release (2026-12-27). It is offered as above instead. [ADR 031](adr/031-corresponding-source.md) has the alternatives.
+1. **The source code is published once for each set of packages,** as a release of its own on GitHub, where also the releases of
+   Trickstarr are. An archive for each release was tried, and stopped the first one (2026-12-27). An offer alone replaced it for
+   some hours, but the LGPL-2.1 has no rule for that. [ADR 031](adr/031-corresponding-source.md) has the alternatives.
 2. **Debian's record is enough.** For what is linked into a package statically we rely on `Built-Using` and
    `Static-Built-Using`. **Caveat:** Chromium names nothing there, although parts of the Rust compiler's library are in it.
    Those are under permissive licenses.
 
 ### What is not settled
 
-**Libraries under the LGPL-2.1 without "or any later version".** Its § 4 asks for the source with the library or at the same
-place, and has no rule for a written offer or the server of a third party. Where a notice allows later versions, as that of the C
-library does, the LGPL-3.0 can be used, which has one. Read on 2026-12-27 in those `copyright` files that a program can read (129
-of 182), it is missing for `libaudit`, `libmpg123` and `libseccomp`, and for parts of Perl and Chromium. For these, the offer goes as far
-as § 3 allows, which lets anybody use the GPL-2.0 for a copy instead, but asks to change the notices for that. **Whether the
-offer is enough for them is open.** Whoever wants to be sure has to put their source next to the image.
+**Whether GitHub's releases are "the same place" as its container registry.** The LGPL-2.1 (§ 4) and the GPL-2.0 (§ 3) ask for
+"equivalent access to copy the source code from the same place". Both are at GitHub, belong to this repository, need no account and
+cost nothing, and each version links to its source code. The addresses are different, though: `github.com` and `ghcr.io`. We take
+that for equivalent access, but neither license defines the words, and nobody has confirmed it.
 
-**Debian's archive is not ours.** The duty stays with whoever offers the image, also if `snapshot.debian.org` is slow, changes or ends.
+This matters where neither a written offer nor the GPL-3.0's rule for other servers can be used, because a notice does not
+allow later versions of the LGPL-2.1. Read on 2026-12-27 in all 182 `copyright` files, that is so for `libaudit`, `libmpg123` and `libseccomp`,
+and for parts of Perl and Chromium. In the 53 files that a program cannot read there is none: 8 of them name a GNU license, each
+in a version "or later", or without one. What a `copyright` file does not say, we do not know.
+
+**Images from before the source code was published.** `2026.12.27` could be downloaded with only the offer and directions to
+Debian's archive. For the libraries above that was probably not enough. Its source code is published now, and the offer
+holds. Whether that heals it is a question for a lawyer.
+
+**The copy is at GitHub only.** The duty stays with whoever offers the image, also if a release is deleted or GitHub ends the
+service. The [offer](supply-chain.md#keep-the-source-code) would then have to be met in another way.
 
 **Patents,** for example on video and audio formats in Chromium and its libraries. Nobody has investigated which patents
 could concern the codecs in the image, in which countries, or whether passing the image on needs a license. No lawyer has
@@ -152,8 +183,8 @@ Trickstarr is a non-commercial open source project, primarily for personal use. 
 
 **The browser is Debian's `chromium-headless-shell`.** Its `copyright` file, read on 2026-12-26 for 156.0.8078.159-1~deb13u1,
 puts Chromium under the BSD-3-Clause license, which allows redistribution in binary form with the notice, and lists the
-licenses of what it contains. The image has that file. Some parts are under the LGPL, and its source is offered like that
-of all packages.
+licenses of what it contains. The image has that file. Some parts are under the LGPL, and its source can be
+downloaded like that of all packages.
 
 ### Why not Google's build
 

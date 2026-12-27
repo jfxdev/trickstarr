@@ -90,6 +90,13 @@ describe('workflows', () => {
     expect(text).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
   });
 
+  it('every image needs published source code, and no workflow transfers it', () => {
+    expect(jobs.get('image-content')).toContain('run: scripts/source-set.sh check\n');
+    for (const [, text] of workflows) {
+      expect(text).not.toMatch(/fetch-sources|source-set\.sh publish/);
+    }
+  });
+
   // The rules of the branch main ask for these. Another name would hold up every pull request.
   it('the required checks keep their names', () => {
     for (const name of [
@@ -139,10 +146,16 @@ describe('container image', () => {
 
   it('says how to get the source code of what is in it', () => {
     expect(dockerfile).toMatch(/^COPY LICENSE docs\/licensing\.md \/licenses\/$/m);
-    expect(dockerfile).toContain('/licenses/debian-sources.txt');
+    // The build fails if this is not the digest of the list of what is in the image.
+    expect(dockerfile).toMatch(/^ARG SOURCE_SET=[0-9a-f]{64}$/m);
+    expect(dockerfile).toContain('test "$actual" = "$SOURCE_SET"');
+    expect(dockerfile).toContain('/releases/tag/sources-$SOURCE_SET"');
     const page = read('docs/licensing.md');
     expect(page).toContain('Written offer');
     expect(page).toContain('scripts/fetch-sources.sh');
+    // From here the build of the image takes the MPL packages.
+    const archives = /\]\(https:\/\/github\.com\/[^/)]+\/[^/)]+\/archive\/[0-9a-f]{40}\.tar\.gz\)/g;
+    expect(page.match(archives)).toHaveLength(3);
     // The notes of every release link to this heading.
     expect(page).toMatch(/^### Get the source code$/m);
     expect(read('scripts/release.sh')).toContain('docs/licensing.md#get-the-source-code');

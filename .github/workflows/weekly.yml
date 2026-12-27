@@ -37,7 +37,9 @@ jobs:
       - if: ${{ !cancelled() }}
         run: scripts/container-scan.sh trickstarr:weekly
       - if: ${{ !cancelled() }}
-        run: scripts/fetch-sources.sh trickstarr:weekly
+        run: scripts/source-set.sh check
+        env:
+          GH_TOKEN: ${{ github.token }}
       - if: ${{ !cancelled() }}
         run: node scripts/check-browser.mjs --strict
 

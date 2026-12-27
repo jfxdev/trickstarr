@@ -236,8 +236,9 @@ Every push to `main` is released automatically once all gates pass
 - **Keep it simple.** One build of the image for each release, published as it was tested. The steps are in `scripts/release.sh`, and
   each can be repeated. Prefer what GitHub offers, and add no queue, gate or state of our own without an ADR.
 - Images carry an SBOM and provenance, and the same commit gives the same image digest. Keep it that way.
-- **The image names the exact source code of its packages, which is offered in writing** ([ADR 031](docs/adr/031-corresponding-source.md)).
-  Being non-commercial frees nobody from this. An update of an MPL package needs its commit in `docs/licensing.md`.
+- **The source code of the packages in the image is published once for each set of packages,** named by the digest in `SOURCE_SET`
+  ([ADR 031](docs/adr/031-corresponding-source.md)). Being non-commercial frees nobody from this. An update of an MPL package needs its commit in
+  `docs/licensing.md`. The maintainer uploads a new set by hand with `scripts/source-set.sh`, the one exception to the rule above. Never delete one.
 
 ## Definition of done
 

@@ -4,7 +4,7 @@
 // the image has to say about itself, everywhere.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,6 +63,7 @@ function inspectImage() {
   report.architecture = architecture;
   report.version = config.Labels['org.opencontainers.image.version'];
   report.revision = config.Labels['org.opencontainers.image.revision'];
+  report.sources = config.Labels['io.github.jfxdev.trickstarr.sources'];
   const { SMOKE_VERSION: version = report.version, SMOKE_REVISION: revision = report.revision } =
     process.env;
   assert.deepEqual([report.version, report.revision], [version, revision], 'another build');
@@ -267,7 +268,11 @@ function isConfined() {
   assert.equal(providers.stdout, '', 'the image contains a provider');
   assert.match(inside(['cat', '/licenses/licensing.md']).stdout, /The EasyList authors/);
   assert.match(inside(['cat', '/licenses/licensing.md']).stdout, /Written offer/);
-  assert.match(inside(['cat', '/licenses/debian-sources.txt']).stdout, /^chromium=\S+$/m);
+  const sources = inside(['cat', '/licenses/sources.txt']).stdout;
+  assert.match(sources, /^chromium=\S+$/m);
+  assert.match(sources, /^https:\/\/github\.com\/ghostery\/adblocker\/archive\//m);
+  const set = createHash('sha256').update(`${sources}\n`).digest('hex');
+  assert.equal(report.sources, `https://github.com/jfxdev/trickstarr/releases/tag/sources-${set}`);
   assert.match(inside(['cat', '/licenses/swagger-ui/NOTICE']).stdout, /SmartBear/);
   assert.match(inside(['cat', '/licenses/web/license.md']).stdout, /primevue/i);
   const web = inside(['find', '/app/apps/web', '-type', 'f']).stdout.split('\n');

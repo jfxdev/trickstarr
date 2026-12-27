@@ -32,8 +32,8 @@ the notice in [licensing.md](../licensing.md). Digests are checked during the bu
 **Publishing.** Every push to main is released once all checks pass, without a reviewer. What was tested is published as it
 is, not rebuilt ([ADR 030](030-continuous-release.md)).
 
-**Source code.** The image lists the exact source of its packages, and it is offered to everybody
-([ADR 031](031-corresponding-source.md)).
+**Source code.** The image lists the exact source of its packages, and names the release where it
+can be downloaded ([ADR 031](031-corresponding-source.md)).
 
 **Architectures.** Only amd64 is supported and can be built. CI used to evaluate arm64 in a job that was
 allowed to fail; that was removed to keep the MVP to what it ships. arm64 is planned for after the MVP
