@@ -1,6 +1,6 @@
 # Supply chain and releases
 
-Every push to main is released automatically once [nothing is in the way](#what-has-to-be-true). What has been published is
+Every push to main is released automatically once all checks have passed. What has been published is
 on the page of [releases](https://github.com/jfxdev/trickstarr/releases), and at npm. If there is no release, there is no
 public image. On 2026-12-27 there was neither a release nor a package.
 
@@ -15,30 +15,33 @@ public image. On 2026-12-27 there was neither a release nor a package.
 | npm packages                    | Lockfile, no install scripts   | `pnpm-lock.yaml`                   |
 | Filter lists                    | Commit and SHA-256             | `filters.lock.json`                |
 | Source code of Debian packages  | Debian's signed index          | The same snapshot                  |
-| Source code of MPL packages     | Commit and SHA-256             | `release/npm-sources.json`         |
+| Source code of MPL packages     | Commit                         | [Licensing](licensing.md)          |
 | GitHub Actions                  | Commit                         | `.github/workflows/`               |
-| BuildKit, SBOM generator, Trivy | Digest                         | `scripts/`, `container.yml`        |
+| BuildKit, SBOM generator, Trivy | Digest                         | `scripts/container-*.sh`           |
 | Seccomp profile                 | Digest of the upstream profile | `tests/integration/`               |
 
-The same commit gives the same image digest, if it is built from a fresh clone and without a cache. CI checks that every week. Attestations contain build
+The same commit gives the same image digest, if it is built from a fresh clone and without a cache. `weekly.yml` checks that. Attestations contain build
 times, so the digest of the index around them differs; `scripts/container-digest.sh` prints the one
 that must not.
 
 ## What is checked
 
-| Check                                                                  | When                                        | On a finding |
-| ---------------------------------------------------------------------- | ------------------------------------------- | ------------ |
-| `pnpm audit` on production (moderate) and all (high) packages          | Every change, weekly                        | Fails        |
-| `pnpm check:licenses`                                                  | Every change, weekly                        | Fails        |
-| `pnpm check:packages`, `pnpm test:pack`                                | Every change, weekly                        | Fails        |
-| Trivy on the image: fixable HIGH and CRITICAL, and secrets             | Every change, weekly                        | Fails        |
-| Every package in the image has its notices and its exact source code   | Every change, weekly                        | Fails        |
-| Source code uploaded, downloaded and unpacked (a local registry)       | Weekly                                      | Fails        |
-| Smoke test, with a planted secret that must not reach the image or log | Every change, weekly                        | Fails        |
-| [Acceptance](final-acceptance.md) of the image, as an operator runs it | Every change, weekly; before release        | Fails        |
-| Browser tests of the scraper, with the browser of the image            | Every change, weekly                        | Fails        |
-| `pnpm check:browser`                                                   | Every change, weekly; before release        | Warns; fails |
-| Prowlarr, Sonarr and Radarr                                            | Changes to the server; every commit on main | Fails        |
+`release.yml` runs the same jobs for pull requests and for main. `weekly.yml` looks for what goes wrong without a change; nothing
+waits for it, and it can be started by hand.
+
+| Check                                                                  | When                       | On a finding                 |
+| ---------------------------------------------------------------------- | -------------------------- | ---------------------------- |
+| Format, lint, types, dependencies, tests with coverage, size           | Every change               | Fails                        |
+| `pnpm audit` on production (moderate) and all (high) packages          | Every change, weekly       | Fails                        |
+| `pnpm check:licenses`, `pnpm check:packages`, `pnpm test:pack`         | Every change               | Fails                        |
+| Trivy on the image: fixable HIGH and CRITICAL, and secrets             | Every change, weekly       | Fails                        |
+| Every package in the image has its notices and its exact source code   | Every change, weekly       | Fails                        |
+| Smoke test, with a planted secret that must not reach the image or log | Every change               | Fails                        |
+| [Acceptance](final-acceptance.md) of the image, as an operator runs it | Every change               | Fails                        |
+| Browser tests of the scraper, with the browser of the image            | Every change               | Fails                        |
+| Prowlarr, Sonarr and Radarr                                            | Every change               | Fails                        |
+| `pnpm check:browser`                                                   | Every change; main, weekly | Warns; fails on main, weekly |
+| The same commit gives the same image                                   | Weekly                     | Fails                        |
 
 **The packages inside the web UI are not in the SBOM,** because the image contains only the compiled files. `pnpm audit`
 and `check:licenses` cover them, and `/licenses/web/license.md` in the image lists them with their versions.
@@ -81,152 +84,100 @@ scripts/container-browser-tests.sh trickstarr:local    # needs `pnpm install`
 ## Release
 
 [ADR 030](adr/030-continuous-release.md) explains the decisions. Nobody chooses a version, creates a tag or approves a
-run:
+run. A push to main starts `release.yml`:
 
-1. A push to main starts `candidate.yml`. It runs every gate for that commit and keeps the image and the packages as
-   artifacts. It publishes nothing.
-2. `release.yml` finds the commit, builds the image once more with its version, tests and scans it. It publishes the
-   [source code](adr/031-corresponding-source.md) of its packages as `ghcr.io/jfxdev/trickstarr:<version>-source`, and then
-   exactly that archive as `ghcr.io/jfxdev/trickstarr:<version>`, with SBOM, provenance and a release on GitHub. Then it
-   moves `latest`. The release on GitHub has the source code as files, too. A candidate and every other run that builds an
-   image keep its source as the artifact `image-amd64-source` for 7 days.
-3. If `packages/sdk` or `packages/provider-testing` has a version that npm does not have, the tested tarballs go to npm.
+1. All checks run. The image is built once, with its version, and everything after that uses this archive.
+2. _Publish the image_ creates the tag in Git, uploads the tested archive as `ghcr.io/jfxdev/trickstarr:<version>` with SBOM and
+   provenance, attests it, moves `latest`, and creates the release on GitHub with generated notes.
+3. _Publish the packages_ uploads the tested tarballs of `packages/sdk` and `packages/provider-testing` to npm, if it does not have
+   their versions. Neither of the two jobs waits for the other.
 
 The application has the UTC date as its version: `2026.12.26`, and for further releases on that day `2026.12.26.1`,
-`2026.12.26.2` and so on. **The packages have SemVer.** To publish one, change the version in its `package.json`, and
-`SDK_VERSION` with that of the SDK. The toolkit needs a new version whenever the SDK gets one. If a package changes
-without a new version, CI warns and npm keeps what it has.
+`2026.12.26.2` and so on. Pushes during a release are released together, as one version. **The packages have SemVer.** To publish
+one, change the version in its `package.json`, and `SDK_VERSION` with that of the SDK. The toolkit needs a new version whenever
+the SDK gets one. If a package changes without a new version, CI warns and npm keeps what it has.
 
-### What has to be true
-
-`release.yml` checks this in every run and lists what is missing. What cannot be confirmed counts as a blocker.
-`pnpm check:release` lists the settings, the recorded blockers and the state of the packages, for your files. It does
-**not** look at the gates of a commit, `check:browser --strict`, or the smoke test and scan of the image with its version:
-see the runs of _Candidate_ and _Release_ for these.
-
-| For        | Condition                                                                                          |
-| ---------- | -------------------------------------------------------------------------------------------------- |
-| Everything | Issue #9 is closed as completed                                                                    |
-| Everything | `main` is protected                                                                                |
-| Everything | The environment `release` exists, admits only `main`, and waits for nobody                         |
-| Everything | `release/blockers.json` has nothing for the target, in the commit and on main                      |
-| Everything | Every gate has passed for the commit                                                               |
-| The image  | A ruleset keeps tags such as `2026.12.26.1` from being changed or deleted                          |
-| The image  | `check:browser --strict` passes, and the image with its version passes the smoke test and the scan |
-| A package  | It is not `private`, and npm knows it already                                                      |
+The logic is in [`scripts/release.sh`](../scripts/release.sh), and its tests in `tests/release`.
 
 ### Set up once
 
-Only the maintainer can do this.
+Only the maintainer can do this, and no program checks it.
 
 1. **Protect main:** _Settings, Rules, New branch ruleset_ for `main`. Require a pull request and the checks _Quality_
-   (three times), _Web UI (WebKit)_, _Image (amd64)_, _Acceptance (amd64)_ and _Packages, licenses and advisories_. Block force pushes and
-   deletion. _Torznab applications_ only runs for some changes, so do not require it.
+   (three times), _Web UI (WebKit)_, _Image (amd64)_, _Acceptance (amd64)_, _Packages, licenses and advisories_ and
+   _Torznab applications_. Block force pushes and deletion.
 2. **Protect the versions:** a tag ruleset for `refs/tags/[0-9]*` with _Restrict updates_ and _Restrict deletions_, active
-   with an empty bypass list and no excluded tags. The gate accepts this pattern, `refs/tags/*` and _All tags_. Do not
-   restrict creation, or the workflow cannot create tags.
-3. **Environment:** create `release`. Under _Selected branches and tags_ add `main` and nothing else; _Protected branches
-   only_ is refused, because it admits every protected branch. Add neither reviewers nor a wait timer.
-4. **Immutable releases:** turn them on in the settings of the repository. The workflow adds all files before it publishes
-   a release, so it works with them.
+   with an empty bypass list and no excluded tags. Do not restrict creation, or the workflow cannot create tags.
+3. **Environment:** create `release`. Under _Selected branches and tags_ add `main` and nothing else.
+4. **Immutable releases:** turn them on in the settings of the repository.
 5. **Actions:** leave the default permissions of the token at reading. The workflows ask for what they need.
 6. **npm:** see below.
 7. **GHCR:** after the first release, make the package `trickstarr` public. Until then, `docker pull` may be refused, although
    the release on GitHub names the image. Check that the package is linked to this repository, and that
-   `docker pull ghcr.io/jfxdev/trickstarr:<version>` and `oras pull ghcr.io/jfxdev/trickstarr:<version>-source` work without
-   signing in.
+   `docker pull ghcr.io/jfxdev/trickstarr:<version>` works without signing in.
 8. **Reports of vulnerabilities:** turn on _Private vulnerability reporting_ in the security settings.
    [SECURITY.md](../SECURITY.md) points there.
-9. **Clear the blockers:** settle what `release/blockers.json` lists, if anything, and remove it there in a pull request.
-   Close #9 as completed.
-
-The gate cannot see bypass lists or whether immutable releases are on. Check these yourself.
 
 **Watch the first release of a commit that changes a workflow file.** The pipeline tags commits with the token of the
-workflow. Whether GitHub lets that token tag such a commit is not verified. If it refuses, nothing is reserved or
-released, and the run says so.
+workflow. Whether GitHub lets that token tag such a commit is not verified. If it refuses, nothing is uploaded, and the
+run says so.
 
 #### The first version on npm
 
-npm lets a package trust a workflow only after the package exists, so the pipeline cannot create one. Once, with an account
-of the organization `trickstarr` that has two-factor authentication:
+npm lets a package trust a workflow only after the package exists, so the pipeline cannot create one. Until then it warns and
+publishes no package. Once, with an account of the organization `trickstarr` that has two-factor authentication:
 
-1. **Disable the workflow _Release_.** As soon as npm knows a package, the next run publishes it. If that happens before the
-   steps below are done for **both** packages, the run fails, and after three failures the commit is given up.
-2. For each package, publish an empty placeholder from an empty directory, not a real version. `package.json` needs only
+1. For each package, publish an empty placeholder from an empty directory, not a real version. `package.json` needs only
    `name`, the version `0.0.0` and `"description": "Placeholder"`: `npm publish --access public --tag placeholder`.
-3. For each package, add a trusted publisher in its settings: GitHub Actions, `jfxdev/trickstarr`, workflow `release.yml`,
+2. For each package, add a trusted publisher in its settings: GitHub Actions, `jfxdev/trickstarr`, workflow `release.yml`,
    environment `release`. **Allow it to run `npm publish`.** npm asks for this permission separately, and one that only
    allows `npm stage publish` is not enough. Disallow tokens. The same with npm 11.15 or later, except for the tokens:
    `npm trust github <package> --file release.yml --repo jfxdev/trickstarr --env release --allow-publish`.
-4. Enable _Release_ again, and start it at once by hand with the full SHA of the newest accepted commit on main as `commit`.
-   Without it, the run takes the oldest commit with these versions. The READMEs of that one say that the packages are not
-   published, and a version at npm cannot be changed.
-5. After the first real versions, deprecate the placeholders: `npm deprecate <package>@0.0.0 "Placeholder"`.
+3. Start _CI and release_ by hand for main, or wait for the next push. A run between the first two steps fails in
+   _Publish the packages_, which holds up nothing else.
+4. After the first real versions, deprecate the placeholders: `npm deprecate <package>@0.0.0 "Placeholder"`.
 
 The real versions then all come from the pipeline, with provenance.
 
 ### When something goes wrong
 
-Look at the summary of the latest run of _Release_: it lists every commit without a complete release and the reason.
+Look at the failed run of _CI and release_ on main.
 
-| What it says                               | What to do                                                                                                                                                                                  |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `failed its checks`                        | Run the failed jobs of its _Candidate_ again if it was a coincidence. Otherwise fix it in a new commit                                                                                      |
-| `waiting for its checks`, `without checks` | Nothing. Missing checks are started after an hour                                                                                                                                           |
-| `incomplete`                               | Nothing. The next run finishes it, at the latest after an hour                                                                                                                              |
-| `given up`                                 | Fix the cause, then start _Release_ with the full SHA as `commit`                                                                                                                           |
-| `held by its own blockers`                 | Nothing. A later commit without the blocker is released                                                                                                                                     |
-| `The tag … was not made by a release`      | Find out who made it. Its number is skipped                                                                                                                                                 |
-| `… in the registry, not …`                 | Somebody changed a version in GHCR. Find out who, and delete the wrong tag. The next run puts the right image back, unless the commit is `given up`: then start _Release_ with its full SHA |
-| `does not have the source code …`          | Somebody deleted it from GHCR. See [Restore lost source code](#restore-lost-source-code)                                                                                                    |
-| `Debian's index has no source of …`        | A package in the image is not from the snapshot. Look at how it got there. Do not go around the check                                                                                       |
-| `release/npm-sources.json has no source …` | Record the commit that the new version was built from: `npm view <package> gitHead`, and compare it with the tag of its repository                                                          |
-| `npm has other content as …`               | That version was published from elsewhere. Raise the version of the package                                                                                                                 |
+| What failed                       | What to do                                                                                                              |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| A check, by coincidence           | _Re-run failed jobs._ Everything that needs them follows                                                                |
+| A check, for a reason             | Fix it in a new commit. Nothing was published                                                                           |
+| _Publish the image_               | _Re-run failed jobs_ within 7 days, while the archive is kept. It goes on where it stopped, and never replaces an image |
+| `… belongs to …`                  | Another commit got the number in the meantime. _Re-run all jobs_ for a new one                                          |
+| `… is an image of …`              | Somebody uploaded it to GHCR by hand. Find out who, delete it, and repeat the job                                       |
+| _Publish the packages_            | _Re-run failed jobs._ Versions that npm has are skipped. The image is not affected                                      |
+| `The source code can be found`    | A package in the image is not from the snapshot, or Debian's archive does not answer. Do not go around the check        |
+| `has no source code of …`         | Record the commit that the new version was built from in the [table](licensing.md#get-the-source-code)                  |
+| `is published with other content` | Raise the version of the package                                                                                        |
 
 - **Withdraw a release:** versions do not change, so revert the commit. The next release becomes `latest`. Until then,
-  operators can pin the version before it. To stop all releases at once, disable the workflow _Release_ or add a blocker.
+  operators can pin the version before it.
+- **Stop all releases:** add yourself as a required reviewer to the environment `release`. Checks go on, and nothing is published
+  that you do not approve.
 - **Roll back an instance:** set `TRICKSTARR_IMAGE` to an earlier version or digest. See
   [Plugin management](plugin-management.md) for what a downgrade means for `/data`.
-- GitHub turns schedules off in repositories without activity for 60 days. The next push starts releases anyway.
 
-### Keep the source code
+### Keep the offer
 
-**The source has to stay for as long as anybody can get the image.** The [licenses](licensing.md#what-the-licenses-ask-for)
-ask for this, and it is the only rule: three years are for written offers, and there are none.
+The image comes with an [offer of its source code](licensing.md#written-offer) for three years. No release uploads it, and nothing
+here reminds the maintainer of it.
 
-- **Never delete or change a tag that ends with `-source`** while the image of that version exists in GHCR, with or without a
-  tag. Do not set up anything that cleans up GHCR by age, or that deletes what has no tag.
-- **To remove a version for good,** delete the image first. **Its source belongs to other versions as well:** GHCR deletes
-  whatever has the same digest, with all its tags. So delete it only if no other version names it. This lists them:
-  `git for-each-ref refs/tags --format='%(refname:short) %(contents)' | grep -E '^[0-9.]+ |Source-Digest'`.
-- **If the repository or the package moves or closes,** take the image offline before the source.
-- Every run of _Release_ checks that each version still has its source in GHCR.
-- **Never delete the `.sources.tar` files of a release** while the image of that version can be had. No run notices it. Put
-  them back from the artifact: they are the same parts for the same artifact.
-
-### Restore lost source code
-
-The same packages always give the same digest, and `snapshot.debian.org` keeps every version. With `skopeo`, signed in to
-`ghcr.io` with a token that may write packages, on an up-to-date main:
-
-```sh
-gh release download <version> --pattern '*.sources.json' --output sources.json
-SOURCES=sources.json LAYOUT="$(mktemp -d)" node scripts/release/cli.ts source
-git cat-file -p <version>    # has to name the same Source-Digest
-```
-
-Then start _Release_ with the full SHA of the commit as `commit`. It puts the tag back. If the digest is another one, the tools
-have changed since that release: use them as they were in the commit of main at that time. Until the source is back, take the
-image offline if this lasts.
+- **Debian's archive has every version today.** So a request can be answered with `scripts/fetch-sources.sh`.
+- **A copy of one's own is safer.** Run the script when `DEBIAN_SNAPSHOT` has changed, and keep the 1.5 GB outside of GitHub. Most
+  files stay the same from one snapshot to the next.
+- **The three years start when a version is no longer offered.** Deleting old versions from GHCR lets them start.
 
 ### Verify a release
 
 ```sh
 gh attestation verify oci://ghcr.io/jfxdev/trickstarr:<version> --repo jfxdev/trickstarr
-gh attestation verify oci://ghcr.io/jfxdev/trickstarr:<version>-source --repo jfxdev/trickstarr
 docker buildx imagetools inspect ghcr.io/jfxdev/trickstarr:<version> --format '{{ json .SBOM }}'
-git cat-file -p <version>    # commit, and the digests of image and source code
+docker buildx imagetools inspect ghcr.io/jfxdev/trickstarr:<version> --format '{{ json .Provenance }}'
 npm audit signatures         # where the packages are installed
 ```
 
@@ -234,3 +185,7 @@ npm audit signatures         # where the packages are installed
 
 The notes of each release name the SDK of its server. The [table in ADR 008](adr/008-compatibility.md#compatibility-matrix)
 says what fits together.
+
+### Before and after
+
+Measured on the pull request of this change; see there.

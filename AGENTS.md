@@ -209,7 +209,7 @@ Part of the MVP, and part of the same image and origin ([ADR 020](docs/adr/020-w
 ## Quality gates
 
 - **At least 80% of statements, branches, functions and lines,** globally and for each package: server, web UI, SDK, toolkit,
-  every provider and `scripts/release`. Never lower a threshold or exclude production code. Only generated files and
+  and every provider. Never lower a threshold or exclude production code. Only generated files and
   fixtures may be excluded, with a documented reason.
 - **Tests are deterministic and offline,** with synthetic fixtures and a fake clock. Test failures, not only success: timeouts,
   cancellation, malformed and hostile input, limits, restarts. New providers pass the conformance checks.
@@ -222,22 +222,22 @@ Part of the MVP, and part of the same image and origin ([ADR 020](docs/adr/020-w
 
 ## Releases
 
-Every commit on `main` is released automatically once all gates pass and nothing blocks it
+Every push to `main` is released automatically once all gates pass
 ([ADR 030](docs/adr/030-continuous-release.md), [Supply chain and releases](docs/supply-chain.md#release)).
 
 - **Application and image have CalVer in UTC:** `YYYY.MM.DD`, then `YYYY.MM.DD.1`, `.2` and so on. Never choose a version,
   create or move a tag, or publish by hand or from a branch. `0.0.0` in the `package.json` of root, server and web UI stays.
 - **`@trickstarr/sdk` and `@trickstarr/provider-testing` have SemVer,** never CalVer. Raise the version in the pull request that
   changes the package, together with `SDK_VERSION` for the SDK. The toolkit needs a new version whenever the SDK gets one.
-- **A published version never changes.** Fix forward or revert. An interrupted publication is continued by a later run, not
-  repaired by hand.
-- `candidate.yml` validates and publishes nothing; `release.yml` publishes. Only its publishing jobs may write contents, packages
-  or identity tokens. Other jobs may at most start workflows and write commit statuses.
-- The logic is in `scripts/release`: strict TypeScript, Node.js only. Test every change with the order of events it is about.
+- **A published version never changes.** Fix forward or revert. An interrupted publication is continued by running its job again.
+- **Two workflows:** `release.yml` checks everything and publishes from main, `weekly.yml` has what is slow or optional. Only the
+  publishing jobs may write contents, packages, attestations or identity tokens. The branch rules name the other jobs, so do
+  not rename them.
+- **Keep it simple.** One build of the image for each release, published as it was tested. The steps are in `scripts/release.sh`, and
+  each can be repeated. Prefer what GitHub offers, and add no queue, gate or state of our own without an ADR.
 - Images carry an SBOM and provenance, and the same commit gives the same image digest. Keep it that way.
-- The exact source code of the Debian and MPL packages is published next to each image, and before it
-  ([ADR 031](docs/adr/031-corresponding-source.md)).
-- `release/blockers.json` holds legal and other blockers. Remove an entry only with documented evidence.
+- **The image names the exact source code of its packages, which is offered in writing** ([ADR 031](docs/adr/031-corresponding-source.md)).
+  Being non-commercial frees nobody from this. An update of an MPL package needs its commit in `docs/licensing.md`.
 
 ## Definition of done
 

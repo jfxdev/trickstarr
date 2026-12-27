@@ -14,8 +14,6 @@ const packages = [
   'apps/web/src/**',
   'packages/sdk/src/**',
   'packages/provider-testing/src/**',
-  // Decides what is published, so it is held to the same.
-  'scripts/release/**',
 ];
 
 export default defineConfig({
@@ -43,7 +41,7 @@ export default defineConfig({
     ],
     coverage: {
       provider: 'v8',
-      include: ['{apps,packages,providers}/*/src/**/*.{ts,vue}', 'scripts/release/**/*.ts'],
+      include: ['{apps,packages,providers}/*/src/**/*.{ts,vue}'],
       reporter: ['text', 'json-summary'],
       thresholds: {
         ...gate,

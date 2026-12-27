@@ -82,8 +82,16 @@ RUN --mount=type=bind,from=toolchain,source=/etc/ssl/certs/ca-certificates.crt,t
       /var/cache/ldconfig/* /var/cache/fontconfig/* /var/log/*; \
     echo 'trickstarr:x:10001:10001::/tmp:/usr/sbin/nologin' >> /etc/passwd; \
     echo 'trickstarr:x:10001:' >> /etc/group; \
-    mkdir -p /data /plugins; \
+    mkdir -p /data /plugins /licenses; \
     chown 10001:10001 /data
+
+# Every package has its notices, and the exact source packages behind them are listed: also of rebuilds, and of what
+# was linked in statically. scripts/fetch-sources.sh gets them. See docs/licensing.md.
+RUN set -eu; \
+    dpkg-query -W -f '${Package}\n' | while read -r name; do test -s "/usr/share/doc/$name/copyright"; done; \
+    dpkg-query -W -f '${source:Package} (= ${source:Version}), ${Built-Using}, ${Static-Built-Using}\n' \
+      | tr ',' '\n' | sed -nE 's/^ *([^ ]+) \(= ([^ ]+)\) *$/\1=\2/p' | LC_ALL=C sort -u > /licenses/debian-sources.txt; \
+    test -s /licenses/debian-sources.txt
 
 COPY --from=toolchain /usr/local/bin/node /usr/local/bin/node
 COPY --from=browser /opt/browsers /opt/browsers

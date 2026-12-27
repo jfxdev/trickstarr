@@ -104,7 +104,7 @@ A list of what is new needs providers that can be asked for one, and thus a chan
 ## Tested applications
 
 [`scripts/interop.mjs`](../scripts/interop.mjs) runs the real applications against two invented sources, without access
-to the internet. CI runs it when the server or the SDK changes.
+to the internet. CI runs it for every change.
 
 | Checked on 2026-12-25                                                | Prowlarr 3.2.1.5871 | Sonarr 4.0.20.3014                 | Radarr 7.1.2.11103            |
 | -------------------------------------------------------------------- | ------------------- | ---------------------------------- | ----------------------------- |

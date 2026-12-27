@@ -37,7 +37,7 @@ Then open <http://127.0.0.1:8080/>, and sign in with the password.
 | `pnpm test:coverage`            | Tests with 80% gates, globally and per package                                               |
 | `pnpm check:bundle`             | Compressed size of the web UI against its budget (run `pnpm build` first)                    |
 | `pnpm test:pack`                | External plugin against the packed SDK, up to a resolved artifact (run `pnpm build` first)   |
-| `pnpm check:*`                  | Also `licenses`, `packages`, `browser` and `release`, see [supply chain](supply-chain.md)    |
+| `pnpm check:*`                  | Also `licenses`, `packages` and `browser`, see [supply chain](supply-chain.md)               |
 | `pnpm bench:search`             | Measure the search fan-out (run `pnpm build` first)                                          |
 | `pnpm bench:ranking`            | Measure the ranking (run `pnpm build` first)                                                 |
 | `pnpm bench:artifacts`          | Measure the checks of artifacts (run `pnpm build` first)                                     |
@@ -55,4 +55,4 @@ Tests run offline, but need the Chromium build above, `openssl` and a non-root u
 - [Running providers](provider-execution.md) explains how server code calls a provider.
 - [Web UI](web-ui.md#develop) has the layout of the frontend and its development server.
 - [Final acceptance](final-acceptance.md) and [acceptance per issue](acceptance.md) map requirements to tests.
-- [Supply chain and releases](supply-chain.md) describes what is pinned and checked, and how each commit on main is released.
+- [Supply chain and releases](supply-chain.md) describes what is pinned and checked, and how main is released.

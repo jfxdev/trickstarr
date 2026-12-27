@@ -43,5 +43,4 @@ SDK, and the server recognizes that by its behavior, not by the name of the pack
 ## Consequences
 
 The scope is spelled differently from the project, which invites typing errors. The documentation and the
-lint rules use the full names. Publishing is still blocked by the
-[release gate](../supply-chain.md#release).
+lint rules use the full names. Publishing needs the [settings at npm](../supply-chain.md#the-first-version-on-npm).

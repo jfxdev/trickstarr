@@ -2,6 +2,5 @@
 /.github/            @jfxdev
 /Dockerfile          @jfxdev
 /docker/             @jfxdev
-/release/            @jfxdev
 /scripts/            @jfxdev
 /pnpm-lock.yaml      @jfxdev
