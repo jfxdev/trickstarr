@@ -3,7 +3,7 @@
 # it, so all images with the same packages share one, and it is uploaded once. See docs/adr/031-corresponding-source.md.
 #
 #   source-set.sh check            Fails if not everybody can download the set of this commit. Transfers a few kB
-#   source-set.sh publish <image>  Publishes the set of an image, about 1.5 GB, unless it is there
+#   source-set.sh publish <image>  Publishes the set of a local image, about 1.5 GB, unless it is there
 #
 # Both need `gh`, signed in. Publishing also needs Docker, GNU tar and 4 GB in $TMPDIR, and can be repeated.
 set -euo pipefail
@@ -51,7 +51,9 @@ public() {
 }
 
 publish() {
-  local image=$1 assets=$work/assets id tag draft release
+  local image assets=$work/assets id tag draft release
+  # A tag can move between reading the list and getting the files, and an ID cannot.
+  image=$(docker image inspect --format '{{.Id}}' "$1")
   mkdir "$assets"
   docker run --rm --entrypoint cat "$image" /licenses/sources.txt > "$assets/sources.txt"
   id=$(digest "$assets/sources.txt")

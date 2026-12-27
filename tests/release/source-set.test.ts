@@ -23,7 +23,11 @@ const repository = fileURLToPath(new URL('../..', import.meta.url));
 
 /** $STATE/log has every transfer. A release is a draft while it has the file `.draft`. */
 const PROGRAMS = {
-  docker: 'cat "$STATE/images/${@: -2:1}"',
+  docker: `case "$1 $2" in
+    "image inspect")
+      id=$(sha256sum < "$STATE/images/$5" | cut -d ' ' -f 1); cp "$STATE/images/$5" "$STATE/images/$id"; echo "$id" ;;
+    "run --rm") cat "$STATE/images/\${@: -2:1}"; test -z "\${TAG_MOVES:-}" || echo other=1 > "$STATE/images/first" ;;
+  esac`,
   gh: `case "$1 $2" in
     "release view")
       cd "$STATE/releases/$3" 2> /dev/null || { echo "release not found" >&2; exit 1; }
@@ -158,6 +162,15 @@ describe('publish', () => {
     rmSync(asset('.'), { recursive: true });
     publish();
     expect(readFileSync(asset('SHA256SUMS'), 'utf8')).toBe(first);
+  });
+
+  it('takes list and files from one image, also if its tag moves in between', () => {
+    expect(publish('first', { TAG_MOVES: 'yes' }).status).toBe(0);
+    expect(readFileSync(join(state, 'images/first'), 'utf8')).toBe('other=1\n');
+    expect(readFileSync(asset('sources.txt'), 'utf8')).toBe(LIST);
+    const files = execFileSync('tar', ['--list', '--file', asset('sources.tar.00')]).toString();
+    expect(files).toContain('sources/chromium=156.0-1\n');
+    expect(files).not.toContain('other');
   });
 
   it('goes on after an interrupted upload, which nobody takes for a set', () => {

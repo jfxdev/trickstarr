@@ -9,6 +9,9 @@ directory=${2:?Usage: fetch-sources.sh <image> <directory>}
 mkdir -p "$directory"
 directory=$(realpath "$directory")
 
+# A tag can move while this runs, and an ID cannot.
+docker image inspect "$image" > /dev/null 2>&1 || docker pull --quiet "$image"
+image=$(docker image inspect --format '{{.Id}}' "$image")
 list=$(docker run --rm --entrypoint cat "$image" /licenses/sources.txt)
 
 # https://github.com/<owner>/<name>/archive/<commit>.tar.gz
