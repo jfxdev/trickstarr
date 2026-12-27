@@ -1,7 +1,8 @@
 # Supply chain and releases
 
-Every push to main is released automatically once [nothing is in the way](#what-has-to-be-true). So far something is, so
-nothing has been published.
+Every push to main is released automatically once [nothing is in the way](#what-has-to-be-true). What has been published is
+on the page of [releases](https://github.com/jfxdev/trickstarr/releases), and at npm. If there is no release, there is no
+public image. On 2026-12-27 there was neither a release nor a package.
 
 ## What is pinned
 
@@ -130,8 +131,10 @@ Only the maintainer can do this.
    a release, so it works with them.
 5. **Actions:** leave the default permissions of the token at reading. The workflows ask for what they need.
 6. **npm:** see below.
-7. **GHCR:** after the first release, make the package `trickstarr` public. Check that it is linked to this repository, and
-   that `oras pull ghcr.io/jfxdev/trickstarr:<version>-source` works without signing in.
+7. **GHCR:** after the first release, make the package `trickstarr` public. Until then, `docker pull` may be refused, although
+   the release on GitHub names the image. Check that the package is linked to this repository, and that
+   `docker pull ghcr.io/jfxdev/trickstarr:<version>` and `oras pull ghcr.io/jfxdev/trickstarr:<version>-source` work without
+   signing in.
 8. **Reports of vulnerabilities:** turn on _Private vulnerability reporting_ in the security settings.
    [SECURITY.md](../SECURITY.md) points there.
 9. **Clear the blockers:** settle what `release/blockers.json` lists, if anything, and remove it there in a pull request.
@@ -145,14 +148,21 @@ released, and the run says so.
 
 #### The first version on npm
 
-npm lets a package trust a workflow only after the package exists, so the pipeline cannot create one. Once, for each of
-the two packages, with an account of the organization `trickstarr` that has two-factor authentication:
+npm lets a package trust a workflow only after the package exists, so the pipeline cannot create one. Once, with an account
+of the organization `trickstarr` that has two-factor authentication:
 
-1. Publish an empty placeholder from an empty directory, not a real version. `package.json` needs only `name`, the
-   version `0.0.0` and `"description": "Placeholder"`: `npm publish --access public --tag placeholder`.
-2. In the settings of the package, add a trusted publisher: GitHub Actions, `jfxdev/trickstarr`, workflow `release.yml`,
-   environment `release`. Disallow tokens.
-3. After the first real version, deprecate the placeholder: `npm deprecate <package>@0.0.0 "Placeholder"`.
+1. **Disable the workflow _Release_.** As soon as npm knows a package, the next run publishes it. If that happens before the
+   steps below are done for **both** packages, the run fails, and after three failures the commit is given up.
+2. For each package, publish an empty placeholder from an empty directory, not a real version. `package.json` needs only
+   `name`, the version `0.0.0` and `"description": "Placeholder"`: `npm publish --access public --tag placeholder`.
+3. For each package, add a trusted publisher in its settings: GitHub Actions, `jfxdev/trickstarr`, workflow `release.yml`,
+   environment `release`. **Allow it to run `npm publish`.** npm asks for this permission separately, and one that only
+   allows `npm stage publish` is not enough. Disallow tokens. The same with npm 11.15 or later, except for the tokens:
+   `npm trust github <package> --file release.yml --repo jfxdev/trickstarr --env release --allow-publish`.
+4. Enable _Release_ again, and start it at once by hand with the full SHA of the newest accepted commit on main as `commit`.
+   Without it, the run takes the oldest commit with these versions. The READMEs of that one say that the packages are not
+   published, and a version at npm cannot be changed.
+5. After the first real versions, deprecate the placeholders: `npm deprecate <package>@0.0.0 "Placeholder"`.
 
 The real versions then all come from the pipeline, with provenance.
 

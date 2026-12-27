@@ -10,7 +10,8 @@ chose, not that it is safe. Only use sources you are authorized to access.
 ## Write one
 
 Depend on `@trickstarr/sdk` and your own code only. `@trickstarr/provider-testing` is a development
-dependency. Neither package is published yet, so build and pack them from this repository:
+dependency. `npm view @trickstarr/sdk versions` shows what npm has; `0.0.0` is only an empty placeholder. As long as there is
+no real version, build and pack both from this repository:
 
 ```sh
 pnpm install --frozen-lockfile

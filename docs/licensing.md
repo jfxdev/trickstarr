@@ -71,7 +71,7 @@ with Trickstarr on it has to look at them.
 
 ### Get the source code
 
-No version has been published yet. This is what a release does, and what has not run against GitHub and GHCR so far.
+This is what every release does. The [releases](https://github.com/jfxdev/trickstarr/releases) show which versions exist.
 
 **The source of every Debian package in the image, and of the npm packages under the MPL-2.0, is offered in two places,**
 with the same files, at no charge:
@@ -149,11 +149,21 @@ has reviewed them.
 
 ### What is not settled
 
-**This holds back the image,** in `release/blockers.json`.
+**Patents,** for example on video and audio formats in Chromium and its libraries. Nobody has investigated which patents
+could concern the codecs in the image, in which countries, or whether passing the image on needs a license. No lawyer has
+looked at it. That Debian distributes the same packages is no permission for anybody else, and what this page says about
+licenses is about copyright.
 
-**Patents,** for example on video and audio formats in Chromium and its libraries. The maintainer wants the codecs in the
-image investigated before deciding. No decision has been made. Record it here, with what it rests on, and remove the
-blocker in the same pull request.
+**The maintainer accepts this risk.** Until 2026-12-27 the question held back the image, in `release/blockers.json`. On that
+day the maintainer decided to publish with the question open, and to remove that entry. The decision rests on this:
+Trickstarr is a non-commercial open source project, primarily for personal use. It does not rest on any finding about patents.
+
+- **It is not a clearance.** It does not say that no patents apply, that no license is needed, or that anybody is immune.
+  Nor does it say that a project without commercial interest is exempt.
+- **It changes no duty.** Source code, notices and everything else on this page stay as they are.
+- **It speaks for nobody else.** Whoever passes the image on, or uses it in a business, has to look at this themselves.
+- **It can be taken back,** for example after a claim. An entry in `release/blockers.json` stops further images. What is
+  published already has to be [taken offline](supply-chain.md#keep-the-source-code) as well, the image before its source.
 
 ### The browser
 

@@ -72,6 +72,19 @@ What follows from the choice:
   fixes in the meantime.
 - `check:browser` no longer compares milestones. It asks Debian's archive whether the image has missed an update.
 
+### Patents on codecs
+
+Which patents could concern the codecs in Debian's Chromium and its libraries has **not been investigated.** That was a
+recorded blocker of the image until the maintainer decided on 2026-12-27 to accept the risk, and to publish the image with
+the browser as it is. [Licensing](../licensing.md#what-is-not-settled) says what the decision rests on.
+
+- **This is accepted risk, not legal clearance.** The question stays open and documented, and all duties of the licenses
+  and of [ADR 031](031-corresponding-source.md) stay.
+- **Alternatives:** wait for an investigation, which would hold back the image for an unknown time; or a build of Chromium
+  without these codecs, which would lose the updates of Debian's security team.
+- **Consequences:** a claim could force us to take published images offline. Whoever passes the image on carries a risk of
+  their own, which this decision does not cover.
+
 ## Alternatives
 
 - **Microsoft's Playwright image.** Maintained, but contains three browsers and development tools, and
