@@ -1,4 +1,5 @@
 // Whole releases against a real Git remote. Each case is one order of events that GitHub can produce.
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -29,6 +30,8 @@ const versionsOf = () =>
 const SOURCE_FILES = (version: string) => [
   `trickstarr-${version}.sources.json`,
   `trickstarr-${version}.sources.sha256`,
+  `trickstarr-${version}.sources.tar.part00`,
+  `trickstarr-${version}.sources.tar.sha256`,
 ];
 const latest = () => world.images.get('latest');
 const latestOnGitHub = () =>
@@ -261,6 +264,7 @@ describe('an interrupted release', () => {
     ['before the image has its tag', 'registry.tag', 'resume'],
     ['at the notes', 'POST releases/generate-notes', 'resume'],
     ['before the release exists', 'POST releases', 'resume'],
+    ['while its source code is downloaded from the registry', 'registry.pull', 'resume'],
     ['between the files of the release', 'upload', 'resume'],
     ['before the release is public', 'PATCH releases', 'resume'],
     ['before latest has moved', 'registry.latest', 'resume'],
@@ -469,18 +473,39 @@ describe('versions cannot change', () => {
     await drain();
     expect(world.releases.map((entry) => entry.tag_name)).toEqual(['2026.12.26']);
     const releases = createReleases(world.github);
+    const download = () => Promise.resolve([]);
     const request = { image: 'i', repository: 'r', sdk: '0.2.0', assets: [] };
     await expect(
-      completeRelease({ ledger, registry, releases }, { ...request, version: '2026.12.26.1' }),
+      completeRelease(
+        { ledger, registry, releases, download },
+        { ...request, version: '2026.12.26.1' },
+      ),
     ).rejects.toThrow('already released as 2026.12.26');
     await expect(
-      completeRelease({ ledger, registry, releases }, { ...request, version: '2026.12.30' }),
+      completeRelease(
+        { ledger, registry, releases, download },
+        { ...request, version: '2026.12.30' },
+      ),
     ).rejects.toThrow('not reserved');
   });
 });
 
 describe('the source code', () => {
   const sourceOf = (version: string) => world.images.get(`${version}-source`);
+
+  it('is in the release as files with the same content as in the registry', async () => {
+    world.commit();
+    await drain();
+    const files = world.releases[0]?.files ?? {};
+    const part = files['trickstarr-2026.12.26.sources.tar.part00'] ?? Buffer.alloc(0);
+    expect(files['trickstarr-2026.12.26.sources.tar.sha256']?.toString()).toBe(
+      `${createHash('sha256').update(part).digest('hex')}  trickstarr-2026.12.26.sources.tar.part00\n`,
+    );
+    // The names and contents of the artifact are in the archive as they are.
+    expect(part.toString()).toContain('tini_0.19.0-3.dsc');
+    expect(part.toString()).toContain(world.sourceCode);
+    expect(part.toString()).toContain(files['trickstarr-2026.12.26.sources.json']?.toString());
+  });
 
   it('is there before anybody can get the image, at every step', async () => {
     world.commit();

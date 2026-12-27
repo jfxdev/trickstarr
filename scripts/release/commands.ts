@@ -1,6 +1,8 @@
 // The steps of release.yml. Everything outside comes in through the context, so tests can replace it.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, openAsBlob, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeBundle } from './bundle.ts';
 import {
   mergeBlockers,
   recordedBlockers,
@@ -311,6 +313,50 @@ export async function source(context: Context): Promise<void> {
   context.output('digest', digest);
 }
 
+/**
+ * Makes the files with the source code of an image that was only tested, so that they can be kept with it. Needs no
+ * permission and publishes nothing.
+ */
+export async function bundle(context: Context): Promise<void> {
+  const sources = parseSourceList(readFileSync(required(context, 'SOURCES'), 'utf8'));
+  const artifact = describeArtifact(sources);
+  const layout = required(context, 'LAYOUT');
+  await assemble(sources, artifact, layout, { load: context.download, wait: context.wait });
+  const names = await writeBundle(
+    artifact.manifest,
+    (sha256) => join(layout, 'blobs', 'sha256', sha256),
+    required(context, 'BUNDLE'),
+    `trickstarr-${context.env.RELEASE_VERSION || 'candidate'}`,
+  );
+  context.log(`Source code of this image, the same as \`${artifact.digest}\`: ${names.join(', ')}`);
+}
+
+/** The same files for a release, from what the registry has, which also works when an earlier run built the image. */
+async function releaseSources(
+  { registry }: Context,
+  directory: string,
+  version: string,
+  source: string,
+) {
+  const blobs = join(directory, 'blobs');
+  mkdirSync(blobs, { recursive: true });
+  registry.pull(source, blobs);
+  const manifest = readFileSync(join(blobs, 'manifest.json'), 'utf8');
+  if (`sha256:${createHash('sha256').update(manifest).digest('hex')}` !== source) {
+    throw new Error(`The registry did not answer with ${source}`);
+  }
+  const files = join(directory, 'files');
+  const names = await writeBundle(
+    manifest,
+    (sha256) => join(blobs, sha256),
+    files,
+    `trickstarr-${version}`,
+  );
+  return Promise.all(
+    names.map(async (name) => ({ name, content: await openAsBlob(join(files, name)) })),
+  );
+}
+
 /** Uploads the tested archive and ties it to the version. */
 export function reserve(context: Context): void {
   const { ledger, registry, log, output } = context;
@@ -348,8 +394,14 @@ export async function complete(context: Context): Promise<void> {
   const commit = commitOf(required(context, 'COMMIT'));
   const directory = required(context, 'ASSETS');
   mkdirSync(directory, { recursive: true });
+  const work = required(context, 'BUNDLE');
   const { latest } = await completeRelease(
-    { ledger, registry, releases },
+    {
+      ledger,
+      registry,
+      releases,
+      download: (released, source) => releaseSources(context, work, released, source),
+    },
     {
       version,
       image: required(context, 'IMAGE'),
@@ -437,6 +489,7 @@ export const COMMANDS: Readonly<Record<string, (context: Context) => unknown>> =
   inventory,
   plan,
   source,
+  bundle,
   reserve,
   lookup,
   complete,

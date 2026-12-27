@@ -10,7 +10,8 @@ interface Entry {
 
 export interface Asset {
   readonly name: string;
-  readonly content: Uint8Array;
+  /** A Blob for what is too large to hold in memory. */
+  readonly content: Uint8Array | Blob;
 }
 
 export interface Releases {

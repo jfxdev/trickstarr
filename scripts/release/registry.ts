@@ -18,6 +18,8 @@ export interface Registry {
   /** The same for an OCI layout in a directory. What the registry has already is not sent again. */
   pushLayout(directory: string, digest: string): void;
   tag(digest: string, tag: string): void;
+  /** Downloads what is behind a digest: `manifest.json`, and each blob in a file named after its SHA-256. */
+  pull(digest: string, directory: string): void;
   /** The configuration behind a digest, as it was uploaded. */
   config(digest: string): string;
 }
@@ -110,6 +112,9 @@ export function createRegistry(image: string, insecure = false, run: Run = skope
       upload(`oci:${directory}`, expected);
     },
     config: (reference) => run(['inspect', ...tls, '--config', '--raw', at(reference)]).toString(),
+    pull: (reference, directory) => {
+      run(['copy', '--quiet', ...tlsOf('src'), at(reference), `dir:${directory}`]);
+    },
     tag(source, tag) {
       run([
         'copy',

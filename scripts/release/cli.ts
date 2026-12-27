@@ -3,6 +3,7 @@
 //   node scripts/release/cli.ts blockers     what keeps the current commit from being released
 //   node scripts/release/cli.ts inventory    what source code belongs to an image
 //   node scripts/release/cli.ts source       uploads it, if the registry does not have it
+//   node scripts/release/cli.ts bundle       the same as files, for an image that is only tested
 // The other commands belong to .github/workflows/release.yml. See docs/supply-chain.md.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';

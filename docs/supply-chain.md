@@ -87,7 +87,8 @@ run:
 2. `release.yml` finds the commit, builds the image once more with its version, tests and scans it. It publishes the
    [source code](adr/031-corresponding-source.md) of its packages as `ghcr.io/jfxdev/trickstarr:<version>-source`, and then
    exactly that archive as `ghcr.io/jfxdev/trickstarr:<version>`, with SBOM, provenance and a release on GitHub. Then it
-   moves `latest`.
+   moves `latest`. The release on GitHub has the source code as files, too. A candidate and every other run that builds an
+   image keep its source as the artifact `image-amd64-source` for 7 days.
 3. If `packages/sdk` or `packages/provider-testing` has a version that npm does not have, the tested tarballs go to npm.
 
 The application has the UTC date as its version: `2026.12.26`, and for further releases on that day `2026.12.26.1`,
@@ -190,7 +191,9 @@ ask for this, and it is the only rule: three years are for written offers, and t
   whatever has the same digest, with all its tags. So delete it only if no other version names it. This lists them:
   `git for-each-ref refs/tags --format='%(refname:short) %(contents)' | grep -E '^[0-9.]+ |Source-Digest'`.
 - **If the repository or the package moves or closes,** take the image offline before the source.
-- Every run of _Release_ checks that each version still has its source.
+- Every run of _Release_ checks that each version still has its source in GHCR.
+- **Never delete the `.sources.tar` files of a release** while the image of that version can be had. No run notices it. Put
+  them back from the artifact: they are the same parts for the same artifact.
 
 ### Restore lost source code
 

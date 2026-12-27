@@ -118,10 +118,12 @@ describe('the registry', () => {
     port.push('a.tar', 'sha256:1');
     port.pushLayout('/layout', 'sha256:1');
     port.tag('sha256:1', 'latest');
+    port.pull('sha256:1', '/blobs');
     expect(calls).toEqual([
       'copy --quiet --all --preserve-digests --dest-tls-verify=false oci-archive:a.tar docker://ghcr.example/o/r@sha256:1',
       'copy --quiet --all --preserve-digests --dest-tls-verify=false oci:/layout docker://ghcr.example/o/r@sha256:1',
       'copy --quiet --all --preserve-digests --src-tls-verify=false --dest-tls-verify=false docker://ghcr.example/o/r@sha256:1 docker://ghcr.example/o/r:latest',
+      'copy --quiet --src-tls-verify=false docker://ghcr.example/o/r@sha256:1 dir:/blobs',
     ]);
   });
 });

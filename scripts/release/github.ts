@@ -16,10 +16,13 @@ export interface GitHubClient {
     path: string,
     options?: { readonly key?: string; readonly limit?: number },
   ): Promise<unknown[]>;
-  upload(url: string, name: string, content: Uint8Array): Promise<void>;
+  upload(url: string, name: string, content: Uint8Array | Blob): Promise<void>;
 }
 
 const PAGE = 100;
+const CALL_MS = 60_000;
+/** A file of a release can be 1 GiB. */
+const UPLOAD_MS = 15 * 60_000;
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -39,12 +42,17 @@ export function createGitHub(options: GitHubOptions): GitHubClient {
     ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
   };
 
-  async function call(method: string, url: string, init: RequestInit = {}): Promise<unknown> {
+  async function call(
+    method: string,
+    url: string,
+    init: RequestInit = {},
+    milliseconds = CALL_MS,
+  ): Promise<unknown> {
     const response = await request(url, {
       ...init,
       method,
       headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(milliseconds),
     });
     if (response.status === 404 && method === 'GET') return undefined;
     const text = await response.text();
@@ -80,10 +88,11 @@ export function createGitHub(options: GitHubOptions): GitHubClient {
     async upload(url, name, content) {
       const target = new URL(url.replace(/\{.*\}$/, ''));
       target.searchParams.set('name', name);
-      await call('POST', target.href, {
+      const init = {
         headers: { 'content-type': 'application/octet-stream' },
         body: content as BodyInit,
-      });
+      };
+      await call('POST', target.href, init, UPLOAD_MS);
     },
   };
 }

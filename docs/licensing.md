@@ -71,10 +71,35 @@ with Trickstarr on it has to look at them.
 
 ### Get the source code
 
-**The source of every Debian package in the image, and of the npm packages under the MPL-2.0, is at
-`ghcr.io/jfxdev/trickstarr:<version>-source`,** next to the image `ghcr.io/jfxdev/trickstarr:<version>`, at no charge and
-without an account. The version is in the label `org.opencontainers.image.version` of the image. A local build has the
-version `0.0.0-dev`, and whoever passes it on has to offer the source themselves.
+No version has been published yet. This is what a release does, and what has not run against GitHub and GHCR so far.
+
+**The source of every Debian package in the image, and of the npm packages under the MPL-2.0, is offered in two places,**
+with the same files, at no charge:
+
+- as an artifact at `ghcr.io/jfxdev/trickstarr:<version>-source`, next to the image `ghcr.io/jfxdev/trickstarr:<version>`,
+  without an account once the package is public;
+- as files of the [release](https://github.com/jfxdev/trickstarr/releases) of that version on GitHub, to download with a
+  browser.
+
+The version is in the label `org.opencontainers.image.version` of the image. A local build has the version `0.0.0-dev`, and
+whoever passes it on has to offer the source themselves.
+
+### From the release
+
+`trickstarr-<version>.sources.tar.part00` and its followers are one tar archive, cut because a file of a release has to be
+smaller than 2 GiB. `trickstarr-<version>.sources.tar.sha256` has the checksum of each part.
+
+```sh
+sha256sum --check trickstarr-<version>.sources.tar.sha256
+cat trickstarr-<version>.sources.tar.part* | tar -x
+sha256sum --check SHA256SUMS
+dpkg-source --extract tini_0.19.0-3.dsc                # the package dpkg-dev
+```
+
+The release is published after the tags of the image and its source in the registry. A run that ends between the two is
+finished by a later one.
+
+### From the registry
 
 ```sh
 oras pull ghcr.io/jfxdev/trickstarr:<version>-source   # 1.5 GB, see https://oras.land
@@ -95,27 +120,40 @@ token=$(curl -s 'https://ghcr.io/token?scope=repository:jfxdev/trickstarr:pull' 
 curl -L -H "Authorization: Bearer $token" -o <file> https://ghcr.io/v2/jfxdev/trickstarr/blobs/sha256:<SHA-256>
 ```
 
+### Images of candidates
+
+CI keeps the image that it has built for a commit or a pull request for 7 days, and GitHub lets everybody who is signed in
+download it, as the artifact `image-amd64` of the run. The artifact `image-amd64-source` of the same run has its source, as
+the same parts and checksums as in a release, and is kept as long. It is uploaded first. Runs from before this was added
+have no such artifact.
+
+### Passing it on
+
 **Whoever passes the image on,** for example in a registry of their own, has the same duties. Copy the tag with `-source` to the
 same place: `skopeo copy --all docker://ghcr.io/jfxdev/trickstarr:<version>-source docker://<registry>/<name>:<version>-source`.
 
 How this works, and how long the source is kept, is in [ADR 031](adr/031-corresponding-source.md) and in
 [Supply chain](supply-chain.md#keep-the-source-code).
 
+### What the maintainer has decided
+
+Decided by the maintainer on 2026-12-26. These are decisions about how to meet the duties, not legal advice, and no lawyer
+has reviewed them.
+
+1. **The source is offered in GHCR and also as a direct download of the release on GitHub**
+   ([above](#get-the-source-code)). Some versions of `docker pull` cannot take the artifact (tried with 29.10).
+2. **Images of candidates come with their source** ([above](#images-of-candidates)).
+3. **Debian's record is enough.** For what is linked into a package statically we rely on `Built-Using` and
+   `Static-Built-Using`. **Caveat:** Chromium names nothing there, although parts of the Rust compiler's library are in it.
+   Those are under permissive licenses.
+
 ### What is not settled
 
-**This holds back the image,** in `release/blockers.json`. The source is found, checked and uploaded by the release itself,
-but these questions are about the law and not about the program. The maintainer has to decide them, with legal advice if
-in doubt. Record the answers here, and remove the blocker in the same pull request.
+**This holds back the image,** in `release/blockers.json`.
 
-1. **Is an artifact "equivalent access"?** It is in the same repository, without cost or account. But it is no image, and
-   `docker pull` only takes it with newer versions of Docker (tried with 29.10). So some people need another free program
-   for the source than for the image.
-2. **Images of candidates.** GitHub lets everybody who is signed in download the image that CI has built for a commit, for
-   7 days. Next to it is only the list with the addresses at Debian. Is a test result passed on in the sense of the
-   licenses? If so, the artifacts have to go, or their source has to be next to them, too.
-3. **Is Debian's record complete?** For what is linked into a package statically we rely on `Built-Using`. Chromium names
-   nothing there, although parts of the Rust compiler's library are in it. Those are under permissive licenses.
-4. **Patents,** for example on video formats in Chromium and its libraries, were not looked into.
+**Patents,** for example on video and audio formats in Chromium and its libraries. The maintainer wants the codecs in the
+image investigated before deciding. No decision has been made. Record it here, with what it rests on, and remove the
+blocker in the same pull request.
 
 ### The browser
 
