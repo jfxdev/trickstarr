@@ -192,10 +192,12 @@ On 2026-12-27 the first version of this pipeline was replaced ([why](adr/030-con
 commit `b5774a2`, with the runs of its [checks](https://github.com/jfxdev/trickstarr/actions/runs/52128800459) and its cancelled
 [release](https://github.com/jfxdev/trickstarr/actions/runs/52130213003).
 
-|                                       | Before                              | After                             |
-| ------------------------------------- | ----------------------------------- | --------------------------------- |
-| Workflows                             | 6, with 807 lines and 17 jobs       | 2, with 409 lines and 12 jobs     |
-| Release logic                         | 18 files, 2,840 lines of TypeScript | 1 file, 117 lines of shell        |
-| Its tests                             | 9 files, 2,701 lines                | 1 file, 275 lines                 |
-| Builds of the image for each release  | 2, after that of the pull request   | 1, after that of the pull request |
-| Source code uploaded for each release | 1.5 GB twice, and 1.5 GB per CI run | None                              |
+|                                                               | Before                                                           | After                                                                                                                         |
+| ------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Workflows                                                     | 6, with 807 lines and 17 jobs                                    | 2, with 409 lines and 12 jobs                                                                                                 |
+| Release logic                                                 | 18 files, 2,840 lines of TypeScript                              | 1 file, 117 lines of shell                                                                                                    |
+| Its tests                                                     | 9 files, 2,701 lines                                             | 1 file, 275 lines                                                                                                             |
+| Builds of the image for each release                          | 2, after that of the pull request                                | 1, after that of the pull request                                                                                             |
+| Source code uploaded for each release                         | 1.5 GB twice, and 1.5 GB per CI run                              | None                                                                                                                          |
+| Checks from the push to main until something can be published | 23:31: _Candidate_ 11:18, then _Release_ 12:13                   | 7:16, measured on the [pull request](https://github.com/jfxdev/trickstarr/actions/runs/52153467616), which runs the same jobs |
+| Publishing                                                    | Cancelled after 45:15 of uploading source code, before the image | Not measured before the first release                                                                                         |
