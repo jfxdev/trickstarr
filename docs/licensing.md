@@ -18,10 +18,8 @@ carry besides it. It records what was checked and is not legal advice.
 `pnpm check:licenses` fails on any production npm package whose license is not on the reviewed list
 in `scripts/check-licenses.mjs`.
 
-`@ghostery/adblocker` and its helpers are MPL-2.0. They are shipped unmodified. npm has only their compiled files. The
-source of the exact versions is [offered with the image](#get-the-source-code); it comes from
-<https://github.com/ghostery/adblocker>, <https://github.com/ghostery/url-parser> and <https://github.com/remusao/mono>, at
-the commits in `release/npm-sources.json`. **Whoever updates one of them must update the commit there, too.**
+`@ghostery/adblocker` and its helpers are MPL-2.0. They are shipped unmodified, and npm has only their compiled files.
+[Below](#get-the-source-code) is where their source is. `check:licenses` fails if one of them is missing there.
 
 The page at `/docs` is Swagger UI 5.34.0 (Apache-2.0, Copyright 2020-2021 SmartBear Software Inc.), unmodified.
 `@fastify/swagger-ui` contains it but not its notices, so these are in [`licenses/swagger-ui`](licenses/swagger-ui),
@@ -54,116 +52,101 @@ image keeps the `copyright` file of each and the texts in `/usr/share/common-lic
 
 Read in the texts that Debian's `base-files` 13.8+deb13u8 puts into the image, in `/usr/share/common-licenses/`:
 
-| License          | For passing on binaries by download                                                                                              | Met by                                                                                             |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| GPL-2.0, § 3     | "Equivalent access to copy the source code from the same place", with "the scripts used to control compilation and installation" | The source packages, in the repository of the image                                                |
-| GPL-3.0, § 6d    | "Equivalent access to the Corresponding Source in the same way through the same place", for as long as the binaries are offered  | The same                                                                                           |
-| LGPL-2.1, § 4, 6 | As the GPL-2.0. A program that uses the library must leave it replaceable, and say that it uses it                               | The same; shared libraries; this page                                                              |
-| LGPL-3.0, § 4    | As the GPL-3.0 for the library, and the same for programs that use it                                                            | The same                                                                                           |
-| MPL-2.0, § 3.2   | The source has to be available, and recipients have to be told how to get it                                                     | The same; this page                                                                                |
-| All of these     | Their text and the copyright notices                                                                                             | `/usr/share/common-licenses/`, `/usr/share/doc/<package>/copyright`, `LICENSE` in each npm package |
+| License          | For passing on binaries by download                                                                                                                                                | Met by                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| GPL-2.0, § 3     | One of: the source with it or at the same place; "a written offer, valid for at least three years, to give any third party" the source, for no more than the cost of passing it on | The [written offer](#written-offer)                                                                |
+| GPL-3.0, § 6d    | Access to the source, also on "a different server (operated by you or a third party)", with "clear directions next to the object code", for as long as needed                      | Debian's archive; this page, which is in the image and linked from every release                   |
+| LGPL-2.1, § 4, 6 | The source with the library or at the same place. A program that uses the library must leave it replaceable, and say that it uses it                                               | The offer and the archive, [with a remainder](#what-is-not-settled); shared libraries; this page   |
+| LGPL-3.0, § 4    | As the GPL-3.0 for the library, and the same for programs that use it                                                                                                              | As for the GPL-3.0                                                                                 |
+| MPL-2.0, § 3.2   | The source has to be available, and recipients have to be told how to get it                                                                                                       | The table below                                                                                    |
+| All of these     | Their text and the copyright notices                                                                                                                                               | `/usr/share/common-licenses/`, `/usr/share/doc/<package>/copyright`, `LICENSE` in each npm package |
 
-A link to Debian is not enough: the GPL-2.0 has no rule for the server of a third party. The GPL-3.0 has one. No package
-is under the AGPL: it is only named in the text of the MPL-1.1.
+**That Trickstarr is non-commercial changes none of this.** The GPL-2.0 has one easier rule for non-commercial distribution,
+§ 3c, but only for whoever got the program with a written offer. Debian offers its source at the same place instead.
 
-The rules of the GPL-3.0 for devices ("User Products", § 6) do not concern an image for download. Whoever sells a device
-with Trickstarr on it has to look at them.
+No package is under the AGPL: it is only named in the text of the MPL-1.1. The rules of the GPL-3.0 for devices ("User
+Products", § 6) do not concern an image for download. Whoever sells a device with Trickstarr on it has to look at them.
 
 ### Get the source code
 
-This is what every release does. The [releases](https://github.com/jfxdev/trickstarr/releases) show which versions exist.
-
-**The source of every Debian package in the image, and of the npm packages under the MPL-2.0, is offered in two places,**
-with the same files, at no charge:
-
-- as an artifact at `ghcr.io/jfxdev/trickstarr:<version>-source`, next to the image `ghcr.io/jfxdev/trickstarr:<version>`,
-  without an account once the package is public;
-- as files of the [release](https://github.com/jfxdev/trickstarr/releases) of that version on GitHub, to download with a
-  browser.
-
-The version is in the label `org.opencontainers.image.version` of the image. A local build has the version `0.0.0-dev`, and
-whoever passes it on has to offer the source themselves.
-
-### From the release
-
-`trickstarr-<version>.sources.tar.part00` and its followers are one tar archive, cut because a file of a release has to be
-smaller than 2 GiB. `trickstarr-<version>.sources.tar.sha256` has the checksum of each part.
+**Debian packages.** `/licenses/debian-sources.txt` in the image names every source package in its exact version, also of
+rebuilds and of what was linked in statically. Debian keeps them all in its [dated archive](https://snapshot.debian.org), with
+its patches and build scripts. This downloads them, about 1.5 GB, and checks them against Debian's signature:
 
 ```sh
-sha256sum --check trickstarr-<version>.sources.tar.sha256
-cat trickstarr-<version>.sources.tar.part* | tar -x
-sha256sum --check SHA256SUMS
-dpkg-source --extract tini_0.19.0-3.dsc                # the package dpkg-dev
+scripts/fetch-sources.sh ghcr.io/jfxdev/trickstarr:<version> sources
+dpkg-source --extract sources/tini_0.19.0-3.dsc      # the package dpkg-dev
 ```
 
-The release is published after the tags of the image and its source in the registry. A run that ends between the two is
-finished by a later one.
+It needs only Docker and [the script](../scripts/fetch-sources.sh). For a single package, look it up at
+<https://snapshot.debian.org/source/>. No image is published before CI has found all of them in Debian's signed index.
+How the image is put together from the packages is in the `Dockerfile`, in the tag of this repository with the name of the
+version, which is also in the label `org.opencontainers.image.version` of the image.
 
-### From the registry
+**npm packages under the MPL-2.0.** Each version was built from this commit:
 
-```sh
-oras pull ghcr.io/jfxdev/trickstarr:<version>-source   # 1.5 GB, see https://oras.land
-sha256sum --check SHA256SUMS
-dpkg-source --extract tini_0.19.0-3.dsc                # the package dpkg-dev
-```
+| Packages                                                                                                                                                                | Source                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `@ghostery/adblocker@2.20.3`, `@ghostery/adblocker-content@2.20.3`, `@ghostery/adblocker-extended-selectors@2.20.3`                                                     | [ghostery/adblocker](https://github.com/ghostery/adblocker/archive/6f0610bf5eec1f31c4975ce0e707cdf47023e5b5.tar.gz)   |
+| `@ghostery/url-parser@1.3.1`                                                                                                                                            | [ghostery/url-parser](https://github.com/ghostery/url-parser/archive/d866962e2d65f03fc461425801b603d905cb4bbc.tar.gz) |
+| `@remusao/guess-url-type@2.1.0`, `@remusao/small@2.1.0`, `@remusao/smaz@2.2.0`, `@remusao/smaz-compress@2.2.0`, `@remusao/smaz-decompress@2.2.0`, `@remusao/trie@2.1.0` | [remusao/mono](https://github.com/remusao/mono/archive/27c72bf6f12f8e500b19509eef5eb14445e6e2d5.tar.gz)               |
 
-The files are those that Debian has published, with its patches and build scripts in `debian/`. `SOURCES.json` says which
-one belongs to which package. How the image is put together from the packages is in the `Dockerfile`, in the tag of this
-repository with the name of the version.
+**Whoever updates one of them must update the table.** `npm view <package> gitHead` names the commit; compare it with the tag
+of its repository.
 
-Without `oras`, `skopeo copy docker://ghcr.io/jfxdev/trickstarr:<version>-source dir:source` downloads the same files, named
-after their SHA-256. For a single one, `curl` is enough. Its SHA-256 is in `trickstarr-<version>.sources.sha256` in the
-[release](https://github.com/jfxdev/trickstarr/releases):
+### Written offer
 
-```sh
-token=$(curl -s 'https://ghcr.io/token?scope=repository:jfxdev/trickstarr:pull' | jq -r .token)
-curl -L -H "Authorization: Bearer $token" -o <file> https://ghcr.io/v2/jfxdev/trickstarr/blobs/sha256:<SHA-256>
-```
+**The maintainer of Trickstarr will give anybody who asks a complete, machine-readable copy of the source code that corresponds
+to the software under the GPL, the LGPL or the MPL in any version of the image `ghcr.io/jfxdev/trickstarr`,** on a medium customarily
+used for software interchange, for no more than the cost of physically passing it on. The offer holds for three years from
+the last day on which that version was offered for download. To take it up, open an
+[issue](https://github.com/jfxdev/trickstarr/issues) that names the version.
 
-### Images of candidates
-
-CI keeps the image that it has built for a commit or a pull request for 7 days, and GitHub lets everybody who is signed in
-download it, as the artifact `image-amd64` of the run. The artifact `image-amd64-source` of the same run has its source, as
-the same parts and checksums as in a release, and is kept as long. It is uploaded first. Runs from before this was added
-have no such artifact.
+It covers what this repository publishes, including the images that CI keeps for some days as artifacts of its runs. How the
+maintainer can keep it is in [Supply chain](supply-chain.md#keep-the-offer).
 
 ### Passing it on
 
-**Whoever passes the image on,** for example in a registry of their own, has the same duties. Copy the tag with `-source` to the
-same place: `skopeo copy --all docker://ghcr.io/jfxdev/trickstarr:<version>-source docker://<registry>/<name>:<version>-source`.
-
-How this works, and how long the source is kept, is in [ADR 031](adr/031-corresponding-source.md) and in
-[Supply chain](supply-chain.md#keep-the-source-code).
+**Whoever passes the image on,** for example in a registry of their own, has the same duties, and this offer does not meet them
+for others. Give the source with it, for example with the script above, or make an offer of your own. A local build has the version
+`0.0.0-dev`, and nobody offers its source but whoever passes it on.
 
 ### What the maintainer has decided
 
-Decided by the maintainer on 2026-12-26. These are decisions about how to meet the duties, not legal advice, and no lawyer
-has reviewed them.
+These are decisions about how to meet the duties, not legal advice, and no lawyer has reviewed them.
 
-1. **The source is offered in GHCR and also as a direct download of the release on GitHub**
-   ([above](#get-the-source-code)). Some versions of `docker pull` cannot take the artifact (tried with 29.10).
-2. **Images of candidates come with their source** ([above](#images-of-candidates)).
-3. **Debian's record is enough.** For what is linked into a package statically we rely on `Built-Using` and
+1. **Releases do not carry the source code.** An archive of 1.5 GB for each release and each build of CI was tried, and stopped the
+   first release (2026-12-27). It is offered as above instead. [ADR 031](adr/031-corresponding-source.md) has the alternatives.
+2. **Debian's record is enough.** For what is linked into a package statically we rely on `Built-Using` and
    `Static-Built-Using`. **Caveat:** Chromium names nothing there, although parts of the Rust compiler's library are in it.
    Those are under permissive licenses.
 
 ### What is not settled
+
+**Libraries under the LGPL-2.1 without "or any later version".** Its § 4 asks for the source with the library or at the same
+place, and has no rule for a written offer or the server of a third party. Where a notice allows later versions, as that of the C
+library does, the LGPL-3.0 can be used, which has one. Read on 2026-12-27 in those `copyright` files that a program can read (129
+of 182), it is missing for `libaudit`, `libmpg123` and `libseccomp`, and for parts of Perl and Chromium. For these, the offer goes as far
+as § 3 allows, which lets anybody use the GPL-2.0 for a copy instead, but asks to change the notices for that. **Whether the
+offer is enough for them is open.** Whoever wants to be sure has to put their source next to the image.
+
+**Debian's archive is not ours.** The duty stays with whoever offers the image, also if `snapshot.debian.org` is slow, changes or ends.
 
 **Patents,** for example on video and audio formats in Chromium and its libraries. Nobody has investigated which patents
 could concern the codecs in the image, in which countries, or whether passing the image on needs a license. No lawyer has
 looked at it. That Debian distributes the same packages is no permission for anybody else, and what this page says about
 licenses is about copyright.
 
-**The maintainer accepts this risk.** Until 2026-12-27 the question held back the image, in `release/blockers.json`. On that
-day the maintainer decided to publish with the question open, and to remove that entry. The decision rests on this:
+**The maintainer accepts this risk.** Until 2026-12-27 the question held back the image. On that day the maintainer decided to
+publish with the question open. The decision rests on this:
 Trickstarr is a non-commercial open source project, primarily for personal use. It does not rest on any finding about patents.
 
 - **It is not a clearance.** It does not say that no patents apply, that no license is needed, or that anybody is immune.
   Nor does it say that a project without commercial interest is exempt.
 - **It changes no duty.** Source code, notices and everything else on this page stay as they are.
 - **It speaks for nobody else.** Whoever passes the image on, or uses it in a business, has to look at this themselves.
-- **It can be taken back,** for example after a claim. An entry in `release/blockers.json` stops further images. What is
-  published already has to be [taken offline](supply-chain.md#keep-the-source-code) as well, the image before its source.
+- **It can be taken back,** for example after a claim. A [required reviewer](supply-chain.md#when-something-goes-wrong) stops further images. What is
+  published already has to be deleted from GHCR as well.
 
 ### The browser
 

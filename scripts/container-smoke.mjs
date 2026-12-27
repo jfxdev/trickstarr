@@ -266,6 +266,8 @@ function isConfined() {
   ]);
   assert.equal(providers.stdout, '', 'the image contains a provider');
   assert.match(inside(['cat', '/licenses/licensing.md']).stdout, /The EasyList authors/);
+  assert.match(inside(['cat', '/licenses/licensing.md']).stdout, /Written offer/);
+  assert.match(inside(['cat', '/licenses/debian-sources.txt']).stdout, /^chromium=\S+$/m);
   assert.match(inside(['cat', '/licenses/swagger-ui/NOTICE']).stdout, /SmartBear/);
   assert.match(inside(['cat', '/licenses/web/license.md']).stdout, /primevue/i);
   const web = inside(['find', '/app/apps/web', '-type', 'f']).stdout.split('\n');

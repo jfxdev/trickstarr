@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { sourceTag } from '../../scripts/release/sources.ts';
 
 const repository = fileURLToPath(new URL('../..', import.meta.url));
 const read = (path: string) => readFileSync(join(repository, path), 'utf8');
@@ -25,9 +24,7 @@ describe('workflows', () => {
     expect(text).not.toContain('pull_request_target');
     const granted = [...text.matchAll(/^ {6}([\w-]+): write\b/gm)].map(([, scope]) => scope);
     expect(text.match(/: write\b/g) ?? []).toHaveLength(granted.length);
-    // Starting the next workflow is all that a candidate may do.
-    if (name === 'candidate.yml') expect(granted).toEqual(['actions']);
-    else if (name !== 'release.yml') expect(granted).toEqual([]);
+    if (name !== 'release.yml') expect(granted).toEqual([]);
   });
 
   it.each(workflows)('%s never puts foreign text into a script', (_name, text) => {
@@ -36,91 +33,73 @@ describe('workflows', () => {
     }
   });
 
-  it('every gate runs for a candidate, and is reported as one job', () => {
-    const text = read('.github/workflows/candidate.yml');
-    const used = [...text.matchAll(/uses: \.\/\.github\/workflows\/(.+)/g)].map(([, file]) => file);
-    expect(used.sort()).toEqual(['ci.yml', 'container.yml', 'interop.yml', 'packages.yml']);
-    const [, needs = ''] = /name: Accepted\n +needs: \[(.+)\]/.exec(text) ?? [];
-    expect(needs.split(', ')).toHaveLength(used.length);
-    expect(text).not.toMatch(/^ *concurrency:|continue-on-error|always\(\)/m);
-    // The release finds a commit by this title.
-    expect(text).toContain('run-name: Candidate ${{ inputs.commit || github.sha }}');
-    for (const file of used) {
-      const gate = read(`.github/workflows/${file ?? ''}`);
-      expect(gate).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
-      expect(gate).toContain('github.event.pull_request.number || github.run_id');
-      const checkouts = gate.match(/uses: actions\/checkout@/g) ?? [];
-      expect(gate.match(/ref: \$\{\{ inputs\.commit \|\| github\.sha \}\}/g)).toHaveLength(
-        checkouts.length,
-      );
+  const jobs = new Map(
+    read('.github/workflows/release.yml')
+      .split(/^ {2}(?=[\w-]+:$)/m)
+      .map((job) => [job.split(':')[0] ?? '', job] as const),
+  );
+  const needs = (job: string) => {
+    const [, list = ''] = /^ {4}needs:([^]+?)\n {4}\w/m.exec(jobs.get(job) ?? '') ?? [];
+    return (list.match(/[\w-]+/g) ?? []).sort();
+  };
+
+  it('the image is published after every check, and the packages after theirs', () => {
+    const publishing = ['publish-image', 'publish-packages'];
+    const names = [...jobs.keys()];
+    const checks = names.slice(names.indexOf('quality')).filter((job) => !publishing.includes(job));
+    expect(needs('publish-image')).toEqual([...checks].sort());
+    // A failing image does not hold back the packages, nor the other way round.
+    expect(needs('publish-packages')).toEqual(['packages', 'quality']);
+    for (const job of checks.filter((name) => name !== 'acceptance')) {
+      expect(jobs.get(job)).not.toMatch(/^ {4}if:|continue-on-error/m);
     }
   });
 
-  it('a release starts from main only, without a tag, and never builds where it publishes', () => {
-    const text = read('.github/workflows/release.yml');
-    expect(text).toContain("github.ref == 'refs/heads/main'");
-    expect(text).not.toMatch(/^ {2}push:|tags:/m);
-    expect(text).toMatch(/concurrency:\n {2}group: .+\n {2}cancel-in-progress: false/);
-    const jobs = text.split(/^ {2}(?=[\w-]+:$)/m);
-    const publishing = jobs.filter((job) => job.includes('environment: release'));
-    expect(publishing.map((job) => job.split(':')[0])).toEqual([
-      'publish-source',
-      'publish-image',
-      'publish-packages',
-    ]);
-    for (const job of publishing) {
-      expect(job).not.toMatch(/pnpm|npm install|container-build|docker build /);
+  it('the required check of the acceptance fails if one of its parts does not succeed', () => {
+    const job = jobs.get('acceptance') ?? '';
+    expect(needs('acceptance')).toEqual(['acceptance-groups', 'image-content']);
+    // Skipped, it would count as passed.
+    expect(job).toMatch(/^ {4}if: always\(\)$/m);
+    expect(job).toContain(`test "$RESULTS" = 'success success'`);
+    for (const part of needs('acceptance')) expect(job).toContain(`needs.${part}.result`);
+  });
+
+  it('every group of the acceptance runs, once', () => {
+    const groups = [...(jobs.get('acceptance-groups') ?? '').matchAll(/^ +groups: (.+)$/gm)];
+    const files = readdirSync(join(repository, 'tests/acceptance/groups'));
+    expect(groups.flatMap(([, names = '']) => names.split(' ')).sort()).toEqual(
+      files.map((file) => file.replace('.mjs', '')).sort(),
+    );
+  });
+
+  it('only main publishes, what was tested, and with nothing built or installed there', () => {
+    for (const [name, job] of jobs) {
+      const publishes = name.startsWith('publish-');
+      expect(job.includes('environment: release')).toBe(publishes);
+      expect(/^ {6}[\w-]+: write/m.test(job)).toBe(publishes);
+      if (!publishes) continue;
+      expect(job).toContain("github.ref == 'refs/heads/main'");
       expect(job).toContain('actions/download-artifact@');
-    }
-    for (const job of jobs.filter((entry) => /(packages|contents|id-token): write/.test(entry))) {
-      expect(publishing).toContain(job);
-    }
-    // No job is forgotten when it is decided whether a release has worked.
-    const conclude = jobs.find((job) => job.startsWith('conclude:')) ?? '';
-    const names = jobs.slice(jobs.findIndex((job) => job.startsWith('plan:')) + 1);
-    for (const [job = ''] of names.map((entry) => entry.split(':'))) {
-      if (job !== 'conclude') expect(conclude).toContain(`needs.${job}.result`);
+      expect(job).not.toMatch(/pnpm|npm install|container-build|docker build /);
     }
   });
 
-  it('an image is only published after its source code', () => {
-    const container = read('.github/workflows/container.yml');
-    expect(container).toContain('run: node scripts/release/cli.ts inventory');
+  it('a release builds one image, and is never cancelled by the next one', () => {
     const text = read('.github/workflows/release.yml');
-    const [, job = ''] = /^ {2}publish-image:\n([^]+?)^ {2}\w/m.exec(text) ?? [];
-    expect(job).toContain('needs: [plan, image, publish-source]');
-    expect(job).toContain("needs.publish-source.result == 'success'");
-    expect(job).toContain('SOURCE_DIGEST: ${{ needs.publish-source.outputs.digest }}');
-    expect(job.match(/uses: actions\/attest@/g)).toHaveLength(2);
+    expect(text.match(/container-build\.sh/g)).toHaveLength(1);
+    expect(text).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
   });
 
-  it('an image that CI keeps has its source code next to it, for as long', () => {
-    const container = read('.github/workflows/container.yml');
-    const uploads = [
-      ...container.matchAll(
-        /name: (image-amd64[\w-]*)\n +path: .+\n(?: +[\w-]+: .+\n)*? +retention-days: (\d+)/g,
-      ),
-    ];
-    // The source code first: there is no image without it.
-    expect(uploads.map(([, name, days]) => `${name ?? ''} ${days ?? ''}`)).toEqual([
-      'image-amd64-source 7',
-      'image-amd64 7',
-    ]);
-    // An older commit may not have the command yet.
-    expect(container).toContain('git fetch --depth=1 origin "$GITHUB_SHA"');
-    expect(container).toContain('node "$RUNNER_TEMP/tools/scripts/release/cli.ts" bundle');
-  });
-
-  it('a release gets the source code as files', () => {
-    expect(read('.github/workflows/release.yml')).toContain('BUNDLE: ${{ runner.temp }}/bundle');
-  });
-
-  it('what runs once a week does not run in the hourly release', () => {
-    // In a workflow that another one calls, this is the event of the caller.
-    for (const [, text] of workflows) {
-      for (const [, condition] of text.matchAll(/if: (.*github\.event_name == 'schedule'.*)/g)) {
-        expect(condition).toContain("inputs.commit == ''");
-      }
+  // The rules of the branch main ask for these. Another name would hold up every pull request.
+  it('the required checks keep their names', () => {
+    for (const name of [
+      'Quality (Node ${{ matrix.node }})',
+      'Web UI (WebKit)',
+      'Image (amd64)',
+      'Acceptance (amd64)',
+      'Packages, licenses and advisories',
+    ]) {
+      expect(read('.github/workflows/release.yml')).toContain(`    name: ${name}\n`);
     }
   });
 });
@@ -158,11 +137,15 @@ describe('container image', () => {
     expect(dockerfile).not.toMatch(/chrome-for-testing|playwright.* install/);
   });
 
-  it('says where its source code is, under the name that a release gives it', () => {
+  it('says how to get the source code of what is in it', () => {
     expect(dockerfile).toMatch(/^COPY LICENSE docs\/licensing\.md \/licenses\/$/m);
-    expect(read('docs/licensing.md')).toContain(
-      `oras pull ghcr.io/jfxdev/trickstarr:${sourceTag('<version>')}`,
-    );
+    expect(dockerfile).toContain('/licenses/debian-sources.txt');
+    const page = read('docs/licensing.md');
+    expect(page).toContain('Written offer');
+    expect(page).toContain('scripts/fetch-sources.sh');
+    // The notes of every release link to this heading.
+    expect(page).toMatch(/^### Get the source code$/m);
+    expect(read('scripts/release.sh')).toContain('docs/licensing.md#get-the-source-code');
   });
 
   it('never weakens the sandbox', () => {

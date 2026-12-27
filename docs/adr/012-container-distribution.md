@@ -6,7 +6,7 @@ Status: accepted (issue #8)
 
 Trickstarr is deployed as one container on hardware its operator owns, and opens hostile pages in a
 browser. Nobody but the operator watches it. The image must be small enough, reproducible, and safe
-without tuning, and nothing may be published before final acceptance (issue #9).
+without tuning.
 
 ## Decision
 
@@ -24,16 +24,15 @@ browser refuses to start under the default profile.
 
 **Init.** `tini` is part of the image, so processes are reaped even without `docker run --init`.
 
-**Reproducible.** Pinned inputs, a pinned BuildKit, and timestamps set to those of the commit.
+**Reproducible.** Pinned inputs, a pinned BuildKit, and timestamps set to those of the commit. A weekly run checks it.
 
 **Filter lists.** The pinned EasyList and EasyPrivacy are in the image, which their license allows with
 the notice in [licensing.md](../licensing.md). Digests are checked during the build and at every start.
 
-**Publishing fails closed.** One gate checks the acceptance issue, the protection of the repository and a recorded list
-of blockers. Tested artifacts are published as they are, not rebuilt. Since [ADR 030](030-continuous-release.md) this
-happens for every commit on main, without a reviewer.
+**Publishing.** Every push to main is released once all checks pass, without a reviewer. What was tested is published as it
+is, not rebuilt ([ADR 030](030-continuous-release.md)).
 
-**Source code.** The exact source of all packages is published next to the image, before it
+**Source code.** The image lists the exact source of its packages, and it is offered to everybody
 ([ADR 031](031-corresponding-source.md)).
 
 **Architectures.** Only amd64 is supported and can be built. CI used to evaluate arm64 in a job that was

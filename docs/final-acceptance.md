@@ -28,7 +28,7 @@ a private address, and a reverse proxy with the very configuration from [Behind 
 built outside the workspace against the packed SDK and testing toolkit, and pass its conformance checks first. The only thing
 the image is told for the test is one more certificate authority.
 
-CI does this in the job _Acceptance_ of `container.yml`, with the archive that a release would publish.
+CI does this in the job _Acceptance_ of `release.yml`, with the archive that a release publishes.
 
 ## The release candidate
 
@@ -46,8 +46,8 @@ files and layers that are older than the commit keep their time, and the digest 
 Nothing was published. Later commits on the branch change documentation and checks only.
 
 **This image itself will not be released.** Commit and version are part of an image, so each release has another digest. That is why _Acceptance_ is a
-job of `container.yml`: it runs for every candidate on main, and again for the image with its version before that is published
-([Release](supply-chain.md#release)). The container workflow shows the digest of each build as a notice.
+job of `release.yml`: it runs for every pull request, and on main for the image with its version before that is published
+([Release](supply-chain.md#release)). The workflow shows the digest of each build as a notice.
 
 | Check on 2026-12-26                                       | Result                                                                                       |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -149,14 +149,14 @@ is said. A unit test or a closed issue alone never counted as more than that.
 
 ### Performance and release
 
-| #   | Criterion                                                            | Evidence                                                                | Status         |
-| --- | -------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------- |
-| R1  | Fits into 2 CPUs, 2 GiB and 512 processes, also under sustained load | [Benchmarks](benchmarks.md)                                             | Pass           |
-| R2  | The same on an Intel N5105                                           | [Procedure](benchmarks.md#on-other-hardware)                            | **Not tested** |
-| R3  | Coverage of 80 % in total and per package, on three versions of Node | Table above                                                             | Pass           |
-| R4  | A candidate can be checked without being published                   | Above. The gate needs #9 closed, and #9 needs nothing that is published | Pass           |
-| R5  | Image and packages are published                                     | #8                                                                      | **Blocked**    |
-| R6  | Runbook and release checklist                                        | [Runbook](runbook.md), [below](#release-checklist)                      | Pass           |
+| #   | Criterion                                                            | Evidence                                                               | Status         |
+| --- | -------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------- |
+| R1  | Fits into 2 CPUs, 2 GiB and 512 processes, also under sustained load | [Benchmarks](benchmarks.md)                                            | Pass           |
+| R2  | The same on an Intel N5105                                           | [Procedure](benchmarks.md#on-other-hardware)                           | **Not tested** |
+| R3  | Coverage of 80 % in total and per package, on three versions of Node | Table above                                                            | Pass           |
+| R4  | A candidate can be checked without being published                   | Above. A pull request builds and tests the image and publishes nothing | Pass           |
+| R5  | Image and packages are published                                     | #8                                                                     | **Blocked**    |
+| R6  | Runbook and release checklist                                        | [Runbook](runbook.md), [below](#release-checklist)                     | Pass           |
 
 ## Defects found
 
@@ -211,19 +211,19 @@ one replica, isolation of plugins, external metadata, and a marketplace.
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Final acceptance (#9)              | Closed as completed                                                                                                                        |
 | Patents on the codecs in the image | Not investigated. The maintainer [accepts the risk](licensing.md#what-is-not-settled), which is no legal clearance. No longer a blocker    |
-| Settings of the repository         | The run of _Release_ for 986c249 found nothing missing. The gate [cannot see all of them](supply-chain.md#set-up-once)                     |
+| Settings of the repository         | The run of _Release_ for 986c249 found nothing missing. Nothing checks them [any more](supply-chain.md#set-up-once)                        |
 | Packages at npm                    | npm does not know them, which holds back the packages and not the image. See [the first version](supply-chain.md#the-first-version-on-npm) |
 | Public access to the image         | Only possible [after the first release](supply-chain.md#set-up-once)                                                                       |
 
-`pnpm check:release` lists what a program can find out. **Releases are automatic:** when nothing blocks a target any more, the next
-run of _Release_ publishes it without asking anybody.
+**Releases are automatic:** the next push to main is published once its checks have passed, without asking anybody. The first
+attempt, on 2026-12-27, was cancelled while it uploaded source code. Since then, [releases are simpler](adr/030-continuous-release.md).
 
 ## Release checklist
 
 Nobody approves a release, so this is for the pull request before it reaches main:
 
-1. CI is green, with _Acceptance_ and, if the server or the SDK changed, _Torznab applications_.
+1. CI is green.
 2. Coverage and size budgets are unchanged, or the change has a reason in the pull request.
 3. ADRs, the [compatibility matrix](adr/008-compatibility.md#compatibility-matrix) and known limitations are up to date.
 4. If the web UI changed: steps 1 to 5 above on a real device.
-5. After the first release: `pnpm check:release` shows nothing for the target, and the [release can be verified](supply-chain.md#verify-a-release).
+5. After the first release: the [release can be verified](supply-chain.md#verify-a-release).
