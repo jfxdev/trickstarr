@@ -106,7 +106,9 @@ describe('workflows', () => {
       'image-amd64-source 7',
       'image-amd64 7',
     ]);
-    expect(container).toContain('run: node scripts/release/cli.ts bundle');
+    // An older commit may not have the command yet.
+    expect(container).toContain('git fetch --depth=1 origin "$GITHUB_SHA"');
+    expect(container).toContain('node "$RUNNER_TEMP/tools/scripts/release/cli.ts" bundle');
   });
 
   it('a release gets the source code as files', () => {

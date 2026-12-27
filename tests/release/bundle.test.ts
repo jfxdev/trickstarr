@@ -85,6 +85,13 @@ describe('the source code as files to download', () => {
     expect(readdirSync(out)).toHaveLength(first.length);
   });
 
+  it('keeps names that are longer than a header has room for', async () => {
+    const files = { [`a${'b'.repeat(100)}.dsc`]: 'long', [`c${'d'.repeat(99)}`]: 'just fits' };
+    const out = join(root, 'out');
+    const names = await writeBundle(artifact(files), blob, out, 'p');
+    expect(unpack(out, names)).toEqual(files);
+  });
+
   it('refuses a file with other content, or a name that leaves the directory', async () => {
     const manifest = artifact({ a: 'good' });
     writeFileSync(blob(sha256('good')), 'evil');

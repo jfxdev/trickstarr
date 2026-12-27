@@ -17,28 +17,45 @@ interface Layer {
 }
 
 const BLOCK = 512;
+/** The room for a name in a header. */
+const NAME = 100;
+
+const padding = (size: number) => Buffer.alloc((BLOCK - (size % BLOCK)) % BLOCK);
 
 /** A header of the ustar format, without anything that differs from one computer to another. */
-function header(name: string, size: number): Buffer {
-  if (!/^[A-Za-z0-9][\w.+~%:-]{0,99}$/.test(name)) throw new Error(`Cannot archive ${name}`);
-  const block = Buffer.alloc(BLOCK);
+function block(name: string, size: number, type: string): Buffer {
+  const bytes = Buffer.alloc(BLOCK);
   const octal = (value: number, at: number, width: number) =>
-    block.write(`${value.toString(8).padStart(width - 1, '0')}\0`, at);
-  block.write(name, 0);
+    bytes.write(`${value.toString(8).padStart(width - 1, '0')}\0`, at);
+  bytes.write(name.slice(0, NAME), 0);
   octal(0o644, 100, 8);
   octal(0, 108, 8);
   octal(0, 116, 8);
   octal(size, 124, 12);
   octal(0, 136, 12);
-  block.write('        ', 148);
-  block.write('0', 156);
-  block.write('ustar\x0000', 257);
+  bytes.write('        ', 148);
+  bytes.write(type, 156);
+  bytes.write('ustar\x0000', 257);
   octal(
-    block.reduce((sum, byte) => sum + byte, 0),
+    bytes.reduce((sum, byte) => sum + byte, 0),
     148,
     7,
   );
-  return block;
+  return bytes;
+}
+
+/** What comes before the content of a file. A name that does not fit gets an entry of GNU tar for it first. */
+function header(name: string, size: number): Buffer {
+  if (!/^[A-Za-z0-9][\w.+~%:-]*$/.test(name)) throw new Error(`Cannot archive ${name}`);
+  const file = block(name, size, '0');
+  if (name.length <= NAME) return file;
+  const long = Buffer.from(`${name}\0`);
+  return Buffer.concat([
+    block('././@LongLink', long.length, 'L'),
+    long,
+    padding(long.length),
+    file,
+  ]);
 }
 
 async function* archive(
@@ -55,7 +72,7 @@ async function* archive(
       yield chunk as Uint8Array;
     }
     if (hash.digest('hex') !== sha256) throw new Error(`${name} has other content`);
-    yield Buffer.alloc((BLOCK - (size % BLOCK)) % BLOCK);
+    yield padding(size);
   }
   yield Buffer.alloc(2 * BLOCK);
 }

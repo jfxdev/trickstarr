@@ -120,8 +120,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/source
           key: source-${{ hashFiles('out/sources.json') }}
+      # The commit that is checked out may be older than this workflow, so the tools are those of the workflow.
       - name: Download the source code
-        run: node scripts/release/cli.ts bundle
+        run: |
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git worktree add --detach "$RUNNER_TEMP/tools" FETCH_HEAD
+          node "$RUNNER_TEMP/tools/scripts/release/cli.ts" bundle
         env:
           SOURCES: out/sources.json
           LAYOUT: ${{ runner.temp }}/source
