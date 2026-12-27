@@ -38,11 +38,10 @@ describe('workflows', () => {
       .split(/^ {2}(?=[\w-]+:$)/m)
       .map((job) => [job.split(':')[0] ?? '', job] as const),
   );
-  const needs = (job: string) =>
-    /^ {4}needs: \[?([\w, -]+)\]?$/m
-      .exec(jobs.get(job) ?? '')?.[1]
-      ?.split(', ')
-      .sort();
+  const needs = (job: string) => {
+    const [, list = ''] = /^ {4}needs:([^]+?)\n {4}\w/m.exec(jobs.get(job) ?? '') ?? [];
+    return (list.match(/[\w-]+/g) ?? []).sort();
+  };
 
   it('the image is published after every check, and the packages after theirs', () => {
     const publishing = ['publish-image', 'publish-packages'];
@@ -51,7 +50,26 @@ describe('workflows', () => {
     expect(needs('publish-image')).toEqual([...checks].sort());
     // A failing image does not hold back the packages, nor the other way round.
     expect(needs('publish-packages')).toEqual(['packages', 'quality']);
-    for (const job of checks) expect(jobs.get(job)).not.toMatch(/^ {4}if:|continue-on-error/m);
+    for (const job of checks.filter((name) => name !== 'acceptance')) {
+      expect(jobs.get(job)).not.toMatch(/^ {4}if:|continue-on-error/m);
+    }
+  });
+
+  it('the required check of the acceptance fails if one of its parts does not succeed', () => {
+    const job = jobs.get('acceptance') ?? '';
+    expect(needs('acceptance')).toEqual(['acceptance-groups', 'image-content']);
+    // Skipped, it would count as passed.
+    expect(job).toMatch(/^ {4}if: always\(\)$/m);
+    expect(job).toContain(`test "$RESULTS" = 'success success'`);
+    for (const part of needs('acceptance')) expect(job).toContain(`needs.${part}.result`);
+  });
+
+  it('every group of the acceptance runs, once', () => {
+    const groups = [...(jobs.get('acceptance-groups') ?? '').matchAll(/^ +groups: (.+)$/gm)];
+    const files = readdirSync(join(repository, 'tests/acceptance/groups'));
+    expect(groups.flatMap(([, names = '']) => names.split(' ')).sort()).toEqual(
+      files.map((file) => file.replace('.mjs', '')).sort(),
+    );
   });
 
   it('only main publishes, what was tested, and with nothing built or installed there', () => {

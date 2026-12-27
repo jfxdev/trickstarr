@@ -172,23 +172,6 @@ jobs:
           SMOKE_VERSION="${RELEASE_VERSION:-0.0.0-dev}" SMOKE_REVISION="$(git rev-parse HEAD)" \
             node scripts/container-smoke.mjs trickstarr:ci out/smoke.json
 
-      # Whoever passes the image on has to offer the source code of what is in it. This downloads only the index.
-      - name: The source code can be found
-        run: scripts/fetch-sources.sh trickstarr:ci
-
-      - name: Browser tests with the browser of the image
-        run: |
-          npm install --global pnpm@10.34.10
-          pnpm install --frozen-lockfile
-          scripts/container-browser-tests.sh trickstarr:ci
-
-      - name: Scan
-        run: scripts/container-scan.sh trickstarr:ci
-
-      # The scan waits until problems are rated. This does not, but an outdated browser must not stop unrelated changes.
-      - name: The browser is up to date
-        run: node scripts/check-browser.mjs ${RELEASE_VERSION:+--strict}
-
       - name: Summary
         run: |
           {
@@ -207,13 +190,12 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  # The same archive, as an operator runs it: behind TLS, with plugins, Redis, Prometheus, real browsers and
-  # the applications that people use it with. See docs/final-acceptance.md.
-  acceptance:
-    name: Acceptance (amd64)
+  # What is in the archive.
+  image-content:
+    name: Scan, sources and browser of the image
     needs: image
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -225,24 +207,86 @@ jobs:
         with:
           name: image-amd64
           path: out
+      - run: skopeo copy oci-archive:out/image.tar docker-daemon:trickstarr:ci
+      - run: npm install --global pnpm@10.34.10
+      - run: pnpm install --frozen-lockfile
+      - run: scripts/container-scan.sh trickstarr:ci
+      # Whoever passes the image on has to offer the source code of what is in it. This downloads only the index.
+      - name: The source code can be found
+        run: scripts/fetch-sources.sh trickstarr:ci
+      - run: scripts/container-browser-tests.sh trickstarr:ci
+      # The scan waits until problems are rated. This does not, but an outdated browser must not stop unrelated changes.
+      - name: The browser is up to date
+        run: node scripts/check-browser.mjs $STRICT
+        env:
+          STRICT: ${{ needs.image.outputs.version && '--strict' }}
+
+  # The same archive, as an operator runs it: behind TLS, with plugins, Redis, Prometheus, real browsers and
+  # the applications that people use it with. See docs/final-acceptance.md.
+  acceptance-groups:
+    name: Acceptance, ${{ matrix.part }}
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: operation
+            groups: access apps declarative deployment exhaustion load network redis
+          - part: plugins and web UI
+            groups: monitoring plugins ui-chromium ui-webkit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-amd64
+          path: out
+      - run: skopeo copy oci-archive:out/image.tar docker-daemon:trickstarr:ci
       - run: npm install --global pnpm@10.34.10
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: skopeo copy oci-archive:out/image.tar docker-daemon:trickstarr:ci
-      - run: node scripts/acceptance.mjs trickstarr:ci acceptance.json
+      - run: node scripts/acceptance.mjs trickstarr:ci acceptance.json $GROUPS_TO_RUN
         env:
-          ACCEPTANCE_JOBS: '3'
+          GROUPS_TO_RUN: ${{ matrix.groups }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: acceptance-evidence
+          name: acceptance-evidence ${{ matrix.part }}
           path: acceptance.json
           if-no-files-found: ignore
           retention-days: 30
 
+  # One name for the rules of the branch. It always runs, because a skipped job would count as passed there.
+  acceptance:
+    name: Acceptance (amd64)
+    needs: [image-content, acceptance-groups]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = 'success success'
+        env:
+          RESULTS: ${{ needs.image-content.result }} ${{ needs.acceptance-groups.result }}
+
   publish-image:
     name: Publish the image
-    needs: [quality, webkit, packages, interoperability, image, acceptance]
+    needs:
+      [
+        quality,
+        webkit,
+        packages,
+        interoperability,
+        image,
+        image-content,
+        acceptance-groups,
+        acceptance,
+      ]
     if: github.repository == 'jfxdev/trickstarr' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

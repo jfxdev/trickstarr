@@ -29,6 +29,9 @@ metrics and the web UI have it. Everything else is `0.0.0-dev`. The user agent h
 `release.yml` checks pull requests and main with the same jobs. On main two more jobs publish. The image is built once, with
 its version. The archive of that build is tested, scanned and uploaded, byte for byte.
 
+The acceptance runs on two machines, with the scan and the browser tests on a third, because a release should take less than ten
+minutes. _Acceptance (amd64)_ collects their results for the rules of the branch.
+
 **One run releases at a time,** by the concurrency group of GitHub Actions. While it runs, the newest commit waits. GitHub drops
 the runs between the two, and that is wanted: the newest commit contains the others, and the generated notes list them all.
 
