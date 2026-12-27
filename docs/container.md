@@ -4,6 +4,9 @@ One container, no database, cache or other service. To run a [release](https://g
 `TRICKSTARR_IMAGE=ghcr.io/jfxdev/trickstarr:<version>` ([versions](supply-chain.md#release)). If there is none yet, build the
 image as shown below. It serves the [REST API](api.md), [Torznab](torznab.md) and their documentation at `/docs`.
 
+The image contains software under the GPL, the LGPL and the MPL. [Its source code](licensing.md#get-the-source-code) can be
+downloaded from the releases of this repository.
+
 ## Start
 
 You need Docker with BuildKit and Compose v2.

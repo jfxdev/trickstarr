@@ -61,7 +61,7 @@ image() {
 }
 
 finish() {
-  local newer latest=true notes
+  local newer latest=true notes sources previous start=()
   # An old run that is repeated must not move `latest` back.
   newer=$(git tag --contains "$GITHUB_SHA" | calver | grep -vxF "$VERSION" || true)
   if [[ -n $newer ]]; then latest=false; fi
@@ -69,11 +69,15 @@ finish() {
     skopeo copy --quiet --all --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:latest"
   fi
   if gh release view "$VERSION" > /dev/null 2>&1; then return; fi
+  sources=$(sed -n 's/^ARG SOURCE_SET=//p' Dockerfile)
   notes="\`$IMAGE:$VERSION@$DIGEST\` (\`linux/amd64\`), with \`@trickstarr/sdk\` $(package_version sdk).
 
-The image contains software under the GPL, the LGPL and the MPL. [Get its source code](https://github.com/$GITHUB_REPOSITORY/blob/$VERSION/docs/licensing.md#get-the-source-code)."
+The image contains software under the GPL, the LGPL and the MPL. **[Download its source code](https://github.com/$GITHUB_REPOSITORY/releases/tag/sources-$sources)** ([what this is](https://github.com/$GITHUB_REPOSITORY/blob/$VERSION/docs/licensing.md#get-the-source-code))."
+  # Otherwise GitHub might take a release of source code for the previous version.
+  previous=$(git tag --merged "$GITHUB_SHA" | calver | grep -vxF "$VERSION" | sort -V | sed -n '$p' || true)
+  if [[ -n $previous ]]; then start=(--notes-start-tag "$previous"); fi
   gh release create "$VERSION" --verify-tag --title "$VERSION" --latest="$latest" --generate-notes \
-    --notes "$notes"
+    "${start[@]}" --notes "$notes"
 }
 
 package_version() { node -p "require('./packages/$1/package.json').version"; }

@@ -85,14 +85,6 @@ RUN --mount=type=bind,from=toolchain,source=/etc/ssl/certs/ca-certificates.crt,t
     mkdir -p /data /plugins /licenses; \
     chown 10001:10001 /data
 
-# Every package has its notices, and the exact source packages behind them are listed: also of rebuilds, and of what
-# was linked in statically. scripts/fetch-sources.sh gets them. See docs/licensing.md.
-RUN set -eu; \
-    dpkg-query -W -f '${Package}\n' | while read -r name; do test -s "/usr/share/doc/$name/copyright"; done; \
-    dpkg-query -W -f '${source:Package} (= ${source:Version}), ${Built-Using}, ${Static-Built-Using}\n' \
-      | tr ',' '\n' | sed -nE 's/^ *([^ ]+) \(= ([^ ]+)\) *$/\1=\2/p' | LC_ALL=C sort -u > /licenses/debian-sources.txt; \
-    test -s /licenses/debian-sources.txt
-
 COPY --from=toolchain /usr/local/bin/node /usr/local/bin/node
 COPY --from=browser /opt/browsers /opt/browsers
 RUN test -x /opt/browsers/*/*/chrome-headless-shell
@@ -100,6 +92,20 @@ RUN test -x /opt/browsers/*/*/chrome-headless-shell
 WORKDIR /app
 COPY --from=toolchain /usr/local/LICENSE /licenses/node/LICENSE
 COPY LICENSE docs/licensing.md /licenses/
+# Every package has its notices, and the exact source code behind the image is listed: the Debian packages, also of
+# rebuilds and of what was linked in statically, and the MPL packages of the table in licensing.md. The digest of the
+# list names the release with this source code. If it changes, publish that: docs/supply-chain.md#publish-the-source-code
+ARG SOURCE_SET=93c624a555c87b69f257efa7fba32f5854525a6db984b1f877f6b05b571d9ad5
+RUN set -eu; \
+    dpkg-query -W -f '${Package}\n' | while read -r name; do test -s "/usr/share/doc/$name/copyright"; done; \
+    dpkg-query -W -f '${source:Package} (= ${source:Version}), ${Built-Using}, ${Static-Built-Using}\n' \
+      | tr ',' '\n' | sed -nE 's/^ *([^ ]+) \(= ([^ ]+)\) *$/\1=\2/p' | LC_ALL=C sort -u > /licenses/sources.txt; \
+    test -s /licenses/sources.txt; \
+    grep -oE 'https://github\.com/[^/)]+/[^/)]+/archive/[0-9a-f]{40}\.tar\.gz' /licenses/licensing.md > /tmp/mpl; \
+    LC_ALL=C sort -u /tmp/mpl >> /licenses/sources.txt; \
+    rm /tmp/mpl; \
+    actual=$(sha256sum /licenses/sources.txt | cut -d ' ' -f 1); \
+    test "$actual" = "$SOURCE_SET" || { echo "The packages have changed: set SOURCE_SET to $actual"; exit 1; }
 COPY docs/licenses/swagger-ui /licenses/swagger-ui
 COPY --from=build /app/licenses/web /licenses/web
 COPY --from=dependencies /app/node_modules node_modules
@@ -127,7 +133,8 @@ LABEL org.opencontainers.image.title="Trickstarr" \
       org.opencontainers.image.source="https://github.com/jfxdev/trickstarr" \
       org.opencontainers.image.documentation="https://github.com/jfxdev/trickstarr/blob/main/docs/container.md" \
       org.opencontainers.image.version="$VERSION" \
-      org.opencontainers.image.revision="$REVISION"
+      org.opencontainers.image.revision="$REVISION" \
+      io.github.jfxdev.trickstarr.sources="https://github.com/jfxdev/trickstarr/releases/tag/sources-$SOURCE_SET"
 # What the server and the web UI say about themselves. A file, so that no variable can change it.
 RUN printf '{"version":"%s","revision":"%s"}\n' "$VERSION" "$REVISION" > /app/apps/server/build.json
 

@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-# Gets the exact source code of the Debian packages in an image, from the dated archive that they came from. apt of the
-# image does it, so the signature of Debian and all checksums are verified. See docs/licensing.md.
-# Usage: scripts/fetch-sources.sh <image> [directory]
-# With a directory, downloads about 1.5 GB into it. Without, only checks that everything is there.
+# Gets the exact source code behind an image, about 1.5 GB: the Debian packages from the dated archive that they came
+# from, and the MPL packages from GitHub. apt of the image does the first, so the signature of Debian and all checksums
+# are verified. See docs/licensing.md. Usage: scripts/fetch-sources.sh <image> <directory>
 set -euo pipefail
 
-image=${1:?Usage: fetch-sources.sh <image> [directory]}
-options=()
-if [[ $# -gt 1 ]]; then
-  mkdir -p "$2"
-  options=(--volume "$(realpath "$2"):/sources")
-fi
+image=${1:?Usage: fetch-sources.sh <image> <directory>}
+directory=${2:?Usage: fetch-sources.sh <image> <directory>}
+mkdir -p "$directory"
+directory=$(realpath "$directory")
 
-docker run --rm --interactive --user 0 --security-opt no-new-privileges "${options[@]}" \
+# A tag can move while this runs, and an ID cannot.
+docker image inspect "$image" > /dev/null 2>&1 || docker pull --quiet "$image"
+image=$(docker image inspect --format '{{.Id}}' "$image")
+list=$(docker run --rm --entrypoint cat "$image" /licenses/sources.txt)
+
+# https://github.com/<owner>/<name>/archive/<commit>.tar.gz
+while read -r url; do
+  name=${url#https://github.com/}
+  name=${name/\/archive\//-}
+  curl --fail --silent --show-error --location --retry 5 --output "$directory/${name/\//-}" "$url"
+done < <(grep '^https://' <<< "$list")
+
+docker run --rm --interactive --user 0 --security-opt no-new-privileges --volume "$directory:/sources" \
   --entrypoint /bin/bash "$image" -s << 'IN_THE_IMAGE'
 set -euo pipefail
 # The image has no certificates but those of Node.js.
@@ -25,14 +34,10 @@ APT::Sandbox::User "root";
 END
 sed -i 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources
 apt-get update -qq
-mapfile -t packages < /licenses/debian-sources.txt
-if [[ -d /sources ]]; then
-  cd /sources
-  apt-get source -qq --download-only "${packages[@]}"
-  chown -R "$(stat --format %u:%g .)" .
-else
-  # Fails if the signed index does not have one of them in exactly this version.
-  apt-get source -qq --print-uris "${packages[@]}" | grep -c "^'" | sed 's/$/ files/'
-fi
-echo "Found the source code of ${#packages[@]} packages"
+mapfile -t packages < <(grep -v '^https://' /licenses/sources.txt)
+cd /sources
+# Fails if the signed index does not have one of them in exactly this version.
+apt-get source -qq --download-only "${packages[@]}"
+chown -R "$(stat --format %u:%g .)" .
+echo "Got the source code of ${#packages[@]} Debian packages"
 IN_THE_IMAGE

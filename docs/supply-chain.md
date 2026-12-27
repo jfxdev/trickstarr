@@ -1,8 +1,7 @@
 # Supply chain and releases
 
 Every push to main is released automatically once all checks have passed. What has been published is
-on the page of [releases](https://github.com/jfxdev/trickstarr/releases), and at npm. If there is no release, there is no
-public image. On 2026-12-27 there was neither a release nor a package.
+on the page of [releases](https://github.com/jfxdev/trickstarr/releases), and at npm. The first version of the application is `2026.12.27`.
 
 ## What is pinned
 
@@ -14,7 +13,7 @@ public image. On 2026-12-27 there was neither a release nor a package.
 | pnpm                            | SHA-256                        | `Dockerfile`                       |
 | npm packages                    | Lockfile, no install scripts   | `pnpm-lock.yaml`                   |
 | Filter lists                    | Commit and SHA-256             | `filters.lock.json`                |
-| Source code of Debian packages  | Debian's signed index          | The same snapshot                  |
+| Source code of the packages     | SHA-256 of its list            | `SOURCE_SET` in `Dockerfile`       |
 | Source code of MPL packages     | Commit                         | [Licensing](licensing.md)          |
 | GitHub Actions                  | Commit                         | `.github/workflows/`               |
 | BuildKit, SBOM generator, Trivy | Digest                         | `scripts/container-*.sh`           |
@@ -29,19 +28,19 @@ that must not.
 `release.yml` runs the same jobs for pull requests and for main. `weekly.yml` looks for what goes wrong without a change; nothing
 waits for it, and it can be started by hand.
 
-| Check                                                                  | When                       | On a finding                 |
-| ---------------------------------------------------------------------- | -------------------------- | ---------------------------- |
-| Format, lint, types, dependencies, tests with coverage, size           | Every change               | Fails                        |
-| `pnpm audit` on production (moderate) and all (high) packages          | Every change, weekly       | Fails                        |
-| `pnpm check:licenses`, `pnpm check:packages`, `pnpm test:pack`         | Every change               | Fails                        |
-| Trivy on the image: fixable HIGH and CRITICAL, and secrets             | Every change, weekly       | Fails                        |
-| Every package in the image has its notices and its exact source code   | Every change, weekly       | Fails                        |
-| Smoke test, with a planted secret that must not reach the image or log | Every change               | Fails                        |
-| [Acceptance](final-acceptance.md) of the image, as an operator runs it | Every change               | Fails                        |
-| Browser tests of the scraper, with the browser of the image            | Every change               | Fails                        |
-| Prowlarr, Sonarr and Radarr                                            | Every change               | Fails                        |
-| `pnpm check:browser`                                                   | Every change; main, weekly | Warns; fails on main, weekly |
-| The same commit gives the same image                                   | Weekly                     | Fails                        |
+| Check                                                                        | When                       | On a finding                 |
+| ---------------------------------------------------------------------------- | -------------------------- | ---------------------------- |
+| Format, lint, types, dependencies, tests with coverage, size                 | Every change               | Fails                        |
+| `pnpm audit` on production (moderate) and all (high) packages                | Every change, weekly       | Fails                        |
+| `pnpm check:licenses`, `pnpm check:packages`, `pnpm test:pack`               | Every change               | Fails                        |
+| Trivy on the image: fixable HIGH and CRITICAL, and secrets                   | Every change, weekly       | Fails                        |
+| Every package in the image has its notices, and its source code is published | Every change, weekly       | Fails                        |
+| Smoke test, with a planted secret that must not reach the image or log       | Every change               | Fails                        |
+| [Acceptance](final-acceptance.md) of the image, as an operator runs it       | Every change               | Fails                        |
+| Browser tests of the scraper, with the browser of the image                  | Every change               | Fails                        |
+| Prowlarr, Sonarr and Radarr                                                  | Every change               | Fails                        |
+| `pnpm check:browser`                                                         | Every change; main, weekly | Warns; fails on main, weekly |
+| The same commit gives the same image                                         | Weekly                     | Fails                        |
 
 **The packages inside the web UI are not in the SBOM,** because the image contains only the compiled files. `pnpm audit`
 and `check:licenses` cover them, and `/licenses/web/license.md` in the image lists them with their versions.
@@ -61,9 +60,12 @@ stopped. The sandbox and the network policy limit what an unknown problem can do
 1. Set `CHROMIUM_VERSION` to the version of Debian that `pnpm check:browser` names.
 2. Set `DEBIAN_SNAPSHOT` to a time after that version came out. A snapshot has only one version of Chromium, so the build
    fails if the two do not belong together.
-3. Build and smoke-test the image, and run `scripts/container-browser-tests.sh` with it.
+3. Build the image. That fails and names the new `SOURCE_SET`. Set it, and build again.
+4. Smoke-test the image, and run `scripts/container-browser-tests.sh` with it.
+5. [Publish the source code](#publish-the-source-code), or CI fails.
 
-**Base images.** Replace tag and digest: `docker buildx imagetools inspect node:<version>-trixie`.
+**Base images.** Replace tag and digest: `docker buildx imagetools inspect node:<version>-trixie`. A new image of Debian can change
+`SOURCE_SET`, too.
 Node.js 26 is the production baseline: an LTS release, supported until April 2029.
 
 **Upgrade `playwright-core`.** It can move without the browser, as long as the browser tests in the image pass. If they do
@@ -106,10 +108,11 @@ Only the maintainer can do this, and no program checks it.
 1. **Protect main:** _Settings, Rules, New branch ruleset_ for `main`. Require a pull request and the checks _Quality_
    (three times), _Web UI (WebKit)_, _Image (amd64)_, _Acceptance (amd64)_, _Packages, licenses and advisories_ and
    _Torznab applications_. Block force pushes and deletion.
-2. **Protect the versions:** a tag ruleset for `refs/tags/[0-9]*` with _Restrict updates_ and _Restrict deletions_, active
+2. **Protect the versions and the source code:** a tag ruleset for `refs/tags/[0-9]*` and `refs/tags/sources-*` with _Restrict updates_ and _Restrict deletions_, active
    with an empty bypass list and no excluded tags. Do not restrict creation, or the workflow cannot create tags.
 3. **Environment:** create `release`. Under _Selected branches and tags_ add `main` and nothing else.
-4. **Immutable releases:** turn them on in the settings of the repository.
+4. **Immutable releases:** turn them on in the settings of the repository, before the source code is published. Then nobody can
+   change its files. The first release, `2026.12.27`, came before that.
 5. **Actions:** leave the default permissions of the token at reading. The workflows ask for what they need.
 6. **npm:** see below.
 7. **GHCR:** after the first release, make the package `trickstarr` public. Until then, `docker pull` may be refused, although
@@ -117,10 +120,6 @@ Only the maintainer can do this, and no program checks it.
    `docker pull ghcr.io/jfxdev/trickstarr:<version>` works without signing in.
 8. **Reports of vulnerabilities:** turn on _Private vulnerability reporting_ in the security settings.
    [SECURITY.md](../SECURITY.md) points there.
-
-**Watch the first release of a commit that changes a workflow file.** The pipeline tags commits with the token of the
-workflow. Whether GitHub lets that token tag such a commit is not verified. If it refuses, nothing is uploaded, and the
-run says so.
 
 #### The first version on npm
 
@@ -143,17 +142,18 @@ The real versions then all come from the pipeline, with provenance.
 
 Look at the failed run of _CI and release_ on main.
 
-| What failed                       | What to do                                                                                                                                      |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| A check, by coincidence           | _Re-run failed jobs._ Everything that needs them follows                                                                                        |
-| A check, for a reason             | Fix it in a new commit. The image was not published. The packages may have been: look at _Publish the packages_ before you reuse their versions |
-| _Publish the image_               | _Re-run failed jobs_ within 7 days, while the archive is kept. It goes on where it stopped, and never replaces an image                         |
-| `… belongs to …`                  | Another commit got the number in the meantime. _Re-run all jobs_ for a new one                                                                  |
-| `… is an image of …`              | Somebody uploaded it to GHCR by hand. Find out who, delete it, and repeat the job                                                               |
-| _Publish the packages_            | _Re-run failed jobs._ Versions that npm has are skipped. The image is not affected                                                              |
-| `The source code can be found`    | A package in the image is not from the snapshot, or Debian's archive does not answer. Do not go around the check                                |
-| `has no source code of …`         | Record the commit that the new version was built from in the [table](licensing.md#get-the-source-code)                                          |
-| `is published with other content` | Raise the version of the package                                                                                                                |
+| What failed                         | What to do                                                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| A check, by coincidence             | _Re-run failed jobs._ Everything that needs them follows                                                                                        |
+| A check, for a reason               | Fix it in a new commit. The image was not published. The packages may have been: look at _Publish the packages_ before you reuse their versions |
+| _Publish the image_                 | _Re-run failed jobs_ within 7 days, while the archive is kept. It goes on where it stopped, and never replaces an image                         |
+| `… belongs to …`                    | Another commit got the number in the meantime. _Re-run all jobs_ for a new one                                                                  |
+| `… is an image of …`                | Somebody uploaded it to GHCR by hand. Find out who, delete it, and repeat the job                                                               |
+| _Publish the packages_              | _Re-run failed jobs._ Versions that npm has are skipped. The image is not affected                                                              |
+| `The source code can be downloaded` | [Publish it](#publish-the-source-code), then _Re-run failed jobs_. If it was there before, find out who changed it. Do not go around the check  |
+| `set SOURCE_SET to …`               | The packages in the image have changed. Set it in the `Dockerfile`, and publish the source code                                                 |
+| `has no source code of …`           | Record the commit that the new version was built from in the [table](licensing.md#get-the-source-code)                                          |
+| `is published with other content`   | Raise the version of the package                                                                                                                |
 
 - **Withdraw a release:** versions do not change, so revert the commit. The next release becomes `latest`. Until then,
   operators can pin the version before it.
@@ -162,14 +162,39 @@ Look at the failed run of _CI and release_ on main.
 - **Roll back an instance:** set `TRICKSTARR_IMAGE` to an earlier version or digest. See
   [Plugin management](plugin-management.md) for what a downgrade means for `/data`.
 
-### Keep the offer
+### Publish the source code
 
-The image comes with an [offer of its source code](licensing.md#written-offer) for three years. No release uploads it, and nothing
-here reminds the maintainer of it.
+The [licenses](licensing.md#what-the-licenses-ask-for) ask for the source code of the packages in the image. It is a release of its own,
+and all versions with the same packages share it. **Most releases need nothing.** Only a change of `SOURCE_SET` in the
+`Dockerfile` does, which comes with new Debian packages or a new version of an MPL package. Then CI fails until the maintainer has
+run this once, before the pull request is merged:
 
-- **Debian's archive has every version today.** So a request can be answered with `scripts/fetch-sources.sh`.
-- **A copy of one's own is safer.** Run the script when `DEBIAN_SNAPSHOT` has changed, and keep the 1.5 GB outside of GitHub. Most
-  files stay the same from one snapshot to the next.
+```sh
+docker build --tag trickstarr:sources .                # of the branch that changes SOURCE_SET
+scripts/source-set.sh publish trickstarr:sources
+```
+
+It needs Linux, Docker, `gh` signed in with the right to create releases, and 4 GB in `$TMPDIR`. It downloads 1.5 GB from Debian and
+GitHub, uploads them as a draft, compares the digests that GitHub computes, and publishes. If the set is there, it only checks it.
+If it was interrupted, run it again. Afterwards repeat the failed job of the pull request.
+
+`scripts/source-set.sh check` looks after the set of the commit, in CI and [weekly](../.github/workflows/weekly.yml): that everybody can
+download each file, that the list is the right one, and that GitHub has the digests of `SHA256SUMS`. It transfers a few kB.
+
+Measured on 2026-12-27 for the first set, with 196 Debian packages and 3 archives of MPL packages in a file of 1.54 GB:
+
+| Step                      | Time                                                | When              |
+| ------------------------- | --------------------------------------------------- | ----------------- |
+| Download, verify and pack | 0:29 in a data center; at home, the time for 1.5 GB | Once for each set |
+| Upload                    | Not measured. 1.5 GB take 10 minutes with 20 Mbit/s | Once for each set |
+| Check in CI               | About 1 s, with a stand-in for GitHub               | Every change      |
+
+### Keep the source code
+
+- **Never delete a release `sources-…`** while anybody can get an image that refers to it, and not in the three years after that, for
+  which the [offer](licensing.md#written-offer) holds. With immutable releases, the name of a deleted one cannot be used again.
+- **The weekly check covers the newest set only.** The settings above protect the older ones.
+- **Requests** come as issues. The answer is the link, or the files on a medium for whoever cannot download them.
 - **The three years start when a version is no longer offered.** Deleting old versions from GHCR lets them start.
 
 ### Verify a release
@@ -200,4 +225,4 @@ commit `b5774a2`, with the runs of its [checks](https://github.com/jfxdev/tricks
 | Builds of the image for each release                          | 2, after that of the pull request                                | 1, after that of the pull request                                                                                             |
 | Source code uploaded for each release                         | 1.5 GB twice, and 1.5 GB per CI run                              | None                                                                                                                          |
 | Checks from the push to main until something can be published | 23:31: _Candidate_ 11:18, then _Release_ 12:13                   | 7:16, measured on the [pull request](https://github.com/jfxdev/trickstarr/actions/runs/52153467616), which runs the same jobs |
-| Publishing                                                    | Cancelled after 45:15 of uploading source code, before the image | Not measured before the first release                                                                                         |
+| Publishing                                                    | Cancelled after 45:15 of uploading source code, before the image | 1:15 in the [first release](https://github.com/jfxdev/trickstarr/actions/runs/52157183307), 8:56 with its checks              |
