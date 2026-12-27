@@ -86,7 +86,8 @@ export default async function monitoring({ world, check, project }) {
       const added = samples(text).length - before;
       assert.ok(added < 60, `${added} more series`);
       assert.doesNotMatch(
-        text,
+        // From the second release of a day on, the version has four numbers, like an address.
+        text.replace(/^trickstarr_build_info\{version="\d{4}\.\d{2}\.\d{2}\.\d+"\} 1$/m, ''),
         /private-title|such\/path|unknown-\d|wrong-\d|Paper|source\.example|\d+\.\d+\.\d+\.\d+/,
       );
       for (const secret of Object.values(world.secrets)) assert.equal(text.includes(secret), false);
