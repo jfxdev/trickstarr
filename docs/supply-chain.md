@@ -143,17 +143,17 @@ The real versions then all come from the pipeline, with provenance.
 
 Look at the failed run of _CI and release_ on main.
 
-| What failed                       | What to do                                                                                                              |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| A check, by coincidence           | _Re-run failed jobs._ Everything that needs them follows                                                                |
-| A check, for a reason             | Fix it in a new commit. Nothing was published                                                                           |
-| _Publish the image_               | _Re-run failed jobs_ within 7 days, while the archive is kept. It goes on where it stopped, and never replaces an image |
-| `… belongs to …`                  | Another commit got the number in the meantime. _Re-run all jobs_ for a new one                                          |
-| `… is an image of …`              | Somebody uploaded it to GHCR by hand. Find out who, delete it, and repeat the job                                       |
-| _Publish the packages_            | _Re-run failed jobs._ Versions that npm has are skipped. The image is not affected                                      |
-| `The source code can be found`    | A package in the image is not from the snapshot, or Debian's archive does not answer. Do not go around the check        |
-| `has no source code of …`         | Record the commit that the new version was built from in the [table](licensing.md#get-the-source-code)                  |
-| `is published with other content` | Raise the version of the package                                                                                        |
+| What failed                       | What to do                                                                                                                                      |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| A check, by coincidence           | _Re-run failed jobs._ Everything that needs them follows                                                                                        |
+| A check, for a reason             | Fix it in a new commit. The image was not published. The packages may have been: look at _Publish the packages_ before you reuse their versions |
+| _Publish the image_               | _Re-run failed jobs_ within 7 days, while the archive is kept. It goes on where it stopped, and never replaces an image                         |
+| `… belongs to …`                  | Another commit got the number in the meantime. _Re-run all jobs_ for a new one                                                                  |
+| `… is an image of …`              | Somebody uploaded it to GHCR by hand. Find out who, delete it, and repeat the job                                                               |
+| _Publish the packages_            | _Re-run failed jobs._ Versions that npm has are skipped. The image is not affected                                                              |
+| `The source code can be found`    | A package in the image is not from the snapshot, or Debian's archive does not answer. Do not go around the check                                |
+| `has no source code of …`         | Record the commit that the new version was built from in the [table](licensing.md#get-the-source-code)                                          |
+| `is published with other content` | Raise the version of the package                                                                                                                |
 
 - **Withdraw a release:** versions do not change, so revert the commit. The next release becomes `latest`. Until then,
   operators can pin the version before it.

@@ -226,7 +226,7 @@ describe('npm', () => {
     npmHas(SDK, TOOLKIT);
     expect(publish().status).toBe(0);
     expect(published()).toEqual(['sdk-1.2.0', 'provider-testing-1.3.0']);
-    expect(log()[0]).toContain('--provenance --access public');
+    expect(log()[0]).toMatch(/--provenance --access public ?$/);
   });
 
   it('publishes only a version that npm does not have', () => {
@@ -244,8 +244,22 @@ describe('npm', () => {
   it('says so if npm does not know the packages, and is no failure', () => {
     const { status, out } = publish();
     expect(status).toBe(0);
-    expect(out.match(/::warning::/g)).toHaveLength(2);
+    expect(out).toContain('::warning::npm does not know @trickstarr/sdk yet');
     expect(log()).toEqual([]);
+  });
+
+  it('does not publish the toolkit if npm knows only that, and not the SDK', () => {
+    npmHas(TOOLKIT);
+    expect(publish().status).toBe(0);
+    expect(log()).toEqual([]);
+  });
+
+  it('keeps a version for trying out away from latest', () => {
+    npmHas(SDK, `${SDK}/1.2.0`, TOOLKIT);
+    const manifest = join(work, 'packages/provider-testing/package.json');
+    writeFileSync(manifest, JSON.stringify({ version: '2.0.0-beta.1' }));
+    expect(publish().status).toBe(0);
+    expect(log()).toEqual([expect.stringMatching(/2\.0\.0-beta\.1\.tgz .+ --tag next$/)]);
   });
 
   it('publishes nothing if npm gives another answer', () => {

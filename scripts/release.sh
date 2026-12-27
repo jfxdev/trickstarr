@@ -87,7 +87,7 @@ at_npm() {
 }
 
 npm_packages() {
-  local directory=$1 package name path version
+  local directory=$1 package name path version tag
   # In this order: the toolkit depends on the exact version of the SDK.
   for package in sdk provider-testing; do
     name=@trickstarr/$package
@@ -95,10 +95,15 @@ npm_packages() {
     version=$(package_version "$package")
     if ! at_npm "$path"; then
       echo "::warning::npm does not know $name yet, so it cannot trust this workflow. See docs/supply-chain.md"
+      # Nobody could install the toolkit without its SDK.
+      return
     elif at_npm "$path/$version"; then
       echo "npm has $name@$version"
     else
-      npm publish "$directory/trickstarr-$package-$version.tgz" --provenance --access public
+      # npm asks for a tag here. For others it takes `latest`, and refuses if a higher version has that.
+      tag=()
+      if [[ $version == *-* ]]; then tag=(--tag next); fi
+      npm publish "$directory/trickstarr-$package-$version.tgz" --provenance --access public "${tag[@]}"
     fi
   done
 }
