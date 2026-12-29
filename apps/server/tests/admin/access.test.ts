@@ -15,6 +15,7 @@ afterAll(() => {
 
 /** Every change there is. None gets as far as its body here. */
 const CHANGES = [
+  ['POST', '/plugin-versions'],
   ['POST', '/plugin-previews'],
   ['POST', '/plugin-previews/upload'],
   ['POST', '/plugin-installations'],

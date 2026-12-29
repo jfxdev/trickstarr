@@ -2,6 +2,7 @@ import type {
   AcquisitionReport,
   InstallationPreview,
   InstallationResult,
+  VersionList,
 } from '../../application/plugins/acquisition/plugin-acquisition.js';
 import type {
   ManagedPluginStatus,
@@ -9,12 +10,14 @@ import type {
   VersionStatus,
 } from '../../application/plugins/plugin-manager.js';
 import type { PluginProvenance } from '../../domain/managed-plugin.js';
+import type { PackageSelection } from '../../domain/plugin-acquisition.js';
 import type {
   LimitationDto,
   PluginDto,
   PluginInstallationDto,
   PluginPreviewDto,
   PluginsResponseDto,
+  PluginVersionsDto,
 } from './dto.js';
 
 // As in version 1, every field is named here, so nothing new can leave the application by accident.
@@ -158,6 +161,21 @@ function reportOf(report: AcquisitionReport) {
     publisher: publisherOf(source.type),
   };
 }
+
+export const toVersions = (
+  { registry, package: name }: PackageSelection,
+  { versions, truncated }: VersionList,
+): PluginVersionsDto => ({
+  registry,
+  package: name,
+  versions: versions.map(({ version, prerelease, installable, installed }) => ({
+    version,
+    prerelease,
+    installable,
+    installed,
+  })),
+  truncated,
+});
 
 export const toPreview = (preview: InstallationPreview): PluginPreviewDto => ({
   ...reportOf(preview),

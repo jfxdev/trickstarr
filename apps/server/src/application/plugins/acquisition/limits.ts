@@ -9,5 +9,7 @@ export const MAX_ARCHIVE_ENTRIES = 1000;
 export const MAX_METADATA_BYTES = 2 * MIB;
 /** From the first request until the package is handed to the plugin manager. */
 export const ACQUISITION_TIMEOUT_MS = 120_000;
+/** Of one package, the newest ones. */
+export const MAX_LISTED_VERSIONS = 100;
 /** Archives are held in memory, so this bounds memory as well. */
 export const MAX_CONCURRENT_ACQUISITIONS = 2;

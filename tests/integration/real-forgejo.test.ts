@@ -181,6 +181,8 @@ describe.skipIf(forgejo === '')('with a real Forgejo server', () => {
   beforeAll(async () => {
     forge = await startForgejo();
     pins = { '1.0.0': await forge.publish('1.0.0'), '2.0.0': await forge.publish('2.0.0') };
+    // Comes first in the list, and would not as text.
+    await forge.publish('10.0.0');
   }, 60_000);
   afterAll(() => forge.stop());
   beforeEach(() => {
@@ -268,6 +270,37 @@ describe.skipIf(forgejo === '')('with a real Forgejo server', () => {
     expect(connections).toEqual([]);
   });
 
+  it('lists the versions, and says which one is installed', async () => {
+    const { source, archiveDigest } = pins['1.0.0'];
+    const { version, ...named } = source;
+    const list = (packageName: string) =>
+      post('/plugin-versions', { source: { ...named, package: packageName } });
+    const known = { prerelease: false, installable: true };
+    await start({ mode: 'managed' });
+    const approval = { trusted: true, archiveDigest };
+    expect(await post('/plugin-installations', { source, approval })).toMatchObject({
+      status: 200,
+    });
+    expect(await list(PACKAGE)).toEqual({
+      status: 200,
+      body: {
+        registry: 'forge',
+        package: PACKAGE,
+        versions: [
+          { ...known, version: '10.0.0', installed: false },
+          { ...known, version: '2.0.0', installed: false },
+          { ...known, version, installed: true },
+        ],
+        truncated: false,
+      },
+    });
+    expect(await list(`@${ORG}/missing`)).toMatchObject({
+      status: 404,
+      body: { error: { code: 'PACKAGE_NOT_FOUND' } },
+    });
+    expect(new Set(connections)).toEqual(new Set([`${LAN}:${String(forge.port)}`]));
+  });
+
   it('delivers, updates and rolls back what is declared', async () => {
     const declare = (version: keyof typeof pins) => ({
       mode: 'declarative',
@@ -285,10 +318,18 @@ describe.skipIf(forgejo === '')('with a real Forgejo server', () => {
     ['a token without the scope', () => forge.tokens.unrelated],
     ['a token that does not exist', () => '0'.repeat(40)],
   ])('is refused with %s', async (_name, token) => {
-    await start({ mode: 'managed' }, token());
-    expect(await post('/plugin-previews', { source: pins['1.0.0'].source })).toMatchObject({
-      status: 502,
-      body: { error: { code: 'SOURCE_REFUSED' } },
-    });
+    const { version, ...named } = pins['1.0.0'].source;
+    expect(version).toBe('1.0.0');
+    for (const [path, source] of [
+      ['/plugin-previews', pins['1.0.0'].source],
+      ['/plugin-versions', named],
+    ] as const) {
+      // A refusal is remembered, so each has a server of its own.
+      await start({ mode: 'managed' }, token());
+      expect(await post(path, { source })).toMatchObject({
+        status: 502,
+        body: { error: { code: 'SOURCE_REFUSED' } },
+      });
+    }
   });
 });

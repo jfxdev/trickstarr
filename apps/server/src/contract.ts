@@ -10,6 +10,8 @@ export type {
   PluginRollbackRequestDto,
   PluginsResponseDto,
   PluginUpdateRequestDto,
+  PluginVersionsDto,
+  PluginVersionsRequestDto,
   UploadInstallationQueryDto,
   UploadPreviewQueryDto,
 } from './api/admin/dto.js';

@@ -1,22 +1,30 @@
 import type { Clock, Logger } from '@trickstarr/sdk';
 import { PluginManagementError } from '../../../domain/managed-plugin.js';
 import {
+  isPackageSelection,
   isRemoteSelection,
   parseArchiveDigest,
   PluginAcquisitionError,
   type ArchiveDigest,
   type ArtifactSelection,
+  type PackageSelection,
 } from '../../../domain/plugin-acquisition.js';
+import { isPrerelease, newestFirst } from '../../../domain/version-order.js';
 import type { ContentHasher } from '../../ports.js';
 import type { InspectedPackage } from '../inspect-package.js';
 import type { PluginManagementStatus, PluginManager } from '../plugin-manager.js';
 import type { PluginPackage } from '../plugin-store.js';
 import { sameContent } from '../state.js';
-import { ACQUISITION_TIMEOUT_MS, MAX_CONCURRENT_ACQUISITIONS } from './limits.js';
+import {
+  ACQUISITION_TIMEOUT_MS,
+  MAX_CONCURRENT_ACQUISITIONS,
+  MAX_LISTED_VERSIONS,
+} from './limits.js';
 import type {
   PluginAcquisition,
   AcquisitionReport,
   InstallationState,
+  VersionList,
 } from './plugin-acquisition.js';
 import type {
   AcquiredArchive,
@@ -24,6 +32,7 @@ import type {
   ArchiveDigests,
   ArchiveReader,
   ArtifactSources,
+  PublishedPackage,
 } from './ports.js';
 
 export interface ArtifactAcquisitionOptions {
@@ -81,6 +90,35 @@ function installationOf(
   const installed = known.versions.find((entry) => entry.version === version);
   if (installed === undefined) return 'new-version';
   return sameContent(installed, plugin) ? 'installed' : 'conflict';
+}
+
+/** The newest versions of a package, and which of them the store has. */
+function versionListOf(
+  { plugins }: PluginManagementStatus,
+  { package: name }: PackageSelection,
+  { host, versions }: PublishedPackage,
+): VersionList {
+  const installed = new Set(
+    plugins
+      .flatMap((plugin) => plugin.versions)
+      .flatMap(({ source }) =>
+        source.type === 'npm' && source.registry === host && source.package === name
+          ? [`${source.version} ${source.integrity}`]
+          : [],
+      ),
+  );
+  return Object.freeze({
+    versions: versions
+      .toSorted((a, b) => newestFirst(a.version, b.version))
+      .slice(0, MAX_LISTED_VERSIONS)
+      .map(({ version, integrity }) => ({
+        version,
+        prerelease: isPrerelease(version),
+        installable: integrity !== undefined,
+        installed: integrity !== undefined && installed.has(`${version} ${integrity}`),
+      })),
+    truncated: versions.length > MAX_LISTED_VERSIONS,
+  });
 }
 
 export function createArtifactAcquisition(options: ArtifactAcquisitionOptions) {
@@ -144,11 +182,11 @@ export function createArtifactAcquisition(options: ArtifactAcquisitionOptions) {
   };
 
   /** Bounds a call in number and time. The bound ends where `finish` begins. */
-  async function bounded<T>(
-    selection: ArtifactSelection,
-    expected: ArchiveDigest | undefined,
+  async function bounded<A, T>(
+    source: ArtifactSelection['type'],
     caller: AbortSignal | undefined,
-    finish: (acquired: Acquired) => Promise<T>,
+    fetch: (call: AcquisitionCall) => Promise<A>,
+    finish: (acquired: A) => Promise<T>,
   ): Promise<T> {
     assertWanted(caller);
     if (running.size >= MAX_CONCURRENT_ACQUISITIONS) {
@@ -164,12 +202,9 @@ export function createArtifactAcquisition(options: ArtifactAcquisitionOptions) {
       ...(caller === undefined ? [] : [caller]),
     ]);
     const work = (async () => {
-      let acquired: Acquired;
+      let acquired: A;
       try {
-        acquired = await acquire(selection, expected, {
-          signal,
-          deadline: clock.now() + timeoutMs,
-        });
+        acquired = await fetch({ signal, deadline: clock.now() + timeoutMs });
         signal.throwIfAborted();
       } catch (error) {
         throw signal.aborted ? endOf(caller) : error;
@@ -183,7 +218,7 @@ export function createArtifactAcquisition(options: ArtifactAcquisitionOptions) {
       return await work;
     } catch (error) {
       if (error instanceof PluginAcquisitionError || error instanceof PluginManagementError) {
-        logger.warn('plugin acquisition failed', { source: selection.type, reason: error.reason });
+        logger.warn('plugin acquisition failed', { source, reason: error.reason });
       }
       throw error;
     } finally {
@@ -193,7 +228,18 @@ export function createArtifactAcquisition(options: ArtifactAcquisitionOptions) {
 
   return Object.freeze({
     assertWanted,
-    get: bounded,
+    get: <T>(
+      selection: ArtifactSelection,
+      expected: ArchiveDigest | undefined,
+      caller: AbortSignal | undefined,
+      finish: (acquired: Acquired) => Promise<T>,
+    ) => bounded(selection.type, caller, (call) => acquire(selection, expected, call), finish),
+    describe: <T>(
+      selection: PackageSelection,
+      caller: AbortSignal | undefined,
+      finish: (described: PublishedPackage) => Promise<T>,
+    ) =>
+      bounded(selection.type, caller, (call) => sources.packages.describe(selection, call), finish),
     async close() {
       shutdown.abort();
       await Promise.allSettled(running);
@@ -215,6 +261,20 @@ export function createPluginAcquisition(options: PluginAcquisitionOptions): Plug
 
   return Object.freeze<PluginAcquisition>({
     // Asynchronous, so that a refusal is always a rejection.
+    async listVersions(selection, { signal } = {}) {
+      if (!isPackageSelection(selection)) {
+        throw new PluginAcquisitionError(
+          'SELECTION_INVALID',
+          'this does not name one package of a private registry',
+        );
+      }
+      return artifacts.describe(selection, signal, async (described) => {
+        const list = versionListOf(await manager.status(), selection, described);
+        artifacts.assertWanted(signal);
+        return list;
+      });
+    },
+
     async preview(selection, { expected: text, signal } = {}) {
       assertSelection(selection);
       const expected = parseArchiveDigest(text);

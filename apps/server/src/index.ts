@@ -44,6 +44,7 @@ export * from './composition-root.js';
 export * from './domain/errors.js';
 export * from './domain/managed-plugin.js';
 export * from './domain/plugin-acquisition.js';
+export * from './domain/version-order.js';
 export * from './domain/plugin.js';
 export { ajvConfigValidator } from './infrastructure/config-validator.js';
 export { createInProcessExecutor } from './infrastructure/execution/in-process-executor.js';
