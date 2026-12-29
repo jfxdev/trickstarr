@@ -21,15 +21,16 @@ A plugin default-exports `defineProvider(...)`:
 
 ## Scraper
 
-| Call              | Fields                                                   | Returns                     |
-| ----------------- | -------------------------------------------------------- | --------------------------- |
-| `fetch(request)`  | `host`, `path`, `query?`, `method?`, `headers?`, `body?` | `status`, `headers`, `body` |
-| `render(request)` | `host`, `path`, `query?`, `waitForSelector?` (CSS)       | `status`, `html`            |
+| Call                 | Fields                                                     | Returns                     |
+| -------------------- | ---------------------------------------------------------- | --------------------------- |
+| `fetch(request)`     | `host`, `path`, `query?`, `method?`, `headers?`, `body?`   | `status`, `headers`, `body` |
+| `render(request)`    | `host`, `path`, `query?`, `waitForSelector?` (CSS)         | `status`, `html`            |
+| `interact?(request)` | Initial render request and up to eight ordered click steps | Final `status`, `html`      |
 
 `host` is one of `allowedHosts`, always over HTTPS on port 443. `method` is `GET` or `POST`; `POST`
 must be declared in `capabilities.httpMethods`. The only headers are `accept`, `accept-language` and
 `x-requested-with`. A body is `{ type: 'json', value }` or `{ type: 'form', fields }`, at most
-64 KiB. Cookies and credentials are not supported ([ADR 011](../../docs/adr/011-scraper-requests.md)).
+64 KiB. HTTP requests do not expose cookies or credentials ([ADR 011](../../docs/adr/011-scraper-requests.md)).
 
 `401`, `403`, `429`, `451`, `5xx` and challenges reject with a `ProviderError`; other statuses, such
 as `404`, are returned. Do not catch those errors to retry. A render never loads images, media or
@@ -39,21 +40,27 @@ A rendered page may only send `GET` and `HEAD`, and everything it loads counts a
 limits, one request at a time. A page that needs more requests than fit in the deadline fails with
 `TIMEOUT`, and a failed render is not retried. Prefer `fetch` where it is enough.
 
+A provider using `interact` declares the `browser-session` transport and SDK 0.2.1 or newer within
+a compatible bounded range. Each step names a CSS click target and the expected host. It may also
+name a path prefix, a resulting visible selector, a real minimum delay or an expected popup.
+The browser waits for actionability. All steps run within one disposable context and share the
+same deadline, host policy and budgets. Check for the optional method when using a test double.
+
 ## Manifest
 
-| Field                       | Meaning                                                                                           |
-| --------------------------- | ------------------------------------------------------------------------------------------------- |
-| `manifestVersion`           | `1`                                                                                               |
-| `id`                        | Lowercase, hyphenated, at most 40 characters                                                      |
-| `version`                   | Exact SemVer                                                                                      |
-| `sdk`                       | Supported SDK range with an upper bound, such as `^0.2.0`                                         |
-| `categories`                | `movie`, `series`, `game`                                                                         |
-| `capabilities`              | `transports` (`http`, `browser`), `httpMethods` (default `['GET']`), `pagination`, `searchFields` |
-| `allowedHosts`              | Exact hostnames; no wildcards, IP addresses or local names                                        |
-| `ratePolicy`, `cachePolicy` | Requests to the runtime, which enforces its own ceilings                                          |
-| `configSchema`              | JSON Schema (2020-12) for an object; only local `$ref`                                            |
-| `maintainers`               | At least one `{ name, contact? }`                                                                 |
-| `deprecation`               | Optional `{ since, message, removalDate?, replacementId? }`                                       |
+| Field                       | Meaning                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `manifestVersion`           | `1`                                                                                                                  |
+| `id`                        | Lowercase, hyphenated, at most 40 characters                                                                         |
+| `version`                   | Exact SemVer                                                                                                         |
+| `sdk`                       | Supported SDK range with an upper bound, such as `^0.2.0`                                                            |
+| `categories`                | `movie`, `series`, `game`                                                                                            |
+| `capabilities`              | `transports` (`http`, `browser`, `browser-session`), `httpMethods` (default `['GET']`), `pagination`, `searchFields` |
+| `allowedHosts`              | Exact hostnames; no wildcards, IP addresses or local names                                                           |
+| `ratePolicy`, `cachePolicy` | Requests to the runtime, which enforces its own ceilings                                                             |
+| `configSchema`              | JSON Schema (2020-12) for an object; only local `$ref`                                                               |
+| `maintainers`               | At least one `{ name, contact? }`                                                                                    |
+| `deprecation`               | Optional `{ since, message, removalDate?, replacementId? }`                                                          |
 
 Set `additionalProperties: false` in `configSchema` so that typos are rejected.
 

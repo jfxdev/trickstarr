@@ -56,6 +56,9 @@ export default defineProvider({
 The [SDK reference](../packages/sdk/README.md) describes the manifest, data and errors.
 
 - Call `assertActive(context)` first, and reach the source only through `context.scraper`.
+- Public controls that require a continuous browser context use the opt-in `browser-session`
+  transport (SDK 0.2.1). Use bounded click steps and expected destinations. Never automate
+  authentication, gate evasion or interaction with a challenge. See [ADR 033](adr/033-interactive-browser-sessions.md).
 - Return one bounded page per call. Do not retry, schedule or start background work.
 - The server caches your pages. For anything else worth keeping, use `context.cache`: in memory only,
   values up to 256 KiB, for at most a day, and gone after a restart or a new version.
