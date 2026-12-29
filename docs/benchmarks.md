@@ -71,6 +71,31 @@ cache reached its limit after seven minutes. From then on the server had between
 The server is resident memory (RSS), with pages shared with others. The container is without the file cache, as `docker stats` shows it. That
 cache counts for the limit as well, but the kernel gives it up when memory gets short.
 
+## Plugin processes
+
+What [a process for each plugin](adr/035-plugin-processes.md) costs, against the commit before it. Measured later and elsewhere, so do not compare these numbers
+with those above: Node.js 26.15.1 in a container with 2 CPUs on a laptop with `arm64`, both builds after each other,
+with [`scripts/bench-plugins.mjs`](../scripts/bench-plugins.mjs). The plugins are synthetic, answer at once and carry the SDK and Zod, as a real one does.
+
+| Plugins                                         | 0   | 1   | 5   | 10  |
+| ----------------------------------------------- | --- | --- | --- | --- |
+| Memory before, server, in MiB                   | 242 | 281 | 309 | 360 |
+| Memory now, server and plugins together, in MiB | 259 | 323 | 428 | 561 |
+| Start of the application before, median, in ms  | 112 | 89  | 106 | 127 |
+| Start of the application now, median, in ms     | 157 | 196 | 308 | 421 |
+
+| Without a source, in ms                | Before, p50 | Before, p95 | Now, p50 | Now, p95 |
+| -------------------------------------- | ----------- | ----------- | -------- | -------- |
+| One call, 1 release                    | 0.03        | 0.04        | 0.10     | 0.14     |
+| One call, 100 releases                 | 0.71        | 1.67        | 1.04     | 1.09     |
+| Search of 5 plugins, 1 release each    | 0.33        | 0.39        | 0.53     | 1.49     |
+| Search of 5 plugins, 100 releases each | 8.77        | 9.72        | 10.54    | 14.67    |
+
+- **Memory:** about 20 MiB more for each plugin than before. A process shows 68 MiB of resident memory, of which 24 MiB are its own. The table has the
+  proportional set size, which divides shared pages among those that use them. An active plugin needs more, up to 384 MiB.
+- **Enabling a plugin** takes about 40 ms more than the check of its files.
+- **A search** takes less than 2 ms longer at the median. A real source needs far more than that.
+
 ## What follows
 
 - **It fits into the limits** of `docker/compose.yaml` on this machine: a quarter of the memory and about half of the processors
@@ -79,7 +104,8 @@ cache counts for the limit as well, but the kernel gives it up when memory gets 
   first. The wait is for the source.
 - **Chromium is the bottleneck.** One search takes about 130 ms of work, and a source gets one page at a time. More clients
   wait longer, and nothing fails.
-- **Plugins cost memory:** with 11 of them the server used 104 MiB more than in safe mode with none.
+- **Plugins cost memory:** with 11 of them the server used 104 MiB more than in safe mode with none. That was before they had
+  [processes of their own](#plugin-processes).
 - **A Redis that hangs is worse than none:** half a second for each search, a quarter for reading and another for writing.
 
 ## Limits of this

@@ -93,7 +93,7 @@ is said. A unit test or a closed issue alone never counted as more than that.
 | P1  | External package, built against the public SDK and toolkit only          | ADR 002, 010                | Every group; `pnpm test:pack`                                                                                                                         | Pass         |
 | P2  | Manual mode: read-only mount, allowlist with digests                     | Loader (ADR 010)            | `deployment`, `load`, `network`; `ui-*`                                                                                                               | Pass         |
 | P3  | Managed mode: preview, approval, install, enable, disable, remove        | Plugin store (ADR 016, 023) | `plugins`, `ui-*`                                                                                                                                     | Pass         |
-| P4  | Update and rollback, active after a restart                              | ADR 022                     | `plugins`, `ui-*`                                                                                                                                     | Pass         |
+| P4  | Update and rollback, active after a restart (since ADR 035: at once)     | ADR 022                     | `plugins`, `ui-*`                                                                                                                                     | Pass         |
 | P5  | Declarative mode: reconciles, refuses changes, keeps the last good state | ADR 024                     | `declarative`, `ui-*`                                                                                                                                 | Pass         |
 | P6  | Starts offline with verified artifacts                                   | ADR 024                     | `declarative`: "starts and rolls back offline, without the archives"                                                                                  | Pass         |
 | P7  | Digests are checked before code runs, also after a change on the disk    | ADR 010, 016                | `plugins`: "a changed file in the store is found at the start, and none of its code runs"                                                             | Pass         |
@@ -181,8 +181,8 @@ one replica, isolation of plugins, external metadata, and a marketplace.
 
 ## Known limitations
 
-- **Plugins are trusted code in the server process.** They can read its secrets, block it, and go around every limit on this
-  page. Digests show that a plugin is the one you approved, not that it is harmless.
+- **Plugins are trusted code with the rights of the server.** They can read its secrets and go around every limit on this
+  page. Since [ADR 035](adr/035-plugin-processes.md) each has a process of its own, so one that hangs or crashes does not block the server. Digests show that a plugin is the one you approved, not that it is harmless.
 - **Whether something is a credential is decided by names and patterns,** in logs as well as in Redis. A plugin that
   writes a secret without saying so is not noticed.
 - A hostile page can use up to the memory of the container before it is ended. In the test the server survived. Which
@@ -200,7 +200,7 @@ one replica, isolation of plugins, external metadata, and a marketplace.
 
 1. Sign in, with the password manager as well. Reload, lock the device for a minute, and go on.
 2. Search, turn pages, open a release, copy a magnet link, save a `.torrent` file and find it in Files.
-3. In managed mode, install a plugin from Files, approve and enable it, restart, and run a test search.
+3. In managed mode, install a plugin from Files, approve and enable it, and run a test search.
 4. In safe mode, download a backup and restore it.
 5. Rotate the device, change between light and dark, enlarge the text to 200 %, and repeat step 2 with VoiceOver.
 6. Record device, version of iOS, commit, and everything that was cut off, covered by the keyboard or out of reach.

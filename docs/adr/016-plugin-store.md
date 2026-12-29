@@ -1,7 +1,8 @@
 # ADR 016: plugin manager and persistent artifact store
 
 Status: accepted (issue #10). The [lock](#ownership) was replaced in the follow-up to #10: a lease with a gap became a
-lock of the kernel, held for the life of the server.
+lock of the kernel, held for the life of the server. Since [ADR 035](035-plugin-processes.md), a committed change takes effect at once, and
+[files of running plugins](#files-of-running-plugins) are not kept beyond their removal.
 
 ## Context
 
@@ -19,7 +20,7 @@ full disks and two processes at once. There is no database.
   enabled. It is persistent.
 - **Active** state is what a process has loaded. It is known to that process only and never written down,
   because a file could claim something that is no longer true.
-- `restartRequired` is the difference between the two. Operations change the desired state, and
+- `restartRequired` is the difference between the two (**until ADR 035**). Operations change the desired state, and
   **no operation loads, unloads or runs code.** One that takes a running plugin out of the desired state also ends its
   service at once ([ADR 022](022-plugin-lifecycle.md)). Only the server has the store open, so whoever
   can change the desired state always knows the active one, too.
@@ -117,6 +118,9 @@ command-line tool, asks that server through its API.
 Within the server, changes wait for each other, up to 16. Reading needs no turn.
 
 ### Files of running plugins
+
+**Superseded by [ADR 035](035-plugin-processes.md):** a removal deletes the files at once, because a running plugin has its code in memory. Only
+`VERSION_IN_USE` is left: the desired, the previous and the running version cannot be removed on their own.
 
 The loader gets its files from `activate`, and from then on **no change removes them until the next start**, not even
 `remove` or a repair, which stores the new files next to the old ones. `removeVersion` refuses a version that runs

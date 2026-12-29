@@ -23,7 +23,7 @@ Each stage has one part, and none does the work of another.
 | Unpacking   | `ArchiveReader`                                                                                    | The two files of a plugin, in memory    |
 | Validation  | `PluginManager.inspect`                                                                            | Manifest, digests, SDK range            |
 | Staging     | `PluginManager.install`, and the store below it                                                    | An installed version                    |
-| Activation  | Not here: `enable`, `selectVersion` and a restart                                                  |                                         |
+| Activation  | Not here: `enable` and `selectVersion` (ADR 035)                                                   |                                         |
 
 `PluginAcquisition` has two operations. `preview` does the first four stages and keeps nothing. `install` does
 them **again** and goes on to the fifth. There is no state between the two, so there is nothing to expire, and

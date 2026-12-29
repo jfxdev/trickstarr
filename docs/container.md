@@ -137,12 +137,14 @@ Reading the full filter lists accounts for about 100 MiB and 0.7 s of this.
   of slowing the host.
 - **Shared memory:** Playwright starts Chromium with `--disable-dev-shm-usage`, so it uses `/tmp`, not
   `/dev/shm`. Docker's default of 64 MB for `/dev/shm` is enough, and `ipc: host` is not needed.
+- **Plugins:** each enabled one has [a process of its own](benchmarks.md#plugin-processes), with 4 to 8 threads and about 25 MiB of memory that it does
+  not share. One that takes more than 384 MiB is ended.
 - **PIDs:** every thread counts, not only processes. The browser with two pages used about 100.
 
 ## Stop and health
 
 On `SIGTERM` or `SIGINT` the server takes no new requests, lets running work finish for up to five
-seconds, closes the browser and exits with 0. After ten seconds the process gives up and exits with 1. Give the
+seconds, ends the processes of the plugins, closes the browser and exits with 0. After ten seconds the process gives up and exits with 1. Give the
 container longer than that: `stop_grace_period: 15s`, or `docker run --stop-timeout 15`.
 
 The health check asks `/healthz`. A source that refuses or fails does not make the container unhealthy.

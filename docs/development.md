@@ -40,6 +40,7 @@ Then open <http://127.0.0.1:8080/>, and sign in with the password.
 | `pnpm check:*`                  | Also `licenses`, `packages` and `browser`, see [supply chain](supply-chain.md)               |
 | `pnpm bench:search`             | Measure the search fan-out (run `pnpm build` first)                                          |
 | `pnpm bench:ranking`            | Measure the ranking (run `pnpm build` first)                                                 |
+| `pnpm bench:plugins`            | Measure what a process for each plugin costs (Linux; run `pnpm build` first)                 |
 | `pnpm bench:artifacts`          | Measure the checks of artifacts (run `pnpm build` first)                                     |
 | `pnpm container:smoke <image>`  | Run and inspect a built container image                                                      |
 | `pnpm container:accept <image>` | Take the image through everything an operator does ([acceptance](final-acceptance.md))       |

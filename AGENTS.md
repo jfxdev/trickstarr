@@ -49,7 +49,7 @@ code. Lint and `pnpm check:deps` enforce this; never relax a boundary to make a 
 
 - **The application owns** contracts, lifecycle, domain model, orchestration and policies: caching, throttling, pagination,
   health, challenges. The core has no branch for a particular provider.
-- Only the shared scraper drives a browser, only the cache talks to Redis, and only one file imports plugin code.
+- Only the shared scraper drives a browser, only the cache talks to Redis, and only one file imports plugin code, in the process of the plugin.
 - Prefer injected dependencies, small cohesive functions, explicit types, typed errors and immutable data. Avoid
   speculative abstractions and mutable global state.
 - Validate with runtime schemas at every trust boundary. Transport DTOs stay apart from the domain and the SDK.
@@ -94,13 +94,15 @@ least one minor release. Keep the matrix in [ADR 008](docs/adr/008-compatibility
 
 ## Plugins
 
-**A plugin is trusted code in the server process and is not sandboxed.** It can read secrets and go around every limit. Never
-claim isolation, in code, UI or documentation. Digests show that a plugin is the approved one, not that it is harmless.
+**A plugin is trusted code and is not sandboxed.** Each one runs in a process of its own, which contains crashes, loops and memory, and nothing
+else: it has the rights of the server, can read secrets and go around every limit ([ADR 035](docs/adr/035-plugin-processes.md)). Never claim
+that this is a sandbox or a security boundary, in code, UI or documentation. Digests show that a plugin is the approved one, not that it is harmless.
 
 - **Format:** one self-contained ESM file and its `manifest.json`. No remote dependencies at runtime
   ([ADR 010](docs/adr/010-plugin-format.md)).
 - **Verify before import:** operator approval, SHA-256 of both files, confined canonical paths, no links, no duplicate IDs,
-  manifest, SDK range and configuration. The verified bytes are the bytes that run. An invalid enabled plugin stops the start.
+  manifest, SDK range and configuration. The verified bytes are the bytes that run. An invalid enabled plugin stops the start. One whose code
+  fails stops it in `manual` and `declarative` mode only.
 - **Three modes:** `manual`, a read-only directory with an allowlist; `managed`, through UI and API; `declarative`, from the
   configuration file. One mode owns a store, and changes from elsewhere are refused.
 - **Store:** immutable versions and an atomic lockfile under `/data`, with one owner, one change at a time, quotas, and
@@ -112,9 +114,12 @@ claim isolation, in code, UI or documentation. Digests show that a plugin is the
   ([ADR 033](docs/adr/033-registry-version-listing.md)). No
   catalog, automatic updates, `npm install`, lifecycle scripts or builds. Downloads and unpacking are bounded, and archives
   with links, traversal or bombs are refused.
-- **Lifecycle:** new code becomes active at the next start, and `restartRequired` says so. Disabling takes effect at once and
-  drains running calls. The previous version stays for a rollback. No hot reload or unload
-  ([ADR 022](docs/adr/022-plugin-lifecycle.md)).
+- **Processes:** the server keeps scraper, browser, hosts, limits, budgets and cache. What a process sends is untrusted: a strict schema,
+  bounds for size and number, and no say in its identity, hosts or limits. It gets no variables, secrets or open files of the server.
+- **Lifecycle:** commands take effect without a restart. A new version starts next to the old one, takes over in one step, and the old one
+  drains. If it fails, the old one goes on and the status says why. Crashes lead to a few restarts, then to `failed`. The previous
+  version stays for a rollback, which is never automatic. Files are read only at the start, without watching
+  ([ADR 022](docs/adr/022-plugin-lifecycle.md), [ADR 035](docs/adr/035-plugin-processes.md)).
 - **Declarative mode** pins versions and digests, is idempotent, works offline with verified files, and keeps the last good
   state if it fails ([ADR 024](docs/adr/024-declarative-plugins.md)).
 - **Safe mode** (`TRICKSTARR_SAFE_MODE=true`) starts core and administration without importing a plugin. Backups are versioned
@@ -263,7 +268,7 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
 - `linux/arm64` images (#38)
 - Recent releases and search by external IDs in the SDK (#43)
 - Several replicas and distributed coordination
-- Isolation of plugins in processes or containers, and hot reload
+- Isolation of plugins from each other and from the server, as in containers
 - External metadata services, progressive search (SSE), search profiles, and a plugin marketplace
 
 ## Where decisions live
@@ -274,7 +279,7 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
 - **Execution and resolution:** [013](docs/adr/013-provider-execution.md), [015](docs/adr/015-artifact-resolution.md), [017](docs/adr/017-release-identity.md)
 - **Plugins:** [010](docs/adr/010-plugin-format.md), [016](docs/adr/016-plugin-store.md), [019](docs/adr/019-plugin-artifact-sources.md),
   [022](docs/adr/022-plugin-lifecycle.md), [024](docs/adr/024-declarative-plugins.md), [026](docs/adr/026-plugin-recovery.md), [032](docs/adr/032-private-registries.md),
-  [033](docs/adr/033-registry-version-listing.md)
+  [033](docs/adr/033-registry-version-listing.md), [035](docs/adr/035-plugin-processes.md)
 - **API, sessions, diagnostics:** [018](docs/adr/018-http-api.md), [021](docs/adr/021-operator-sessions.md), [023](docs/adr/023-administrative-api.md), [025](docs/adr/025-provider-diagnostics.md)
 - **Web UI:** [020](docs/adr/020-web-ui.md)
 - **Deployment and operation:** [007](docs/adr/007-configuration-and-persistence.md), [012](docs/adr/012-container-distribution.md), [028](docs/adr/028-observability.md), [030](docs/adr/030-continuous-release.md), [031](docs/adr/031-corresponding-source.md)

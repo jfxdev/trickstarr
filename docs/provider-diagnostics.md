@@ -18,13 +18,13 @@ Inspect a staged plugin's manifest through the plugin installation preview.
   source are idle. Queued calls count as pending work. Rate limits, challenge and access restrictions,
   and their automatic recovery probes stay in force until a probe succeeds, even if a probe fails
   for an ordinary reason. Reset leaves rate buckets, cache invalidations, history and metrics intact.
-  A disabled, draining or stopped provider remains unavailable. Reset itself sends no source request.
+  A plugin that is disabled, draining or failed remains unavailable. Reset itself sends no source request.
 
 Health and test search use the same provider queue, deadlines and scoped network limits as discovery
 and resolution. A full queue or too many calls that have failed to return produce `UNAVAILABLE`.
 Cancelling in the UI, leaving the page or disconnecting aborts a pending call. Trusted code that
-ignores asynchronous cancellation still counts against the shared limit until it returns. See
-[Provider execution](provider-execution.md) for the limits of in-process plugins.
+ignores asynchronous cancellation still counts against the shared limit until it returns or its process is replaced. See
+[Provider execution](provider-execution.md).
 
 ## Swagger and HTTP
 

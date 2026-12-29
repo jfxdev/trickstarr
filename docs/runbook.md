@@ -14,16 +14,23 @@ translates metrics into causes. Every JSON error has a `requestId`, which is in 
 
 The last line of the log has the reason in `code` and `issues`.
 
-| Code or sign                         | What to do                                                                       |
-| ------------------------------------ | -------------------------------------------------------------------------------- |
-| `CONFIG_INVALID`                     | `issues` names each setting. Nothing is ignored, so correct the file or variable |
-| `PLUGINS_INVALID`, or a crash in one | [Start in safe mode](#a-plugin-keeps-it-from-starting)                           |
-| `PROVIDERS_INVALID`, `requires SDK`  | The plugin is for another SDK: [update it](#when-the-sdk-changes)                |
-| `STORE_BUSY`                         | Another container uses the volume. Stop that one                                 |
-| `STORE_UNSUPPORTED`                  | `/data` must be on a local Linux file system                                     |
-| `the browser could not be started`   | It runs, but without Chromium: [Sandbox](container.md#sandbox)                   |
+| Code or sign                           | What to do                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------------- |
+| `CONFIG_INVALID`                       | `issues` names each setting. Nothing is ignored, so correct the file or variable |
+| `PLUGINS_INVALID`, `PROVIDERS_INVALID` | [Start in safe mode](#a-plugin-keeps-it-from-starting)                           |
+| `PROVIDERS_INVALID`, `requires SDK`    | The plugin is for another SDK: [update it](#when-the-sdk-changes)                |
+| `STORE_BUSY`                           | Another container uses the volume. Stop that one                                 |
+| `STORE_UNSUPPORTED`                    | `/data` must be on a local Linux file system                                     |
+| `the browser could not be started`     | It runs, but without Chromium: [Sandbox](container.md#sandbox)                   |
+
+## A plugin does not run
+
+Sign: the state `failed` under _Plugins_, or `trickstarr_plugin_process_up` is 0. Searches are `partial`, and other plugins go on.
+[The reason](plugin-management.md#when-a-plugin-does-not-run) is next to it. Try again, go back to the former version or disable it. No restart is needed.
 
 ## A plugin keeps it from starting
+
+In managed mode only wrong files, manifests or settings do that. In manual and declarative mode it is also a plugin whose code fails.
 
 1. Set `TRICKSTARR_SAFE_MODE=true` and run `dc up -d --wait`. No plugin is loaded.
 2. In the web UI under _Plugins_, disable the plugin or go back to its former version. In declarative mode, correct the declaration
@@ -65,8 +72,8 @@ take half a second longer: restart it, or take it out as [described](container.m
 
 ## A secret has leaked
 
-1. If a plugin may be the cause, take it out **before** you write new secrets: it would read those as well. Plugins run in the same process,
-   so assume that it knew both. In managed mode, start in safe mode and disable or remove it. Otherwise take it out of the declaration
+1. If a plugin may be the cause, take it out **before** you write new secrets: it would read those as well. Plugins have the rights of the
+   server, so assume that it knew both. In managed mode, start in safe mode and disable or remove it. Otherwise take it out of the declaration
    or the allowlist.
 2. Write new secrets, both if you are not sure which. With `docker/.env`, run `dc up -d --wait`: **`restart` alone keeps the old
    ones.** With [files](container.md#secrets-in-files), run `dc restart trickstarr`: there it is `up` that changes nothing.
@@ -122,8 +129,8 @@ anything.
    them back here or restore the backup here: the newer version refuses the old ones. _Check next startup_ must pass.
 4. Leave safe mode, and run a test search. IDs, links and cursors of the newer version may be answered with an error. Search again.
 
-**A plugin alone:** in managed mode, _Roll back_ and restart. In declarative mode, put its former version back into the declaration, and in
-manual mode its former files and allowlist entry. Then restart.
+**A plugin alone:** in managed mode, _Roll back_, without a restart. In declarative mode, put its former version back into the declaration, and in
+manual mode its former files and allowlist entry, and restart.
 
 ## Restore on a new machine
 

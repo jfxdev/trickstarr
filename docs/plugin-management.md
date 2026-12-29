@@ -9,7 +9,8 @@
 Plugin-specific configuration and priority use `providers.<id>` in every mode.
 See [External providers](external-providers.md#install-a-plugin) for manual mode.
 
-**A plugin runs inside the server process and is not sandboxed.** Installing one is a decision to trust it.
+**A plugin is not sandboxed.** Each one runs in a process of its own, so that a crash does not take the others with it. But that process has the
+rights of the server: it can read the data directory and the secrets, and open connections. Installing one is a decision to trust it.
 Anyone who can write to the data directory can make the server run code of their choice.
 
 ## Declarative mode (GitOps)
@@ -57,7 +58,7 @@ of the provider's ID and version. Local paths are relative to `bundleDirectory` 
   Failed acquisitions or staging leave the previous lockfile intact. With a prior installed set, the server tries
   to start with that set and reports the failed reconciliation in the Plugins page, administrative API and logs.
   A first declaration that cannot be acquired fails startup.
-- A registration or import failure stops startup and preserves the previous lockfile. Redeploy the previous
+- A plugin that does not start stops the startup and preserves the previous lockfile. Redeploy the previous
   declaration and its compatible provider configuration to recover. Keep that configuration and the data volume
   together in your recovery plan.
 - Lists and details in the Plugins page remain available. Administrative changes and previews return
@@ -105,58 +106,99 @@ Configuration of a plugin that is not installed is ignored with a warning.
 
 ## How changes take effect
 
-Commands change what is **desired**. New or other code becomes **active** only when the server starts: until then the
-answers say `restartRequired`. **Nobody restarts the server for you.** Only leaving service does not wait for that.
+**At once, without a restart of the server.** A command first stores what is **desired**, and then starts or ends processes to match. It answers
+when that is done, which takes up to ten seconds if a plugin does not get ready.
 
-| Command          | Effect                                                                                            |
-| ---------------- | ------------------------------------------------------------------------------------------------- |
-| Preview          | None. Shows manifest and digests of a package                                                     |
-| Install          | Stores a version after your approval. A new plugin starts out disabled                            |
-| Enable           | Checks the desired version, which runs after the next start                                       |
-| Disable          | **At once:** no new calls. Running ones may finish for five seconds. Not read at the next start   |
-| Update           | Checks another installed version, which runs after the next start. Remembers the one before       |
-| Roll back        | Checks the remembered version, which runs after the next start. Needs its number                  |
-| Remove a version | Deletes a version that is neither desired, previous nor running                                   |
-| Remove           | **At once:** like disabling. Deletes all versions; the files of the running one at the next start |
+| Command          | Effect                                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------------------------- |
+| Preview          | None. Shows manifest and digests of a package                                                         |
+| Install          | Stores a version after your approval. A new plugin starts out disabled                                |
+| Enable           | Checks the desired version, starts it and puts it into service                                        |
+| Disable          | No new calls. Running ones may finish for five seconds, then its process ends                         |
+| Update           | Starts another installed version next to the running one, and then switches. Remembers the one before |
+| Roll back        | The same with the remembered version. Needs its number                                                |
+| Remove a version | Deletes a version that is neither desired, previous nor running                                       |
+| Remove           | Like disabling, and deletes all versions                                                              |
 
 Versions are immutable: other content under an installed version is refused. Installing the same content
-again repairs damaged files. If a command fails, the state is the one before it; `STORE_UNAVAILABLE` is the exception
+again repairs damaged files. If a command is refused, the state is the one before it; `STORE_UNAVAILABLE` is the exception
 [below](#errors).
 
 The status names a `state` for each plugin:
 
-| State                | Meaning                                                                  | After a restart                               |
-| -------------------- | ------------------------------------------------------------------------ | --------------------------------------------- |
-| `disabled`           | Installed, off                                                           | The same                                      |
-| `activation-pending` | On, but not serving                                                      | `active`                                      |
-| `active`             | On, serving with the desired version                                     | The same                                      |
-| `version-pending`    | Serving with the version from before, while another one is desired       | `active`                                      |
-| `draining`           | Takes no new calls and finishes `activeCalls`                            | `disabled` or gone; `active` if enabled again |
-| `stopped`            | Takes no calls. **Its code is still in memory, and may go on by itself** | `disabled` or gone                            |
+| State                | Meaning                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `disabled`           | Installed, off                                                                                           |
+| `activation-pending` | On, and being started, or started again after a crash. In safe mode: will run after a normal start       |
+| `active`             | On, serving with the desired version                                                                     |
+| `version-pending`    | Another version serves, because the desired one is being started or could not be. Then `failure` says so |
+| `draining`           | Off, and finishes `activeCalls`                                                                          |
+| `failed`             | On, but out of service. `failure` says why                                                               |
 
-- **Disabling cannot be taken back without a restart.** If you enable the plugin again, `enabled` is `true`, but
-  the state stays `draining` until its last call has ended, and is `activation-pending` from then on.
-- **Searches are `partial` until the restart** if a plugin was disabled or removed. They report `PROVIDER_STOPPED` for it.
-- If you distrust a plugin, disabling it is not enough. Restart the server as well, and see what the plugin had access to.
+- **Running searches keep the providers they began with.** After an update they may use the old version for five more seconds. After disabling, they
+  report `PROVIDER_STOPPED` for the plugin and are `partial`. New searches do not know it any more.
+- **A command that succeeds can end in `failed` or `version-pending`.** What you asked for is stored, but the plugin did not start. Nothing is
+  rolled back for you, and a version that ran before goes on. [What to do](#when-a-plugin-does-not-run) depends on the reason.
+- **If you distrust a plugin, disabling it is not enough.** Its process ends, but it had the rights of the server and may have left something
+  behind. See [what to do if a secret has leaked](runbook.md#a-secret-has-leaked).
+
+### What still needs a restart
+
+- A changed configuration file, also only `config` or `priority` of a plugin. In declarative mode that includes the declaration, and in manual mode
+  the allowlist and the plugin files.
+- Changed variables, passwords, keys and tokens.
+- Leaving safe mode.
+- Another version of Trickstarr.
+- In manual and declarative mode, a plugin that has failed for good. There are no commands for it there.
+
+Files are read only at the start. Nothing is watched. `restartRequired` is true in safe mode and for a failed plugin of declarative mode; Trickstarr does not know whether
+you have edited a file.
+
+### When a plugin does not run
+
+A process that ends by itself is started again after 1, 2, 4, 8 and 16 seconds. The sixth failure within ten minutes ends that, and the state
+is `failed`. Other plugins go on.
+
+| `failure`            | Meaning, and what to do                                                                                                     |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `FILES_INVALID`      | Files are missing or were changed. Find out why, then install the version again                                             |
+| `CONFIG_INVALID`     | The configuration that was read at the start does not fit. Correct the file and restart                                     |
+| `PROCESS_FAILED`     | The system could not start a process. Look at `pids_limit`, memory and the log                                              |
+| `IMPORT_FAILED`      | The code threw or ended while it was loaded. Tell its author, or use another version                                        |
+| `START_TIMEOUT`      | Not ready within ten seconds. Enable it again if the machine was busy; otherwise tell its author                            |
+| `PLUGIN_INVALID`     | It is no provider, or declares something else than its manifest file. Tell its author                                       |
+| `CRASHED`            | It ended by itself too often: an exception that nobody caught, or `process.exit()`                                          |
+| `OUT_OF_MEMORY`      | It needed more than 128 MB of heap or 384 MiB in all, or the kernel ended it. If all plugins do, the container is too small |
+| `UNRESPONSIVE`       | It did not answer for ten seconds, as in an endless loop                                                                    |
+| `PROTOCOL_VIOLATION` | It sent something that is not allowed, or too much                                                                          |
+
+`enable` tries again. `update`, `rollback` and `disable` lead out of it, too.
 
 ### Update
 
 1. Install the new version. Nothing else changes, and the old one goes on.
-2. Read the changes of its author, and adjust `providers.<id>.config` if necessary.
-3. Select the version with `update`, and restart when it suits you. Until then you can select the old one again.
+2. Read the changes of its author. If the new version needs [other settings](#a-version-that-needs-other-settings), change them first.
+3. Select the version with `update`. It takes over as soon as it is ready.
 4. Look at the status. The new version should be `active`, and the old one is remembered.
 
 IDs of releases and cursors that clients got before are refused afterwards, and they have to search again.
 
+### A version that needs other settings
+
+The settings have to fit the version that runs, also when the server starts. If they cannot fit both versions, take the plugin out of service while you change them:
+
+1. Disable the plugin.
+2. Adjust `providers.<id>.config`, and restart. Settings of a disabled plugin are not checked.
+3. Select the version, and enable the plugin.
+
 ### Roll back
 
-1. Take back what you changed in the configuration for the new version.
-2. Roll back to the version that the status shows as `previousVersion`, and restart.
+1. If you changed the configuration for the new version, [take that back](#a-version-that-needs-other-settings).
+2. Roll back to the version that the status shows as `previousVersion`.
 3. Remove the version that did not work, if you like.
 
 Only one step is remembered, and a rollback uses it up. You can select any other installed version instead. Nothing is
-rolled back by itself. If the server does not start with the new version, see
-[Safe mode](#safe-mode).
+rolled back by itself. If the server does not start because the configuration fits neither version, see [Safe mode](#safe-mode).
 
 ## The administrative API
 
@@ -181,7 +223,7 @@ admin "$api/plugin-previews" --json "{\"source\": $source}"
 admin "$api/plugin-installations" \
   --json "{\"source\": $source, \"approval\": {\"trusted\": true, \"archiveDigest\": \"$digest\"}}"
 
-# 4. Enable it, and restart the server.
+# 4. Enable it. The answer says whether it runs.
 admin -X POST "$api/plugins/example-id/enable"
 ```
 
@@ -247,7 +289,7 @@ installs anything.
 2. **Compare the digest** with the one its author published, somewhere other than the source itself if possible.
    If `published` and `expected` are both `absent`, only this comparison protects you.
 3. **Approve** the archive by its digest. It is fetched and checked again, and only installed if it is the same.
-4. Enable the plugin, or select the version if it is an [update](#update), and restart.
+4. Enable the plugin, or select the version if it is an [update](#update).
 
 You can skip the preview if you have the digest from the author: hexadecimal SHA-256, or `sha512-…` as npm shows it.
 [External providers](external-providers.md#build) describes what the archive has to contain.
@@ -304,7 +346,8 @@ header `X-Trickstarr-CSRF: 1`. `requestId` finds the request in the log, where e
 `administrative operation`.
 
 At startup the loader checks enabled plugins again and reports `PLUGINS_INVALID` or `PROVIDERS_INVALID`, as in
-[manual mode](external-providers.md#when-startup-fails). No plugin runs then.
+[manual mode](external-providers.md#when-startup-fails). No plugin runs then. A plugin that is as approved but whose code does not start
+does not stop the server in managed mode. It is `failed`, and searches are `partial`.
 
 ## Recover
 
@@ -321,7 +364,7 @@ provider discovery, acquisition, reconciliation or import occurs during startup.
 the same exclusive store lock as a normal server. With the example Compose deployment, set the flag in
 `docker/.env` and recreate the stopped service with `docker compose up -d`.
 
-If a managed plugin stops startup, disable it or roll back from the Plugins page. For declarative
+If a managed plugin stops startup, because its files, manifest or configuration are wrong, disable it or roll back from the Plugins page. For declarative
 plugins, revert the mounted declaration before restarting.
 Use **Check next startup** to verify pinned files, manifests, SDK compatibility and provider
 configuration before restarting. In declarative mode preflight needs committed artifacts matching

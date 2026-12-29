@@ -23,8 +23,8 @@ The same is true for the newest version of `@trickstarr/sdk` and `@trickstarr/pr
 
 - **Yes:** the server, its API and web UI, the sandbox and the network rules of the scraper, the check of plugin files before
   they are loaded, the SDK, the container image, and how releases are made.
-- **No, on purpose:** what a plugin can do once it is loaded. [Plugins run inside the server and are not
-  sandboxed](docs/adr/010-plugin-format.md). Report a problem in a plugin to its author.
+- **No, on purpose:** what a plugin can do once it is loaded. [Plugins have the rights of the server and are
+  not sandboxed](docs/adr/035-plugin-processes.md#what-is-contained-and-what-is-not). Report a problem in a plugin to its author.
 - **Known problems in Debian or npm packages:** the [scans](docs/supply-chain.md#what-is-checked) find these. A report helps if
   you can show that one is reachable in Trickstarr, or that a release lacks a fix that Debian has.
 

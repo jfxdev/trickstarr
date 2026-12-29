@@ -2,7 +2,8 @@
 
 Status: accepted (issue #12). Extends [ADR 018](018-http-api.md) and [ADR 021](021-operator-sessions.md). Uses the
 services of [ADR 016](016-plugin-store.md), [ADR 019](019-plugin-artifact-sources.md) and
-[ADR 022](022-plugin-lifecycle.md) without changing them.
+[ADR 022](022-plugin-lifecycle.md) without changing them. [ADR 035](035-plugin-processes.md) changed the states, added `failure`, and left
+`restartRequired` true only where nothing but a restart helps.
 
 ## Context
 

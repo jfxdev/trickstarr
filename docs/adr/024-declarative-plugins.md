@@ -1,6 +1,7 @@
 # ADR 024: Declarative plugins and runtime identity
 
-Status: accepted (issue #13). Builds on ADRs 010, 016, 019 and 022.
+Status: accepted (issue #13). Builds on ADRs 010, 016, 019 and 022. Since [ADR 035](035-plugin-processes.md), plugins run in processes of their own,
+and none stays loaded after a failed declaration. A declared plugin that fails still stops the start, because whoever deployed it should notice.
 
 ## Decision
 

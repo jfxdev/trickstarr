@@ -1,6 +1,6 @@
 # ADR 026: Plugin safe mode and verified recovery
 
-Status: accepted (issue #19)
+Status: accepted (issue #19). Since [ADR 035](035-plugin-processes.md), a plugin in managed mode whose code does not start no longer needs safe mode
 
 ## Decision
 

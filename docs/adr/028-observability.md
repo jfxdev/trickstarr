@@ -60,4 +60,5 @@ label or value is taken from a query, a release, a host or an error message.
 - Whatever parsed the old level or time in the log has to be adjusted.
 - Scrubbing works by pattern. A secret that a plugin logs without naming it is not recognized. Plugins are trusted code
   (ADR 013).
-- Memory and CPU time are those of the server process. The browser needs the metrics of the container.
+- Memory and CPU time are those of the server process. The browser needs the metrics of the container. Processes of plugins
+  have metrics of their own, with the ID of the plugin as the label ([ADR 035](035-plugin-processes.md)).

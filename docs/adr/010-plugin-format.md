@@ -1,6 +1,7 @@
 # ADR 010: plugin format and SDK runtime identity
 
-Status: accepted (issue #2); extended with the directory loader (issue #6)
+Status: accepted (issue #2); extended with the directory loader (issue #6). Since [ADR 035](035-plugin-processes.md), the code is imported in a
+process of its own and not in that of the server. Format, verification and import from memory are unchanged.
 
 ## Context
 

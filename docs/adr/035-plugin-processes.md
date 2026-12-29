@@ -79,20 +79,22 @@ itself. Not Node's own IPC: it has no limit for the size of a message, and its o
 | From the server                                            | From the plugin's process                               |
 | ---------------------------------------------------------- | ------------------------------------------------------- |
 | `init`: the plugin                                         | `ready` with the manifest, or `failed`                  |
-| `call`: operation, arguments, own configuration, time left | `result` or `error`                                     |
+| `call`: operation, arguments, own configuration, time left | `result`, `error`, or `invalid` if it is no plain data  |
 | `cancel`: timeout or cancellation                          | `request`: `scraper.fetch`, `scraper.render`, `cache.*` |
 | `reply` to a request                                       | `log`                                                   |
 | `ping`                                                     | `pong`                                                  |
+|                                                            | `crash`: an exception that nobody caught, by its class  |
 
 - **Every message of the plugin is untrusted.** It is parsed as JSON, checked against a strict schema, and refers only to calls that the server has
   open. It names no plugin, host list, limit or identity: those come from the connection it arrives on.
-- **Limits:** 8 MiB for a frame, 256 open requests, 1000 log lines for each call, 2000 messages a second with bursts of 10,000, and 64 MiB that
-  wait to be read by the plugin. A frame that is too long, malformed or unknown, or a flood, ends the process as `PROTOCOL_VIOLATION`. Too many
+- **Limits:** 8 MiB for a frame, 256 open requests, 1000 log lines for each call, 2000 messages a second with bursts of 10,000, 16 MiB a second
+  with bursts of 64 MiB, and 64 MiB that wait to be read by the plugin. A frame that is too long, malformed or unknown, or a flood, ends the process as `PROTOCOL_VIOLATION`. Too many
   open requests are refused with `UNAVAILABLE`, and further log lines are dropped.
 - A request of a call that has ended is ignored. Requests run in the context of their call, so signal, deadline, request ID of the log and budgets hold as before.
 - The deadline travels as time left, and an abort as a message with its reason. The executor in the server keeps the time, whatever the process does.
 - Errors travel as code and retry hint, others as the name of the class. A provider's message stays out of public answers, as before.
-- Operations of the scraper are one table. A further one needs an entry on each side.
+- Operations of the scraper and the cache are one table in the server. A call names those that its context has, and the process builds the context
+  from these names. So a further operation needs one more line in that table.
 
 ### When a process fails
 
@@ -100,7 +102,10 @@ itself. Not Node's own IPC: it has no limit for the size of a message, and its o
 - **It is started again** after 1, 2, 4, 8 and 16 seconds, from files that are verified again. The sixth failure within ten minutes ends that:
   the plugin is out of service as `failed`, with the reason, until the operator enables it again, chooses another version or restarts the
   server. No other version is started in its place.
-- A process counts as **unresponsive** if it does not answer a `ping` for five seconds. The calls that hang in it end at their own deadline or at that point, whichever is first.
+- The status names one of these reasons, and nothing that comes from the plugin: `FILES_INVALID`, `CONFIG_INVALID`, `PROCESS_FAILED`,
+  `IMPORT_FAILED` (it threw or ended while it was loaded), `START_TIMEOUT`, `PLUGIN_INVALID`, `CRASHED`, `OUT_OF_MEMORY`, `UNRESPONSIVE`,
+  `PROTOCOL_VIOLATION`.
+- A process counts as **unresponsive** if it leaves five pings in a row, two seconds apart, without an answer, so after about ten seconds. The calls that hang in it end at their own deadline or at that point, whichever is first.
 - It is also replaced if four calls that were given up have not returned for ten seconds. They would block the plugin for good (ADR 013).
 - More than 384 MiB of resident memory ends it as `OUT_OF_MEMORY`. This is checked every two seconds, so the limit of the container is the last resort.
 
@@ -144,15 +149,15 @@ declarative mode after a plugin has failed for good.
 
 The providers and their versions are replaced in one step, and a search reads them once when it begins.
 
-| What                                                  | After a change                                                                                                                                                                                           |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Running search                                        | Keeps its providers and versions. After an update its calls go to the old version until the five seconds end, then `PROVIDER_STOPPED` and `partial`. After disabling or removal they are refused at once |
-| New search                                            | Uses the new set. A disabled plugin is no longer part of it, so the search is not `partial`                                                                                                              |
-| Cursor                                                | Bound to providers, versions, digests and configuration: `CURSOR_MISMATCH` if one changed, valid again if the same set returns                                                                           |
-| Release reference                                     | Bound to ID, version and digests. `VERSION_MISMATCH` after an update, `UNKNOWN_PROVIDER` while disabled, valid again after the same content returns                                                      |
-| Cached pages, health results, calls that others share | Not used after a change. Every activation has a number that is part of the key. A process that was started again after a crash keeps it                                                                  |
-| `context.cache`                                       | Below ID, version and digests. Kept for the same content                                                                                                                                                 |
-| Cooldown and rate limits                              | Belong to the source and stay. **A change of the plugin does not get around a refusal**                                                                                                                  |
+| What                                                  | After a change                                                                                                                                                                                                                                                             |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Running search                                        | Keeps its providers and versions. After an update its calls go to the old version until the five seconds end, then `PROVIDER_STOPPED` and `partial`. After disabling or removal they are refused at once                                                                   |
+| New search                                            | Uses the new set. A disabled plugin is no longer part of it, so the search is not `partial`. Nor is one that was enabled and has never run. One that has failed in service or at the start of the server stays part of it, with `PROVIDER_STOPPED`, and makes it `partial` |
+| Cursor                                                | Bound to providers, versions, digests and configuration: `CURSOR_MISMATCH` if one changed, valid again if the same set returns                                                                                                                                             |
+| Release reference                                     | Bound to ID, version and digests. `VERSION_MISMATCH` after an update, `UNKNOWN_PROVIDER` while disabled, valid again after the same content returns                                                                                                                        |
+| Cached pages, health results, calls that others share | Not used after a change. Every activation has a number that is part of the key. A process that was started again after a crash keeps it                                                                                                                                    |
+| `context.cache`                                       | Below ID, version and digests. Kept for the same content                                                                                                                                                                                                                   |
+| Cooldown and rate limits                              | Belong to the source and stay. **A change of the plugin does not get around a refusal**                                                                                                                                                                                    |
 
 ### Start and shutdown
 
@@ -193,12 +198,12 @@ variables and secrets, to leave safe mode, and for a new version of the server.
 
 ## What it supersedes
 
-| ADR | Point                                                                                                                                         |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 010 | "Plugins run in the server process", and the import in it. Format, verification and `data:` URL stay                                          |
-| 013 | That synchronous loops, detached work and memory of a plugin affect the server, that processes are deferred, and that a stopped slot is final |
-| 016 | That files of a running version have to stay until the next start: the code is in memory                                                      |
-| 022 | That new code runs only after a restart, that a disabled plugin cannot return, the states, and that every failed activation stops the start   |
-| 023 | The texts on restarts, `stopped`, and what `restartRequired` means                                                                            |
-| 024 | That code could remain loaded after a failed declaration. The order, register and then commit, stays                                          |
-| 026 | That a plugin which does not start always needs safe mode. Safe mode stays for wrong files and configurations                                 |
+| ADR | Point                                                                                                                                                                        |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 010 | "Plugins run in the server process", and the import in it. Format, verification and `data:` URL stay                                                                         |
+| 013 | That synchronous loops, detached work and memory of a plugin affect the server, that processes are deferred, and that a stopped slot is final                                |
+| 016 | That files of a running version have to stay until the next start: the code is in memory. A process that is started again reads the installed files, and verifies them again |
+| 022 | That new code runs only after a restart, that a disabled plugin cannot return, the states, and that every failed activation stops the start                                  |
+| 023 | The texts on restarts, `stopped`, and what `restartRequired` means                                                                                                           |
+| 024 | That code could remain loaded after a failed declaration. The order, register and then commit, stays                                                                         |
+| 026 | That a plugin which does not start always needs safe mode. Safe mode stays for wrong files and configurations                                                                |
