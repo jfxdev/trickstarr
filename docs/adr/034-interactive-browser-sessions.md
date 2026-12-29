@@ -1,6 +1,7 @@
 # ADR 034: bounded interactive browser sessions
 
-Status: proposed (requested by the maintainer, without an issue); SDK 0.3.0. Extends
+Status: accepted (requested by the maintainer, without an issue, as an exception to the feature freeze of the MVP);
+SDK 0.3.0. Extends
 [ADR 003](003-scraper-lifecycle.md), [ADR 006](006-network-security.md) and
 [ADR 011](011-scraper-requests.md).
 
@@ -101,5 +102,7 @@ declare `"sdk": "^0.3.0"`.
 - Providers needing bounded multi-step interaction on public pages within `allowedHosts` can opt in
   explicitly and test offline with `@trickstarr/provider-testing`.
 - Operators can see `browser-session` in a provider's declared `capabilities.transports`.
-- Existing `^0.2.0` providers must declare `"sdk": "^0.3.0"` to load on this server version.
+- Existing `^0.2.0` providers must declare `"sdk": "^0.3.0"` to load on this server version. A
+  server with an enabled one does not start (`PROVIDERS_INVALID`), rather than leave it out. The
+  runbook has the [order of an upgrade](../runbook.md#when-the-sdk-changes).
 - `render` and `fetch` behave as before.
