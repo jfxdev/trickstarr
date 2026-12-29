@@ -131,7 +131,7 @@ About half of the JavaScript is Vue and its router, and a quarter is PrimeVue. A
 the budget takes half a second, once: afterwards the files come from the cache. The page of the plugins, with recovery
 (#19) and the list of versions ([ADR 033](033-registry-version-listing.md)), takes 11.1 kB of it, and everything else 83.9 kB. Diagnostics (#17) and recovery together exceeded the budget, so
 the build now drops the unused click effect and keeps what the first page needs in one file, which compresses better.
-**Nothing is left** (94,993 of 95,000 bytes), so whatever comes next needs savings or a decision about the budget.
+**Nothing is left** (94,997 of 95,000 bytes), so whatever comes next needs savings or a decision about the budget.
 
 **The page of the plugins is loaded when it is opened,** because it is the largest, is rarely needed, and the search comes
 first. The others are one bundle, since splitting them off would save about 5 kB and cost a request for each. The budget

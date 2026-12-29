@@ -586,6 +586,24 @@ describe('installing', () => {
       expect(server.to('POST plugin-previews')).toHaveLength(1);
     });
 
+    it('keeps the list if a cancelled request ends after it', async () => {
+      const page = await open();
+      await page.fill('Package', '@scope/one');
+      // The first one is refused, and waits for another token, which nobody cancels.
+      const session = pending();
+      server.routes[VERSIONS] = () => json(problem('FORBIDDEN', 'refused'), 403);
+      server.routes['GET session'] = () => session.promise;
+      await inDialog(page, 'Find versions');
+      expect(server.to('GET session').length).toBeGreaterThan(1);
+      await page.fill('Package', '@scope/two');
+      server.routes[VERSIONS] = versions();
+      await inDialog(page, 'Find versions');
+      expect(list(page)?.options).toHaveLength(3);
+      session.resolve(json(SIGNED_IN));
+      await settle();
+      expect(list(page)?.options).toHaveLength(3);
+    });
+
     it('forgets the list when it is about another package, and drops an answer that is late', async () => {
       const page = await open();
       await page.fill('Package', '@scope/one');

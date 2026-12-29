@@ -104,11 +104,12 @@ const toTop = async (): Promise<void> => {
 
 async function find({ target }: Event): Promise<void> {
   const { registry, package: name } = form;
-  if (busy.value || !registry) return;
+  if (!registry || busy.value) return;
   found.value = undefined;
-  found.value = await run('versions', (signal) =>
-    findVersions({ type: 'npm', registry, package: name.trim() }, signal),
-  );
+  await run('versions', async (signal) => {
+    // In here, because one that was cancelled can end after the next one and must not take its answer away.
+    found.value = await findVersions({ type: 'npm', registry, package: name.trim() }, signal);
+  });
   await nextTick();
   // On to the list, unless somebody is typing elsewhere by now.
   if (document.activeElement === target) offered.value?.focus();
