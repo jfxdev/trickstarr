@@ -780,7 +780,7 @@ describe('installing', () => {
     });
     await fromNpm(page);
     const text = page.one('dialog').textContent.replaceAll(/\s+/g, ' ');
-    expect(text).toMatch(/Needs SDK ?\^0.2.0 ?Fits this server/);
+    expect(text).toMatch(/Needs SDK ?\^0.3.0 ?Fits this server/);
     expect(text).toContain('<b>Ada</b> (ada@example.invalid)');
     expect(text).toContain('Since 0.9.0. No longer maintained. Support ends on 2027-01-01.');
     expect(text).toContain('Replaced by other.');

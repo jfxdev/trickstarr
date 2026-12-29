@@ -61,7 +61,7 @@ describe('inspecting', () => {
     ['an ID that is a path', { id: '../secret-value' }, 'MANIFEST_INVALID'],
     ['a version that is a path', { version: '../secret-value' }, 'MANIFEST_INVALID'],
     ['an endless version', { version: `1.0.0-${'x'.repeat(200)}` }, 'MANIFEST_INVALID'],
-    ['an endless SDK range', { sdk: `^0.2.0 ${'|| ^0.2.0 '.repeat(40)}` }, 'MANIFEST_INVALID'],
+    ['an endless SDK range', { sdk: `^0.3.0 ${'|| ^0.3.0 '.repeat(40)}` }, 'MANIFEST_INVALID'],
     ['another SDK', { sdk: '^9.0.0' }, 'SDK_INCOMPATIBLE'],
     ['an oversized manifest', { manifest: Buffer.alloc(128 * 1024 + 1) }, 'TOO_LARGE'],
     ['an oversized artifact', { artifact: Buffer.alloc(10 * 1024 * 1024 + 1) }, 'TOO_LARGE'],

@@ -1,5 +1,10 @@
 import type { Logger, Provider, ProviderContext } from '@trickstarr/sdk';
-import { ProviderError, type ScraperRequest, type RenderRequest } from '@trickstarr/sdk';
+import {
+  ProviderError,
+  type InteractiveRequest,
+  type RenderRequest,
+  type ScraperRequest,
+} from '@trickstarr/sdk';
 import { PluginLoadError, type PluginProcess } from '../../application/ports.js';
 import type { PluginFailureCode } from '../../domain/managed-plugin.js';
 import { connect, type CallContext, type Connection, type Ready } from './connection.js';
@@ -34,9 +39,16 @@ type Method = (...args: readonly unknown[]) => Promise<unknown>;
  * the scraper and the cache check them.
  */
 function offersOf({ scraper, cache }: ProviderContext): ReadonlyMap<string, Method> {
+  const interact = scraper.interact?.bind(scraper);
   return new Map<string, Method>([
     ['scraper.fetch', (request) => scraper.fetch(request as ScraperRequest)],
     ['scraper.render', (request) => scraper.render(request as RenderRequest)],
+    ...(interact === undefined
+      ? []
+      : ([['scraper.interact', (request) => interact(request as InteractiveRequest)]] satisfies [
+          string,
+          Method,
+        ][])),
     ...(cache === undefined
       ? []
       : ([

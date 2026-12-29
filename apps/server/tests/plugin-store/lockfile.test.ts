@@ -9,7 +9,7 @@ import {
 const version = (name: string, overrides: object = {}) => ({
   version: name,
   generation: 1,
-  sdk: '^0.2.0',
+  sdk: '^0.3.0',
   manifestSha256: 'a'.repeat(64),
   artifactSha256: 'b'.repeat(64),
   manifestBytes: 10,
@@ -97,7 +97,7 @@ describe('writing', () => {
   it('fits the size limit with everything at its ceiling', () => {
     const versions = Array.from({ length: 20 }, (_, index) =>
       version(`1.0.${String(index)}-${'x'.repeat(90)}`, {
-        sdk: `^0.2.0 ${'|| ^0.2.0 '.repeat(19)}`,
+        sdk: `^0.3.0 ${'|| ^0.3.0 '.repeat(19)}`,
         source: { ...npm, registry: `${'r'.repeat(200)}.example`, package: 'p'.repeat(214) },
       }),
     );

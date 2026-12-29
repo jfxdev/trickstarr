@@ -1,7 +1,6 @@
 # ADR 035: one process per plugin, and a lifecycle without a restart
 
-Status: accepted (requested by the maintainer, without an issue). [What it supersedes](#what-it-supersedes) is listed at the end. ADR 034
-belongs to work that goes on in parallel.
+Status: accepted (requested by the maintainer, without an issue). [What it supersedes](#what-it-supersedes) is listed at the end.
 
 ## Context
 
@@ -76,14 +75,14 @@ accidents. It does not stop a plugin that looks for them. Documentation and UI g
 Frames with a length prefix on the socket: JSON, and optionally one block of bytes for a response body, a torrent or the plugin
 itself. Not Node's own IPC: it has no limit for the size of a message, and its other format is one that Node.js advises not to use for untrusted data.
 
-| From the server                                            | From the plugin's process                               |
-| ---------------------------------------------------------- | ------------------------------------------------------- |
-| `init`: the plugin                                         | `ready` with the manifest, or `failed`                  |
-| `call`: operation, arguments, own configuration, time left | `result`, `error`, or `invalid` if it is no plain data  |
-| `cancel`: timeout or cancellation                          | `request`: `scraper.fetch`, `scraper.render`, `cache.*` |
-| `reply` to a request                                       | `log`                                                   |
-| `ping`                                                     | `pong`                                                  |
-|                                                            | `crash`: an exception that nobody caught, by its class  |
+| From the server                                            | From the plugin's process                                                   |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `init`: the plugin                                         | `ready` with the manifest, or `failed`                                      |
+| `call`: operation, arguments, own configuration, time left | `result`, `error`, or `invalid` if it is no plain data                      |
+| `cancel`: timeout or cancellation                          | `request`: `scraper.fetch`, `scraper.render`, `scraper.interact`, `cache.*` |
+| `reply` to a request                                       | `log`                                                                       |
+| `ping`                                                     | `pong`                                                                      |
+|                                                            | `crash`: an exception that nobody caught, by its class                      |
 
 - **Every message of the plugin is untrusted.** It is parsed as JSON, checked against a strict schema, and refers only to calls that the server has
   open. It names no plugin, host list, limit or identity: those come from the connection it arrives on.
@@ -95,6 +94,8 @@ itself. Not Node's own IPC: it has no limit for the size of a message, and its o
 - Errors travel as code and retry hint, others as the name of the class. A provider's message stays out of public answers, as before.
 - Operations of the scraper and the cache are one table in the server. A call names those that its context has, and the process builds the context
   from these names. So a further operation needs one more line in that table.
+- `scraper.interact` ([ADR 034](034-interactive-browser-sessions.md)) is one of them. The plugin sends the steps as plain data and gets the last document. Schema, declared transport,
+  hosts, budgets, deadline, cooldown and the browser itself stay in the server, and a call that ends takes its session with it.
 
 ### When a process fails
 
