@@ -309,6 +309,7 @@ export function createRenderer(options: RendererOptions): Renderer {
     expected: (url: URL) => boolean,
     allowedHosts: readonly string[],
     timeout: () => number,
+    linkMustLeadTo?: (url: URL) => boolean,
   ): Promise<Page> {
     const matched = page.locator(`css=${step.click}`);
     const selected = step.index === undefined ? matched : matched.nth(step.index);
@@ -325,13 +326,12 @@ export function createRenderer(options: RendererOptions): Renderer {
             download: anchor.hasAttribute('download'),
           };
     });
-    if (
-      link !== null &&
-      (link.download ||
-        !URL.canParse(link.href, link.base) ||
-        !isAllowedUrl(new URL(link.href, link.base), allowedHosts))
-    ) {
-      throw escaped();
+    if (link === null) {
+      if (linkMustLeadTo !== undefined) throw escaped();
+    } else {
+      if (link.download || !URL.canParse(link.href, link.base)) throw escaped();
+      const href = new URL(link.href, link.base);
+      if (!isAllowedUrl(href, allowedHosts) || linkMustLeadTo?.(href) === false) throw escaped();
     }
     if (step.popup !== true) {
       await control.click({ timeout: timeout() });
@@ -369,6 +369,50 @@ export function createRenderer(options: RendererOptions): Renderer {
       (descendants === undefined ||
         url.pathname === pathPrefix ||
         url.pathname.startsWith(descendants));
+  }
+
+  async function passIntermediate(
+    page: Page,
+    step: BrowserStep,
+    traffic: Traffic,
+    call: RenderCall,
+    timeout: () => number,
+  ): Promise<void> {
+    const { via } = step;
+    if (via === undefined) return;
+    const atFinal = destination(step.destination);
+    const atIntermediate = destination(via.on);
+    await page.waitForURL((url) => atFinal(url) || atIntermediate(url), {
+      waitUntil: 'load',
+      timeout: timeout(),
+    });
+    if (atFinal(new URL(page.url()))) return;
+
+    const response = traffic.documents.get(page);
+    if (response === undefined)
+      throw new ProviderError('PARSE_FAILED', 'No intermediate document followed the click');
+    const rendered = await read(page, traffic, response);
+    if (Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
+
+    // An automatic navigation may still occur from a document that offers a manual fallback.
+    const shouldClick = await Promise.race([
+      page.waitForURL(atFinal, { waitUntil: 'load', timeout: timeout() }).then(() => false),
+      page
+        .waitForSelector(`css=${via.click}`, { state: 'visible', strict: true, timeout: timeout() })
+        .then(() => true),
+    ]);
+    if (!shouldClick || atFinal(new URL(page.url()))) return;
+
+    traffic.phase = 'click';
+    await click(
+      page,
+      { click: via.click, destination: step.destination },
+      traffic,
+      atIntermediate,
+      call.allowedHosts,
+      timeout,
+      atFinal,
+    );
   }
 
   async function finishStep(
@@ -477,6 +521,8 @@ export function createRenderer(options: RendererOptions): Renderer {
               traffic.phase = 'click';
               const previous = page;
               page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
+              traffic.phase = 'destination';
+              await passIntermediate(page, step, traffic, call, timeout);
               traffic.phase = 'destination';
               rendered = await finishStep(page, step, traffic, timeout);
               expected = destination(step.destination);

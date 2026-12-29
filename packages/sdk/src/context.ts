@@ -95,6 +95,11 @@ export const renderRequestSchema = z.strictObject({
 });
 export type RenderRequest = z.output<typeof renderRequestSchema>;
 
+const browserRouteSchema = z.strictObject({
+  host: target.host,
+  pathPrefix: target.path.optional(),
+});
+
 /** One action on a published control and the document the provider expects afterwards. */
 export const browserStepSchema = z.strictObject({
   click: cssSelector,
@@ -104,11 +109,16 @@ export const browserStepSchema = z.strictObject({
   index: z.int().min(0).max(24).optional(),
   /** The control opens a new window. Only one popup is accepted during this action. */
   popup: z.boolean().optional(),
-  destination: z.strictObject({
-    host: target.host,
-    pathPrefix: target.path.optional(),
+  destination: browserRouteSchema.extend({
     waitForSelector: cssSelector.optional(),
   }),
+  /** An optional same-window link on a known intermediate document. Its href must match destination. */
+  via: z
+    .strictObject({
+      on: browserRouteSchema,
+      click: cssSelector,
+    })
+    .optional(),
 });
 export type BrowserStep = z.output<typeof browserStepSchema>;
 

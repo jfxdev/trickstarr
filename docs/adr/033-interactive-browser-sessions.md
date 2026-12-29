@@ -12,6 +12,12 @@ expected HTTPS host, path prefix and visible selector. Only the final document i
 status and HTML. An explicit index selects one element when a source publishes equivalent
 controls. The default requires a unique match.
 
+SDK 0.2.2 adds an optional `via` checkpoint to a step. The runtime accepts a direct navigation
+to the expected destination or waits for one visible, unique link at the declared intermediate
+host and path. It clicks only a link whose HTTPS address matches the step destination. A
+subsequent automatic navigation can reach the expected document without clicking the fallback.
+The checkpoint uses the same context, deadline, and network budgets as its step.
+
 A session runs once in one browser slot and one new context. Its steps share the existing
 governor, deadline, cancellation, rate, request, response and connection budgets. Each session
 uses the existing sandbox and authenticated egress proxy for all page traffic. It permits
@@ -29,5 +35,5 @@ record only a declared host, HTTP status, step number, phase and aggregate refus
 
 Existing `fetch` and `render` contracts stay available. A provider using the new capability
 must declare an SDK range that starts at 0.2.1 or later. Providers already declaring
-`^0.2.0` can run on either patch release. An exact pin to 0.2.0 still limits that provider to
+`^0.2.0` can run on these patch releases. A provider using `via` requires at least 0.2.2. An exact pin to 0.2.0 still limits that provider to
 0.2.0, as before.

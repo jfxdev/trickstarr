@@ -62,6 +62,17 @@ it('requires opt-in and validates every declared destination before opening a pa
   await expect(
     interact({ ...action(), steps: [{ ...action().steps[0], click: '#next >> text=unsafe' }] }),
   ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+  await expect(
+    interact({
+      ...action(),
+      steps: [
+        {
+          ...action().steps[0],
+          via: { on: { host: OTHER, pathPrefix: '/intermediate' }, click: '#continue' },
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
   expect(network.received).toEqual([]);
 });
 

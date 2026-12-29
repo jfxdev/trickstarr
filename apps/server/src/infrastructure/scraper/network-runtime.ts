@@ -176,7 +176,13 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
         reporting(providerId, () => {
           active();
           const request = accept(interactiveRequestSchema, input, manifest, 'browser-session');
-          if (request.steps.some(({ destination }) => !allowedHosts.includes(destination.host))) {
+          if (
+            request.steps.some(
+              ({ destination, via }) =>
+                !allowedHosts.includes(destination.host) ||
+                (via !== undefined && !allowedHosts.includes(via.on.host)),
+            )
+          ) {
             throw new PolicyViolation('A session destination is not a declared host');
           }
           return governor.run(browserCall, (attempt) =>
