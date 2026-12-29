@@ -103,7 +103,8 @@ The former server refuses a plugin that is only for the new SDK, just as the new
 - **Declarative mode:** put the new pins into the declaration and start the new image with it, in one step and without safe mode. _Check next
   startup_ cannot say anything about archives that are not installed yet. Take out a plugin without a new version:
   `enabled: false` is not enough to have the declaration accepted.
-- **Manual mode:** replace files and allowlist entries together with the image. Every plugin in the allowlist is checked, also a disabled one.
+- **Manual mode:** keep the former plugin files, because no backup has them and you need them to go back. Then replace files and allowlist
+  entries together with the image. Every plugin in the allowlist is checked, also a disabled one.
 
 If you have upgraded already and the server does not start, use [safe mode](#a-plugin-keeps-it-from-starting) for the same steps, or go
 back.
@@ -114,7 +115,7 @@ anything.
 ## Go back to the former version
 
 1. Put back the configuration and `docker/.env` from before the upgrade. In declarative mode this has to come first, because a backup is only
-   accepted if it fits the declaration.
+   accepted if it fits the declaration. In manual mode, put back the former plugin files as well.
 2. If you migrated the lockfile since, the former version may refuse it. So restore the backup from before the upgrade, with
    the newer version in safe mode.
 3. Start the former image, `TRICKSTARR_IMAGE=trickstarr:before-upgrade`, in safe mode. If you updated plugins for another SDK, roll
