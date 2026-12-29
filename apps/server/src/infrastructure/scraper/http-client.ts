@@ -52,6 +52,68 @@ interface Exchange {
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+/** Request one published redirect without forwarding browser headers or reading its body. */
+export async function readSingleRedirect(
+  url: URL,
+  host: string,
+  options: Pick<HttpClientOptions, 'dialer' | 'clock' | 'userAgent'> & {
+    readonly ca: string | undefined;
+    readonly signal: AbortSignal;
+    readonly receive: (bytes: number) => void;
+  },
+): Promise<URL> {
+  const { dialer, clock, userAgent, ca, signal, receive } = options;
+  if (
+    !isAllowedUrl(url, [host], dialer.port) ||
+    url.href.length > 8192 ||
+    url.href !== `${url.origin}${url.pathname}${url.search}`
+  ) {
+    throw new PolicyViolation('The published redirect link is outside its scope');
+  }
+  const socket = await dialer.dial(host, [host], signal);
+  try {
+    const response = await sendOver(
+      socket,
+      {
+        host,
+        method: 'GET',
+        path: `${url.pathname}${url.search}`,
+        headers: { host, 'user-agent': userAgent, connection: 'close' },
+      },
+      { signal, ca },
+    );
+    response.on('error', () => undefined);
+    receive(Buffer.byteLength(response.rawHeaders.join('')));
+    signal.throwIfAborted();
+    const status = response.statusCode ?? 0;
+    const failure = failureOf(
+      { status, headers: plainHeaders(response.headers), text: () => '' },
+      clock.now(),
+    );
+    if (failure !== undefined) throw failure;
+    const locations = response.rawHeaders.filter(
+      (_value, index, headers) =>
+        index % 2 === 1 && headers[index - 1]?.toLowerCase() === 'location',
+    );
+    const [location] = locations;
+    if (
+      !REDIRECTS.has(status) ||
+      locations.length !== 1 ||
+      location === undefined ||
+      location.length === 0 ||
+      !/^\P{Cc}+$/u.test(location) ||
+      !URL.canParse(location, url)
+    ) {
+      throw new PolicyViolation('The published jump did not return one HTTP redirect');
+    }
+    const next = new URL(location, url);
+    if (next.href.length > 8192) throw new PolicyViolation('The redirect destination is too long');
+    return next;
+  } finally {
+    socket.destroy();
+  }
+}
+
 const DROPPED_HEADERS = new Set([
   'set-cookie',
   'set-cookie2',

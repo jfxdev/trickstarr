@@ -1,3 +1,4 @@
+import type { Clock } from '@trickstarr/sdk';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
@@ -8,6 +9,7 @@ import { SourceFailure } from '../../application/network/failure.js';
 import { Secret } from '../secrets.js';
 import { abortable, HTTPS_PORT, type Dialer } from './dialer.js';
 import { exchange } from './exchange.js';
+import { readSingleRedirect } from './http-client.js';
 import { isReadMethod } from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
@@ -55,6 +57,8 @@ export interface EgressProxy {
   access(): { readonly server: string; readonly username: string; readonly password: string };
   /** How many requests and tunnels our policy refused. */
   readonly denied: number;
+  /** Core-only operation. Uses the same request and byte budgets, outside Chromium's allowlist. */
+  redirectOnce(url: URL, host: string, clock: Clock, userAgent: string): Promise<URL>;
   /** Resolves once every connection is closed and no request is left running. */
   close(): Promise<void>;
 }
@@ -118,6 +122,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   /** Ends the wait for the credentials of a connection. */
   const pending = new Map<Duplex, NodeJS.Timeout>();
   const running = new Set<Promise<void>>();
+  const usedRedirects = new Set<string>();
   let requests = 0;
   let received = 0;
   let denied = 0;
@@ -257,14 +262,20 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     }
   }
 
+  function reserve(): SourceFailure | undefined {
+    requests += 1;
+    if (requests <= maxRequests) return undefined;
+    const failure = new SourceFailure('UNAVAILABLE', 'The page made too many requests', {
+      impact: 'failure',
+    });
+    onExhausted(failure);
+    return failure;
+  }
+
   function handle(request: IncomingMessage, response: ServerResponse): void {
     const client = request.socket;
     const host = request.headers.host ?? '';
-    requests += 1;
-    if (requests > maxRequests) {
-      onExhausted(
-        new SourceFailure('UNAVAILABLE', 'The page made too many requests', { impact: 'failure' }),
-      );
+    if (reserve() !== undefined) {
       client.destroy();
       return;
     }
@@ -383,6 +394,17 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     access: () => ({ server: `http://127.0.0.1:${String(port)}`, username: USERNAME, password }),
     get denied() {
       return denied;
+    },
+    redirectOnce: async (url, host, clock, userAgent) => {
+      stop.signal.throwIfAborted();
+      if (usedRedirects.has(url.href))
+        throw new PolicyViolation('The published jump has already been used in this session');
+      usedRedirects.add(url.href);
+      const exhausted = reserve();
+      if (exhausted !== undefined) throw exhausted;
+      await admit(host, stop.signal);
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(handshakeMs)]);
+      return readSingleRedirect(url, host, { dialer, clock, userAgent, ca, signal, receive });
     },
     close: async () => {
       options.signal.removeEventListener('abort', onAbort);

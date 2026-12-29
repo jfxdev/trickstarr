@@ -117,8 +117,17 @@ function integrityLimitations({ source, integrity }: AcquisitionReport): Limitat
 
 function reportOf(report: AcquisitionReport) {
   const { source, archive, integrity, plugin } = report;
-  const { id, version, sdk, categories, capabilities, allowedHosts, maintainers, deprecation } =
-    plugin.manifest;
+  const {
+    id,
+    version,
+    sdk,
+    categories,
+    capabilities,
+    allowedHosts,
+    redirectHops,
+    maintainers,
+    deprecation,
+  } = plugin.manifest;
   return {
     source: sourceOf(source),
     plugin: {
@@ -129,6 +138,7 @@ function reportOf(report: AcquisitionReport) {
       transports: [...capabilities.transports],
       httpMethods: [...capabilities.httpMethods],
       allowedHosts: [...allowedHosts],
+      ...(redirectHops === undefined ? {} : { redirectHops: [...redirectHops] }),
       maintainers: maintainers.map(({ name, contact = null }) => ({ name, contact })),
       deprecation:
         deprecation === undefined

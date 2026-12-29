@@ -180,7 +180,17 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
             request.steps.some(
               ({ destination, via }) =>
                 !allowedHosts.includes(destination.host) ||
-                (via !== undefined && !allowedHosts.includes(via.on.host)),
+                (via !== undefined &&
+                  (!allowedHosts.includes(via.on.host) ||
+                    (via.redirect !== undefined &&
+                      (via.on.pathPrefix === undefined ||
+                        !manifest.redirectHops?.some(
+                          (rule) =>
+                            rule.source === via.on.host &&
+                            rule.via === via.redirect?.host &&
+                            rule.destination === destination.host &&
+                            !allowedHosts.includes(rule.via),
+                        ))))),
             )
           ) {
             throw new PolicyViolation('A session destination is not a declared host');

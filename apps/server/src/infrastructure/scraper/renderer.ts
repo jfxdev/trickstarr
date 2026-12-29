@@ -9,6 +9,7 @@ import {
 import type { BrowserContext, Page, Request, Response, Route } from 'playwright-core';
 import { sleep, SourceFailure } from '../../application/network/failure.js';
 import type { Attempt } from '../../application/network/governor.js';
+import { followActivatedAnchor } from './activated-anchor.js';
 import type { AdBlocker } from './ad-blocker.js';
 import type { BrowserPool } from './browser-pool.js';
 import { abortable, type Dialer } from './dialer.js';
@@ -310,12 +311,14 @@ export function createRenderer(options: RendererOptions): Renderer {
     allowedHosts: readonly string[],
     timeout: () => number,
     linkMustLeadTo?: (url: URL) => boolean,
+    redirect?: { readonly host: string; readonly anchor: string; readonly proxy: EgressProxy },
   ): Promise<Page> {
     const matched = page.locator(`css=${step.click}`);
     const selected = step.index === undefined ? matched : matched.nth(step.index);
     // Bind the action to this document. A navigation detaches the element instead of reselecting it.
     const control = await selected.elementHandle({ timeout: timeout() });
-    if (!expected(new URL(page.url()))) throw escaped();
+    const source = new URL(page.url());
+    if (!expected(source)) throw escaped();
     const link = await control.evaluate((element) => {
       const anchor = element.closest('a[href], area[href]');
       return anchor === null
@@ -331,6 +334,28 @@ export function createRenderer(options: RendererOptions): Renderer {
     } else {
       if (link.download || !URL.canParse(link.href, link.base)) throw escaped();
       const href = new URL(link.href, link.base);
+      if (
+        redirect !== undefined &&
+        linkMustLeadTo !== undefined &&
+        isAllowedUrl(href, [redirect.host]) &&
+        href.hash === '' &&
+        href.href.length <= 8192
+      ) {
+        await followActivatedAnchor(
+          page,
+          control,
+          redirect.anchor,
+          href,
+          source,
+          timeout,
+          async () => {
+            const next = await redirect.proxy.redirectOnce(href, redirect.host, clock, userAgent);
+            if (!linkMustLeadTo(next)) throw escaped();
+            return next;
+          },
+        );
+        return page;
+      }
       if (!isAllowedUrl(href, allowedHosts) || linkMustLeadTo?.(href) === false) throw escaped();
     }
     if (step.popup !== true) {
@@ -376,6 +401,7 @@ export function createRenderer(options: RendererOptions): Renderer {
     step: BrowserStep,
     traffic: Traffic,
     call: RenderCall,
+    proxy: EgressProxy,
     timeout: () => number,
   ): Promise<void> {
     const { via } = step;
@@ -412,6 +438,7 @@ export function createRenderer(options: RendererOptions): Renderer {
       call.allowedHosts,
       timeout,
       atFinal,
+      via.redirect === undefined ? undefined : { ...via.redirect, proxy },
     );
   }
 
@@ -522,7 +549,7 @@ export function createRenderer(options: RendererOptions): Renderer {
               const previous = page;
               page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
               traffic.phase = 'destination';
-              await passIntermediate(page, step, traffic, call, timeout);
+              await passIntermediate(page, step, traffic, call, proxy, timeout);
               traffic.phase = 'destination';
               rendered = await finishStep(page, step, traffic, timeout);
               expected = destination(step.destination);

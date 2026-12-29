@@ -97,6 +97,21 @@ export const providerManifestSchema = z
       1,
       32,
     ),
+    /** Exact hosts approved only for a click-scoped, single HTTP redirect. */
+    redirectHops: z
+      .array(
+        z
+          .strictObject({
+            source: z.string().refine(isExactHostname),
+            via: z.string().refine(isExactHostname),
+            destination: z.string().refine(isExactHostname),
+          })
+          .readonly(),
+      )
+      .min(1)
+      .max(8)
+      .readonly()
+      .optional(),
     ratePolicy: ratePolicySchema,
     cachePolicy: cachePolicySchema,
     configSchema: configSchemaSchema,
@@ -116,6 +131,29 @@ export const providerManifestSchema = z
       })
       .readonly()
       .optional(),
+  })
+  .superRefine(({ allowedHosts, redirectHops, capabilities }, context) => {
+    if (redirectHops === undefined) return;
+    const triples = new Set(
+      redirectHops.map(({ source, via, destination }) => `${source}>${via}>${destination}`),
+    );
+    if (
+      !capabilities.transports.includes('browser-session') ||
+      triples.size !== redirectHops.length ||
+      redirectHops.some(
+        ({ source, via, destination }) =>
+          !allowedHosts.includes(source) ||
+          allowedHosts.includes(via) ||
+          !allowedHosts.includes(destination),
+      )
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['redirectHops'],
+        message:
+          'redirect hops must be distinct, use separately admitted jump hosts, and connect declared session hosts',
+      });
+    }
   })
   .readonly();
 

@@ -18,6 +18,19 @@ host and path. It clicks only a link whose HTTPS address matches the step destin
 subsequent automatic navigation can reach the expected document without clicking the fallback.
 The checkpoint uses the same context, deadline, and network budgets as its step.
 
+SDK 0.2.3 allows a checkpoint to name a single redirect through a separately approved
+`redirectHops` triple. The source and destination are ordinary session hosts. The jump host
+is excluded from the browser and ordinary scraper allowlists. Plugin approval shows the triple.
+
+The runtime requires a genuine click on the exact same-window anchor in the checkpoint's
+main document. A Chromium isolated world pins that anchor, the document URL and the link's
+effective address. The runtime suppresses only its native navigation and reads a single GET
+response through the shared public dialer, with no browser cookies, credentials or referrer.
+The hop uses the session's rate, deadline, request and byte budgets. A changed anchor, a
+second use of the same URL, missing or ambiguous Location, non-redirect status or a Location
+outside the step destination ends the attempt. Chromium receives only the checked destination
+as a normal navigation through its original proxy. No jump-host HTML is loaded.
+
 A session runs once in one browser slot and one new context. Its steps share the existing
 governor, deadline, cancellation, rate, request, response and connection budgets. Each session
 uses the existing sandbox and authenticated egress proxy for all page traffic. It permits
@@ -35,5 +48,5 @@ record only a declared host, HTTP status, step number, phase and aggregate refus
 
 Existing `fetch` and `render` contracts stay available. A provider using the new capability
 must declare an SDK range that starts at 0.2.1 or later. Providers already declaring
-`^0.2.0` can run on these patch releases. A provider using `via` requires at least 0.2.2. An exact pin to 0.2.0 still limits that provider to
+`^0.2.0` can run on these patch releases. A provider using `via` requires at least 0.2.2. A redirect hop requires at least 0.2.3. An exact pin to 0.2.0 still limits that provider to
 0.2.0, as before.

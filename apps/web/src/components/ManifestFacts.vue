@@ -23,6 +23,17 @@ const categories = CATEGORIES.filter(({ value }) => manifest.categories.includes
     <dd>{{ categories }}</dd>
     <dt>Declares hosts</dt>
     <dd class="mono wrap">{{ manifest.allowedHosts.join(', ') }}</dd>
+    <template v-if="manifest.redirectHops?.length">
+      <dt>One-hop redirects</dt>
+      <dd class="mono wrap">
+        <div
+          v-for="hop in manifest.redirectHops"
+          :key="`${hop.source}:${hop.via}:${hop.destination}`"
+        >
+          {{ hop.source }} → {{ hop.via }} → {{ hop.destination }}
+        </div>
+      </dd>
+    </template>
     <dt>Uses</dt>
     <dd>{{ manifest.transports.join(', ') }}</dd>
     <dt>Maintainers</dt>

@@ -117,6 +117,8 @@ export const browserStepSchema = z.strictObject({
     .strictObject({
       on: browserRouteSchema,
       click: cssSelector,
+      /** A separately approved hop, tied to one native CSS-selected anchor. */
+      redirect: z.strictObject({ host: target.host, anchor: cssSelector }).optional(),
     })
     .optional(),
 });
