@@ -25,8 +25,9 @@ retries, unsupported categories, foreign references and cursors, and pagination 
 `createFixtureScraper` applies the runtime's host, transport, method and header rules, and rejects
 challenges and `401`, `403`, `429`, `451` and `5xx` routes as the runtime does, with their
 `Retry-After`. A route may set `method` and
-`requestBody` to match a `POST`. It does not run pages: a `browser` route returns its body as the
-rendered HTML.
+`requestBody` to match a `POST`. It does not run pages: a `browser` or `browser-session` route
+returns its body as the rendered HTML, and `interact` enforces `interactiveRequestSchema`, declared
+transports and declared hosts for both the initial target and every step destination.
 
 Also exported: `createFakeContext`, `createFixtureScraper`, `createFakeClock`, `createFakeLogger`,
 `createFakeCache`, `readFixture` and `validateConfig`.

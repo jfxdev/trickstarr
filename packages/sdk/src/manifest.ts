@@ -6,7 +6,7 @@ import { displayText } from './text.js';
 import { isExactVersion, isSdkRange } from './version.js';
 
 export const MANIFEST_VERSION = 1;
-export const TRANSPORTS = ['http', 'browser'] as const;
+export const TRANSPORTS = ['http', 'browser', 'browser-session'] as const;
 export type Transport = (typeof TRANSPORTS)[number];
 /** Methods a scraper request may use. POST is for reads, such as a search form. */
 export const HTTP_METHODS = ['GET', 'POST'] as const;

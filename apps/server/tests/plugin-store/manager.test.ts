@@ -96,7 +96,7 @@ describe('installing', () => {
             {
               generation: 1,
               version: '1.0.0',
-              sdk: '^0.2.0',
+              sdk: '^0.3.0',
               ...digests,
               manifestBytes: expect.any(Number) as number,
               artifactBytes: expect.any(Number) as number,
@@ -313,10 +313,10 @@ describe('the desired state', () => {
   it('never points to a version that this server cannot run, but lets go of one', async () => {
     const { manager } = await data.open();
     await manager.install(v('1.0.0'));
-    await manager.install(installRequest({ version: '2.0.0', sdk: '>=0.2.0 <0.4.0' }));
+    await manager.install(installRequest({ version: '2.0.0', sdk: '>=0.3.0 <0.5.0' }));
     await manager.enable('sample');
 
-    const { manager: upgraded } = await data.open({ sdkVersion: '0.3.0' });
+    const { manager: upgraded } = await data.open({ sdkVersion: '0.4.0' });
     await expect(upgraded.status()).resolves.toMatchObject({
       plugins: [{ versions: [{ compatible: false }, { compatible: true }] }],
     });

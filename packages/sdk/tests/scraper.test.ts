@@ -1,4 +1,8 @@
 import {
+  interactiveRequestSchema,
+  MAX_BROWSER_SESSION_STEPS,
+  MAX_BROWSER_STEP_DELAY_MS,
+  MAX_BROWSER_STEP_INDEX,
   MAX_SCRAPER_BODY_BYTES,
   providerManifestSchema,
   renderRequestSchema,
@@ -58,9 +62,73 @@ describe('scraper requests', () => {
     expect(render({ waitForSelector: 'a[title="Próximo"] > .x' })).toBe(true);
     expect(render({ waitForSelector: 'css=a >> text=b' })).toBe(false);
     expect(render({ waitForSelector: 'a\u0000' })).toBe(false);
+    expect(render({ waitForSelector: '   ' })).toBe(false);
     expect(render({ waitForSelector: '' })).toBe(false);
     expect(render({ method: 'POST' })).toBe(false);
     expect(render({ headers: {} })).toBe(false);
+  });
+
+  it('validates bounded interactive browser session requests', () => {
+    const step = {
+      click: 'button#next',
+      destination: { host: target.host, pathPrefix: '/next', waitForSelector: '.done' },
+    };
+    const parse = (extra: Record<string, unknown>) =>
+      interactiveRequestSchema.safeParse({ ...target, steps: [step], ...extra }).success;
+
+    expect(parse({})).toBe(true);
+    expect(
+      parse({
+        steps: [
+          {
+            ...step,
+            minDelayMs: MAX_BROWSER_STEP_DELAY_MS,
+            index: MAX_BROWSER_STEP_INDEX,
+            popup: true,
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(parse({ steps: Array.from({ length: MAX_BROWSER_SESSION_STEPS }, () => step) })).toBe(
+      true,
+    );
+
+    expect(parse({ steps: [] })).toBe(false);
+    expect(
+      parse({ steps: Array.from({ length: MAX_BROWSER_SESSION_STEPS + 1 }, () => step) }),
+    ).toBe(false);
+    expect(parse({ steps: [{ ...step, click: '#a >> text=b' }] })).toBe(false);
+    expect(parse({ steps: [{ ...step, click: '   ' }] })).toBe(false);
+    expect(parse({ steps: [{ ...step, minDelayMs: -1 }] })).toBe(false);
+    expect(parse({ steps: [{ ...step, minDelayMs: MAX_BROWSER_STEP_DELAY_MS + 1 }] })).toBe(false);
+    expect(parse({ steps: [{ ...step, minDelayMs: 1.5 }] })).toBe(false);
+    expect(parse({ steps: [{ ...step, index: -1 }] })).toBe(false);
+    expect(parse({ steps: [{ ...step, index: MAX_BROWSER_STEP_INDEX + 1 }] })).toBe(false);
+    expect(parse({ steps: [{ ...step, destination: { host: 'http://bad.example' } }] })).toBe(
+      false,
+    );
+    expect(
+      parse({ steps: [{ ...step, destination: { host: target.host, pathPrefix: '//other' } }] }),
+    ).toBe(false);
+    expect(
+      parse({ steps: [{ ...step, destination: { host: target.host, pathPrefix: '/a?b=1' } }] }),
+    ).toBe(false);
+    expect(parse({ steps: [{ ...step, unexpected: true }] })).toBe(false);
+    expect(parse({ method: 'POST' })).toBe(false);
+  });
+});
+
+describe('declared transports', () => {
+  it('accepts browser-session without duplicates', () => {
+    const transports = (list: string[]) =>
+      providerManifestSchema.safeParse({
+        ...sampleManifestInput,
+        capabilities: { ...sampleManifestInput.capabilities, transports: list },
+      }).success;
+    expect(transports(['http', 'browser', 'browser-session'])).toBe(true);
+    expect(transports(['browser-session'])).toBe(true);
+    expect(transports(['browser-session', 'browser-session'])).toBe(false);
+    expect(transports(['websocket'])).toBe(false);
   });
 });
 
