@@ -90,8 +90,7 @@ const ACQUISITION_ERRORS = [400, 409, 413, 415, 422, 404, 502, 504] as const;
 const LISTING_ERRORS = [400, 404, 409, 413, 415, 502, 504] as const;
 /** The stored choice outlives the running version. */
 const NEXT_START =
-  'A plugin that still cannot be started when the service starts the next time keeps the service from starting, so ' +
-  'disable it or choose another version before.';
+  'The next start of the service tries what is stored, and goes on without a plugin whose code still fails.';
 const CHANGE_ERRORS = [400, 404, 409, 422, 507] as const;
 
 const param = (maxLength: number, description: string) => ({

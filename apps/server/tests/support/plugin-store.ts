@@ -157,7 +157,7 @@ export function dataDirectory() {
         limits: DEFAULT_SEARCH,
       });
       const runner = createPluginRunner({
-        initial: active.map(run),
+        initial: { running: active.map(run), failed: [] },
         logger,
         runtime: {
           start: async (plugin, signal) => {

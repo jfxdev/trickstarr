@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   isSdkCompatible,
+  isSdkRange,
   providerManifestSchema,
   SDK_VERSION,
   type JsonObject,
@@ -9,6 +10,7 @@ import {
   type ProviderManifest,
 } from '@trickstarr/sdk';
 import { AppError } from '../domain/errors.js';
+import type { PluginFailureCode } from '../domain/managed-plugin.js';
 import type { ExecutableProvider, ExecutableProviders } from './execution/executable-providers.js';
 import {
   PluginLoadError,
@@ -52,6 +54,8 @@ export interface ProviderRegistration {
   readonly registry: ProviderRegistry;
   /** For the executor only. */
   readonly executables: ExecutableProviders;
+  /** By ID, the enabled providers that do not run. Empty unless that is tolerated. */
+  readonly failed: ReadonlyMap<string, PluginFailureCode>;
   /** Ends the processes that this has started. For a server that does not come to run. */
   close(): Promise<void>;
 }
@@ -62,6 +66,19 @@ export interface RegistryOptions {
   readonly validator: ConfigValidator;
   readonly logger: Logger;
   readonly sdkVersion?: string;
+  /**
+   * Goes on without a provider that is for another SDK, whose code is not run then, or that cannot be started. Everything else
+   * must be right nevertheless: files, manifests and configuration.
+   */
+  readonly tolerateFailures?: boolean;
+}
+
+/** An enabled provider that this server does not run, because it is for another SDK. */
+export interface IncompatibleProvider {
+  readonly id: string;
+  readonly version: string;
+  /** The range that it declares. */
+  readonly sdk: string;
 }
 
 /** Processes that start at once. */
@@ -74,23 +91,54 @@ interface Admitted<T> {
   readonly config: JsonObject | undefined;
 }
 
+const requires = ({ id, sdk }: { readonly id: string; readonly sdk: string }, provided: string) =>
+  `${id}: requires SDK "${sdk}", this server provides ${provided}`;
+
 function reject(issues: readonly string[]): never {
   throw new AppError('PROVIDERS_INVALID', 'Provider registration failed', issues);
+}
+
+interface Admission<T> {
+  readonly admitted: readonly Admitted<T>[];
+  /** Empty unless that is tolerated. */
+  readonly incompatible: readonly (IncompatibleProvider & {
+    readonly reason: string;
+    /** Absent if this server does not understand it, as that of an SDK that is newer. */
+    readonly manifest?: ProviderManifest;
+  })[];
+}
+
+/** What a manifest says of its SDK, even if the rest of it follows rules that this server does not know. */
+function sdkOf(manifest: unknown): IncompatibleProvider | undefined {
+  const { id, version, sdk } = (manifest ?? {}) as Readonly<Record<string, unknown>>;
+  const known = typeof id === 'string' && typeof version === 'string' && typeof sdk === 'string';
+  return known && isSdkRange(sdk) ? { id, version, sdk } : undefined;
 }
 
 /** Checks everything that can be checked without executing provider code. */
 function admit<T extends ProviderDescription>(
   candidates: readonly T[],
-  options: Pick<RegistryOptions, 'settings' | 'validator' | 'sdkVersion'>,
-): Admitted<T>[] {
-  const { settings, validator, sdkVersion = SDK_VERSION } = options;
+  options: Pick<RegistryOptions, 'settings' | 'validator' | 'sdkVersion' | 'tolerateFailures'>,
+): Admission<T> {
+  const { settings, validator, sdkVersion = SDK_VERSION, tolerateFailures = false } = options;
   const issues: string[] = [];
   const admitted: Admitted<T>[] = [];
+  const incompatible: Admission<T>['incompatible'][number][] = [];
   const seen = new Set<string>();
 
   for (const candidate of candidates) {
     const parsed = providerManifestSchema.safeParse(candidate.manifest);
     if (!parsed.success) {
+      const declared = tolerateFailures ? sdkOf(candidate.manifest) : undefined;
+      if (
+        declared !== undefined &&
+        !seen.has(declared.id) &&
+        !isSdkCompatible(declared.sdk, sdkVersion)
+      ) {
+        seen.add(declared.id);
+        incompatible.push({ ...declared, reason: requires(declared, sdkVersion) });
+        continue;
+      }
       const detail = parsed.error.issues
         .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
         .join(', ');
@@ -105,7 +153,10 @@ function admit<T extends ProviderDescription>(
     }
     seen.add(id);
     if (!isSdkCompatible(manifest.sdk, sdkVersion)) {
-      issues.push(`${id}: requires SDK "${manifest.sdk}", this server provides ${sdkVersion}`);
+      const reason = requires(manifest, sdkVersion);
+      const { version, sdk } = manifest;
+      if (tolerateFailures) incompatible.push({ id, version, sdk, reason, manifest });
+      else issues.push(reason);
       continue;
     }
 
@@ -123,15 +174,20 @@ function admit<T extends ProviderDescription>(
     if (!seen.has(id)) issues.push(`${id}: configured but no such provider exists`);
   }
   if (issues.length > 0) reject(issues);
-  return admitted;
+  return { admitted, incompatible };
 }
 
-/** Runs the same admission checks as startup without obtaining any executable provider. */
+/**
+ * Runs the same admission checks as startup without obtaining any executable provider. Returns what a start would go on
+ * without.
+ */
 export function preflightProviders(
   descriptions: readonly ProviderDescription[],
-  options: Pick<RegistryOptions, 'settings' | 'validator'>,
-): void {
-  admit(descriptions, options);
+  options: Pick<RegistryOptions, 'settings' | 'validator' | 'tolerateFailures'>,
+): readonly IncompatibleProvider[] {
+  return admit(descriptions, options).incompatible.map(({ id, version, sdk }) => ({
+    ...{ id, version, sdk },
+  }));
 }
 
 function isProvider(value: unknown): value is Provider {
@@ -230,11 +286,12 @@ async function settleAll<T, R>(
 }
 
 /**
- * Checks every provider, loads the enabled ones, and keeps their code apart from their description. All or none: if one
- * cannot be started, the others are ended before this rejects.
+ * Checks every provider, loads the enabled ones, and keeps their code apart from their description. All or none, unless
+ * failures are tolerated: if one cannot be started, the others are ended before this rejects.
  */
 export async function registerProviders(options: RegistryOptions): Promise<ProviderRegistration> {
-  const admitted = admit(await options.loader.discover(), options);
+  const { tolerateFailures = false, logger } = options;
+  const { admitted, incompatible } = admit(await options.loader.discover(), options);
   const starting = admitted.flatMap((item) =>
     item.config === undefined ? [] : [{ item, config: item.config }],
   );
@@ -242,12 +299,17 @@ export async function registerProviders(options: RegistryOptions): Promise<Provi
     instantiate(item, config),
   );
   const executables = new Map<string, ExecutableProvider>();
+  const failed = new Map<string, PluginFailureCode>();
   const failures: unknown[] = [];
   for (const [index, result] of started.entries()) {
     const { manifest } = (starting[index] as (typeof starting)[number]).item;
     if (result.status === 'fulfilled') {
       executables.set(manifest.id, result.value);
-      warnOfDeprecation(manifest, options.logger);
+      warnOfDeprecation(manifest, logger);
+    } else if (tolerateFailures && result.reason instanceof PluginLoadError) {
+      const { code, reason } = result.reason;
+      failed.set(manifest.id, code);
+      logger.error('plugin could not be started', { pluginId: manifest.id, code, reason });
     } else {
       failures.push(result.reason);
     }
@@ -264,19 +326,31 @@ export async function registerProviders(options: RegistryOptions): Promise<Provi
       }),
     );
   }
-  const all = Object.freeze(admitted.map(describe));
+  for (const { id: pluginId, reason } of incompatible) {
+    failed.set(pluginId, 'SDK_INCOMPATIBLE');
+    logger.error('plugin could not be started', { pluginId, code: 'SDK_INCOMPATIBLE', reason });
+  }
+  // Listed as enabled, so that a search says what is missing. Without a manifest nobody could tell which searches that is.
+  const missing = incompatible.flatMap(({ manifest }) =>
+    manifest === undefined
+      ? []
+      : [Object.freeze({ enabled: true as const, manifest, config: Object.freeze({}) })],
+  );
+  const all = Object.freeze([...admitted.map(describe), ...missing]);
   return Object.freeze({
     registry: Object.freeze({ list: () => all }),
     executables: Object.freeze({ get: (id: string) => executables.get(id) }),
+    failed,
     close,
   });
 }
 
 /** Checks one more provider like a start does, and starts its code. For a server that runs already. */
 export async function registerProvider(
-  options: RegistryOptions & { readonly signal?: AbortSignal },
+  options: Omit<RegistryOptions, 'tolerateFailures'> & { readonly signal?: AbortSignal },
 ): Promise<{ readonly described: RegisteredProvider; readonly executable: ExecutableProvider }> {
-  const [item, ...others] = admit(await options.loader.discover(), options);
+  const { admitted } = admit(await options.loader.discover(), options);
+  const [item, ...others] = admitted;
   if (item?.config === undefined || others.length > 0) {
     throw new Error('Exactly one enabled provider is expected');
   }

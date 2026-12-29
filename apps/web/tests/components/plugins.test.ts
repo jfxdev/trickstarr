@@ -343,7 +343,7 @@ describe('changing a plugin', () => {
     });
     expect(page.text()).toContain('Other version running');
     expect(page.text()).toContain('1.1.0 does not run: start timeout');
-    expect(page.text()).toContain('cannot restart while this fails');
+    expect(page.text()).toContain('Other plugins go on');
   });
 
   it('removes a version, and then everything', async () => {
@@ -913,10 +913,14 @@ describe('recovery', () => {
       lockfileVersion: 1,
       migrationAvailable: true,
       backupVersion: 1,
+      incompatible: [{ id: 'one', version: '1.0.0', sdk: '^0.2.0' }],
     };
     await page.click('Check next startup');
     expect(page.text()).toContain('Preflight passed');
+    expect(page.text()).toContain('one 1.0.0 needs SDK ^0.2.0 and will not run.');
     expect(page.text()).not.toContain('SDK mismatch');
+    await page.click('Refresh');
+    expect(page.text()).not.toContain('will not run');
   });
 
   it('requires a fresh confirmation for each backup and refreshes the list after restore', async () => {

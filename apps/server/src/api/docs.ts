@@ -32,7 +32,7 @@ the file that its source has published. **Publisher**: who has made it, which is
 decision to trust it. A digest that matches proves the first only.
 
 Changes are stored and then take effect at once, without a restart. If a plugin cannot be started, \`failure\` says why, \
-and the version before goes on. **The service does not start the next time while such a plugin is enabled and still fails.** Every change needs the header \`X-Trickstarr-CSRF: 1\`. Errors have the body \
+and the version before goes on. The next start of the service tries it again, and goes on without it if it still fails. Every change needs the header \`X-Trickstarr-CSRF: 1\`. Errors have the body \
 \`AdminErrorResponse\`, with codes of their own.
 
 ## Metadata

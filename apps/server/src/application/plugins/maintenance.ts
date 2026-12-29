@@ -1,5 +1,6 @@
 import type { PluginState, PluginStoreMode } from '../../domain/managed-plugin.js';
 import type { PluginSource } from '../../domain/plugin.js';
+import type { IncompatibleProvider } from '../provider-registry.js';
 
 export interface PluginBackup {
   readonly bytes: NodeJS.ReadableStream;
@@ -7,12 +8,19 @@ export interface PluginBackup {
   readonly close: () => void;
 }
 
-/** Checks the providers that the next normal start would use, without importing them. */
-export type PluginPreflight = (source: PluginSource, state: PluginState) => Promise<void>;
+/**
+ * Checks the providers that the next normal start would use, without importing them. Rejects if the server would not
+ * start, and returns the plugins that it would start without.
+ */
+export type PluginPreflight = (
+  source: PluginSource,
+  state: PluginState,
+) => Promise<readonly IncompatibleProvider[]>;
 
 export interface LockfilePreflight {
   readonly lockfileVersion: number;
   readonly migrationAvailable: boolean;
+  readonly incompatible: readonly IncompatibleProvider[];
 }
 
 /** Recovery operations run by the authenticated operator while external plugins are inactive. */

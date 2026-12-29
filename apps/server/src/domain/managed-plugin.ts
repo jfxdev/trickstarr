@@ -112,6 +112,8 @@ export interface ActivePlugin extends PluginDigests {
 
 /** Why a plugin does not run although it should. Says nothing that comes from the plugin. */
 export const PLUGIN_FAILURE_CODES = [
+  /** It is for another SDK than the one of this server, so its code is not run. */
+  'SDK_INCOMPATIBLE',
   /** Its files are gone, or are not the ones that were approved. */
   'FILES_INVALID',
   /** The configuration that the server has read does not fit its manifest. */

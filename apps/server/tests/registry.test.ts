@@ -32,6 +32,64 @@ function register(
   });
 }
 
+describe('a registry that goes on without what fails', () => {
+  const tolerant = (candidates: readonly ProviderCandidate[]) =>
+    registerProviders({
+      loader: { discover: () => Promise.resolve(candidates) },
+      settings: Object.fromEntries(
+        candidates.map(({ manifest }) => [(manifest as { id: string }).id, { enabled: true }]),
+      ),
+      validator: ajvConfigValidator,
+      logger: createFakeLogger(),
+      tolerateFailures: true,
+    });
+  const input = (overrides: object) => ({ ...sampleManifestInput, ...overrides });
+
+  it('lists a provider for another SDK without loading it', async () => {
+    const load = vi.fn(() => Promise.resolve(sampleProvider()));
+    const { registry, executables, failed } = await tolerant([
+      candidate(input({ id: 'former', sdk: '^0.2.0' }), load),
+      candidate(sampleManifest()),
+    ]);
+    expect(load).not.toHaveBeenCalled();
+    expect([...failed]).toEqual([['former', 'SDK_INCOMPATIBLE']]);
+    expect(registry.list().map(({ manifest, enabled }) => [manifest.id, enabled])).toEqual([
+      ['sample', true],
+      ['former', true],
+    ]);
+    expect(executables.get('former')).toBeUndefined();
+    expect(executables.get('sample')).toBeDefined();
+  });
+
+  it('does not check the settings for a provider of another SDK, which never runs', async () => {
+    const load = vi.fn(() => Promise.resolve(sampleProvider()));
+    const configSchema = { type: 'object', required: ['key'] };
+    const { failed } = await tolerant([candidate(input({ sdk: '^0.2.0', configSchema }), load)]);
+    expect(load).not.toHaveBeenCalled();
+    expect([...failed]).toEqual([['sample', 'SDK_INCOMPATIBLE']]);
+  });
+
+  it('names one whose manifest follows the rules of a later SDK, but cannot list it', async () => {
+    const load = vi.fn(() => Promise.resolve(sampleProvider()));
+    const { registry, failed } = await tolerant([
+      candidate(input({ sdk: '^9.0.0', unknown: true }), load),
+    ]);
+    expect(load).not.toHaveBeenCalled();
+    expect([...failed]).toEqual([['sample', 'SDK_INCOMPATIBLE']]);
+    expect(registry.list()).toEqual([]);
+  });
+
+  it.each([
+    ['a wrong manifest for this SDK', input({ unknown: true })],
+    ['a range that is none', input({ sdk: 'latest', unknown: true })],
+    ['a wrong configuration', input({ configSchema: { type: 'object', required: ['key'] } })],
+  ])('still refuses %s', async (_name, manifest) => {
+    await expect(tolerant([candidate(manifest)])).rejects.toMatchObject({
+      code: 'PROVIDERS_INVALID',
+    });
+  });
+});
+
 describe('provider registry', () => {
   it('registers enabled and disabled providers', async () => {
     const { registry, executables } = await registerProviders({

@@ -102,7 +102,8 @@ that this is a sandbox or a security boundary, in code, UI or documentation. Dig
   ([ADR 010](docs/adr/010-plugin-format.md)).
 - **Verify before import:** operator approval, SHA-256 of both files, confined canonical paths, no links, no duplicate IDs,
   manifest, SDK range and configuration. The verified bytes are the bytes that run. An enabled plugin that is invalid
-  or whose code fails stops the start, in every mode.
+  stops the start. In `managed` mode the server starts without one that is for another SDK, which never runs, or whose code fails, and shows it as
+  `failed`. In the other modes these stop the start, too.
 - **Three modes:** `manual`, a read-only directory with an allowlist; `managed`, through UI and API; `declarative`, from the
   configuration file. One mode owns a store, and changes from elsewhere are refused.
 - **Store:** immutable versions and an atomic lockfile under `/data`, with one owner, one change at a time, quotas, and

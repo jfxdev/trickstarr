@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SDK_VERSION } from '@trickstarr/sdk';
 import { createApplication, DEFAULT_PLUGIN_STORE } from '@trickstarr/server';
+import type { PluginPreflightDto } from '../../apps/server/src/contract.js';
 import type { PluginState } from '../../apps/server/src/domain/managed-plugin.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pluginArchive } from '../../apps/server/tests/support/archive.js';
@@ -149,6 +149,7 @@ describe('safe mode', () => {
       configVersion: 1,
       lockfileVersion: 1,
       migrationAvailable: true,
+      incompatible: [],
       backupVersion: 1,
     });
     expect(readFileSync(data.lockfile)).toEqual(before);
@@ -321,26 +322,30 @@ describe('verified managed recovery', () => {
     expect(data.files().filter((path) => path.includes('/staging/'))).toEqual([]);
   });
 
-  it('refuses an incompatible enabled plugin in preflight and restore', async () => {
+  it('accepts an enabled plugin for another SDK in preflight and restore, but does not run it', async () => {
     const { manager, store } = await data.open({ sdkVersion: '99.0.0' });
     await manager.install(installRequest({ sdk: '^99.0.0' }, 'future SDK'));
     await manager.enable('sample');
     await store.close();
 
     const { preflight, download, restore } = await safeSession();
-    const before = readFileSync(data.lockfile);
-    const check = await preflight();
-    expect(check.json()).toMatchObject({ error: { code: 'PREFLIGHT_FAILED' } });
-    expect(check.body).toContain('requires SDK');
+    expect((await preflight()).json()).toMatchObject({
+      incompatible: [{ id: 'sample', version: '1.0.0', sdk: '^99.0.0' }],
+    });
     const snapshot = await download();
     expect(snapshot.statusCode).toBe(200);
-    const rejected = await restore(snapshot.rawPayload);
-    expect(rejected.json()).toMatchObject({ error: { code: 'PREFLIGHT_FAILED' } });
-    expect(readFileSync(data.lockfile)).toEqual(before);
+    expect((await restore(snapshot.rawPayload)).statusCode).toBe(204);
+    await harness.stop();
+    // As the start that follows, which goes on without it.
+    const { app } = await start(false);
+    const { plugins } = (
+      await app.inject({ url: '/ui/api/plugins', headers: (await signedIn(app)).read })
+    ).json<{ plugins: unknown[] }>();
+    expect(plugins).toMatchObject([{ enabled: true, failure: 'SDK_INCOMPATIBLE' }]);
     expect(executed()).toEqual([]);
   });
 
-  it('does not start with an enabled plugin for the SDK before, until it is updated in safe mode', async () => {
+  it('names an enabled plugin for the SDK before, which can be updated in safe mode', async () => {
     const former = await data.open({ sdkVersion: '0.2.0' });
     await former.manager.install(installRequest({ sdk: '^0.2.0' }, 'former SDK'));
     await former.manager.enable('sample');
@@ -348,17 +353,11 @@ describe('verified managed recovery', () => {
       former.manager.install(installRequest({ version: '2.0.0' }, 'too early')),
     ).rejects.toMatchObject({ reason: 'SDK_INCOMPATIBLE' });
     await former.store.close();
-    const before = readFileSync(data.lockfile);
-
-    await expect(start(false)).rejects.toMatchObject({
-      code: 'PROVIDERS_INVALID',
-      issues: [`sample: requires SDK "^0.2.0", this server provides ${SDK_VERSION}`],
-    });
-    expect(executed()).toEqual([]);
-    expect(readFileSync(data.lockfile)).toEqual(before);
 
     const { app, write, preflight } = await safeSession();
-    expect((await preflight()).json()).toMatchObject({ error: { code: 'PREFLIGHT_FAILED' } });
+    const { incompatible } = (await preflight()).json<PluginPreflightDto>();
+    expect(incompatible).toEqual([{ id: 'sample', version: '1.0.0', sdk: '^0.2.0' }]);
+    expect(executed()).toEqual([]);
     const update = pluginArchive({ version: '2.0.0' });
     const installed = await app.inject({
       method: 'POST',
@@ -383,7 +382,7 @@ describe('verified managed recovery', () => {
     expect((await change('rollback', { version: '1.0.0' })).json()).toMatchObject({
       error: { code: 'SDK_INCOMPATIBLE' },
     });
-    expect((await preflight()).statusCode).toBe(200);
+    expect((await preflight()).json()).toMatchObject({ incompatible: [] });
     await harness.stop();
     const { application } = await start(false);
     expect(application.registry.list().map(({ manifest }) => manifest.version)).toEqual(['2.0.0']);

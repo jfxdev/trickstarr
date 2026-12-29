@@ -50,12 +50,13 @@ export function createInProcessExecutor(
   options: InProcessExecutorOptions,
 ): LiveExecutor<LoadedEntry> {
   const { registration, contexts } = options;
-  const { registry, executables } = registration;
+  const { registry, executables, failed } = registration;
   const createContext = createScopedContextFactory(contexts);
   return createExecutor<LoadedEntry>({
     providers: registry.list().map((described) => ({
       ...described,
       executable: executables.get(described.manifest.id),
+      failed: failed.has(described.manifest.id),
     })),
     clock: contexts.clock,
     logger: contexts.logger,

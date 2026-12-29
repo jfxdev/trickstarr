@@ -586,8 +586,9 @@ export async function openFilesystemPluginStore({
     preflight: (check) =>
       exclusive(async () => {
         const { state, version, bytes } = await load();
-        await check(sourceOf(state), state);
+        const incompatible = await check(sourceOf(state), state);
         return {
+          incompatible,
           lockfileVersion: version,
           migrationAvailable: bytes !== undefined && version === LEGACY_LOCKFILE_VERSION,
         };

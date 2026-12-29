@@ -47,8 +47,8 @@ export interface ManagedPluginStatus extends ManagedPlugin, PluginService {
   /** The version that serves; `null` if none. */
   readonly active: ActivePlugin | null;
   /**
-   * Why the desired version does not serve; `null` if it does, or if it is being started. A server that is started while
-   * the reason persists does not come up.
+   * Why the desired version does not serve; `null` if it does, or if it is being started. In managed mode,
+   * another SDK or code that fails does not stop the next start. Wrong files, manifests and settings do.
    */
   readonly failure: PluginFailureCode | null;
   /** Whether something else is desired than what serves. */
@@ -70,7 +70,7 @@ export interface PluginManagementStatus {
  *
  * An operation waits until a version that it needs has been started, which takes a bounded time. If that fails, the
  * change stays stored, the operation resolves nevertheless, and `failure` says why; a version that served before goes on.
- * The next start of the server tries the stored version and does not come up if it still fails. An operation does not wait for the calls of what leaves service; `status` shows them. Repeating an operation is safe. See ADR 035.
+ * The next start of the server tries the stored version, and goes on without the plugin if it still fails. An operation does not wait for the calls of what leaves service; `status` shows them. Repeating an operation is safe. See ADR 035.
  *
  * Knows neither HTTP nor the command line, nor where packages come from. It does not check who is
  * calling: adapters have to authenticate the operator. Rejects with `PluginManagementError`.

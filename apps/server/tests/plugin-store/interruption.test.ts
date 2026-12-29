@@ -469,7 +469,7 @@ async function restoration() {
     await store.restore(
       input as AsyncIterable<Buffer>,
       DEFAULT_PLUGIN_STORE,
-      () => Promise.resolve(),
+      () => Promise.resolve([]),
       new AbortController().signal,
     );
     return store.read();
@@ -580,7 +580,7 @@ describe('a crash during schema migration', () => {
         for (let at = 0; ; at += 1) {
           start.reset();
           const { outcome } = await dieBefore(
-            (_manager, store) => store.migrate(() => Promise.resolve()),
+            (_manager, store) => store.migrate(() => Promise.resolve([])),
             at,
           );
           const upgraded = !readFileSync(data.lockfile).equals(original);

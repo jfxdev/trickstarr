@@ -122,7 +122,7 @@ The store keeps what is desired, and what runs is derived, as in ADR 022. **A co
 **If step 3 fails after step 2, the desired state stays stored.** It is what the operator asked for, and taking it back would be a second change that can
 fail as well. The command answers with the status: `failed` and a reason, or `version-pending` and a reason while the version before goes
 on serving. Nothing is rolled back unasked. `enable` again tries again, `rollback` and `disable` lead out.
-**The next start of the server tries it, too, and stops if it still fails** ([below](#start-and-shutdown)). The status therefore keeps the reason, and UI, API and documentation say so.
+The next start of the server tries it, too ([below](#start-and-shutdown)).
 
 Commands stay serialised in the store. A later command makes the start of an earlier one obsolete, and the last committed state wins. Repeating a command is safe.
 
@@ -163,15 +163,19 @@ The providers and their versions are replaced in one step, and a search reads th
 
 ### Start and shutdown
 
-- Wrong digests, manifests, SDK ranges and configurations stop the start in every mode, as before. Nothing has run by then.
-- **An enabled plugin whose code fails to start stops the server in every mode, as before. The owner decided this.** It holds for a module that throws, one that is no
-  provider or another one than its manifest says, one that is not ready in time, and a process that ends before it is ready. The error names the plugin. The processes
-  that have started already are ended first, the store is not changed, and no other version runs in its place.
-- So a desired version that could not be activated in the running server stops its next start, although the version before served until then. An
-  operator should repair it, roll back or disable it before a restart. Afterwards safe mode is the way out: there `rollback` and `disable` work, and
-  no plugin runs. Check next startup does not find such a fault, because it runs no code.
-- The alternative was to start without the plugin in managed mode, and to show it as `failed`. It keeps the other plugins available, but a server that comes up without
-  what was chosen is noticed late, and the three modes would differ.
+- Wrong digests, manifests and configurations stop the start in every mode, as before. Nothing has run by then. One exception: in managed mode the
+  configuration of a plugin for another SDK is not checked, because it never runs, and its settings may be those of the version that is to replace it.
+- **In managed mode the server starts without an enabled plugin that is for another SDK or whose code fails to start.** The owner decided this. It holds for a module that
+  throws, one that is no provider or another one than its manifest says, one that is not ready in time, and a process that ends before it is ready. The plugin is `failed`
+  with a reason, searches are `partial`, and everything else works, also if it was the only plugin. The operator repairs it in the web UI, without safe mode or a restart.
+- The code of a plugin for another SDK is never run. No other version takes the place of one that fails, and nothing is disabled, removed or written: selection and lockfile stay as
+  they are, and the next start tries again.
+- If a manifest for another SDK cannot be read by this server at all, its plugin is `failed` as well, but searches are not `partial`: nobody can tell which ones it would take part in.
+- **In manual and declarative mode both stop the start, as before.** There nobody can act in the running server, and a deployment should notice. The processes that have started
+  already are ended first, and in declarative mode the store is not changed (ADR 024).
+- **This replaces an earlier decision,** which let such a plugin stop the start in managed mode, too, so that the three modes agree and a missing plugin is noticed at once. In
+  practice an upgrade to a server with another SDK then ended in a loop of restarts, and took along the web UI in which the plugin could have been disabled.
+- Check next startup and the checks before a restore and a migration agree with the start: they do not refuse a managed plugin for another SDK. The first names it.
 - Up to four plugins start at once.
 - Safe mode starts no process.
 - Shutdown gives calls the same five seconds, then ends every process. If the server is killed, the kernel does it.
@@ -213,4 +217,5 @@ variables and secrets, to leave safe mode, and for a new version of the server.
 | 022 | That new code runs only after a restart, that a disabled plugin cannot return, and the states                                                                                |
 | 023 | The texts on restarts, `stopped`, and what `restartRequired` means                                                                                                           |
 | 024 | That code could remain loaded after a failed declaration. The order, register and then commit, stays                                                                         |
-| 026 | That a plugin whose code fails always needs safe mode. In a running server it does not; if it keeps the server from starting, it still does                                  |
+| 026 | That a managed plugin which is for another SDK or fails needs safe mode. That stays for wrong files, manifests and configurations                                            |
+| 034 | That a server with an enabled managed plugin for the SDK before does not start                                                                                               |

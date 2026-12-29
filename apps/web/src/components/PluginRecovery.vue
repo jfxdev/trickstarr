@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PluginPreflightDto, ServiceStatusDto } from '@trickstarr/server/contract';
-import { ref, shallowRef } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 import type { ApiError } from '../api/client.js';
 import {
   migratePlugins,
@@ -8,11 +8,12 @@ import {
   preflightPlugins,
   restorePlugins,
 } from '../api/endpoints.js';
+import type { Plugins } from '../api/plugins.js';
 import { asApiError } from '../app/load.js';
 import ErrorNotice from './ErrorNotice.vue';
 import NoticeBox from './NoticeBox.vue';
 
-defineProps<{ status: ServiceStatusDto }>();
+const props = defineProps<{ status: ServiceStatusDto; plugins: Plugins | undefined }>();
 const emit = defineEmits<{ restored: [] }>();
 
 const backup = shallowRef<File>();
@@ -21,6 +22,12 @@ const busy = ref(false);
 const restored = ref(false);
 const versions = shallowRef<PluginPreflightDto>();
 const error = shallowRef<ApiError>();
+
+// What a check said holds only for the plugins that were there.
+watch(
+  () => props.plugins,
+  () => (versions.value = undefined),
+);
 
 function choose(event: Event): void {
   backup.value = (event.target as HTMLInputElement).files?.[0];
@@ -41,15 +48,9 @@ async function perform(work: () => Promise<void>): Promise<void> {
   }
 }
 
-function check(): Promise<void> {
+function check(prepare?: () => Promise<unknown>): Promise<void> {
   return perform(async () => {
-    versions.value = await preflightPlugins();
-  });
-}
-
-function migrate(): Promise<void> {
-  return perform(async () => {
-    await migratePlugins();
+    await prepare?.();
     versions.value = await preflightPlugins();
   });
 }
@@ -73,10 +74,10 @@ async function restore(event: SubmitEvent): Promise<void> {
   <section class="section recovery" aria-labelledby="recovery-heading">
     <h2 id="recovery-heading">Plugin recovery</h2>
     <NoticeBox v-if="status.safeMode" tone="warn" title="Safe mode is on">
-      External providers are inactive. Turn off safe mode and restart to load enabled plugins.
+      No plugin runs. Restart without safe mode to load them.
     </NoticeBox>
     <div class="actions">
-      <button type="button" class="button" :disabled="busy" @click="check">
+      <button type="button" class="button" :disabled="busy" @click="check()">
         Check next startup
       </button>
       <a
@@ -90,14 +91,17 @@ async function restore(event: SubmitEvent): Promise<void> {
     </div>
     <NoticeBox v-if="versions" tone="ok" title="Preflight passed">
       Config schema {{ versions.configVersion }}, lockfile schema {{ versions.lockfileVersion }},
-      backup format {{ versions.backupVersion }}. Plugin code is checked at normal startup.
+      backup {{ versions.backupVersion }}. Plugin code is not checked.
+      <p v-for="{ id, version, sdk } in versions.incompatible" :key="id">
+        {{ id }} {{ version }} needs SDK {{ sdk }} and will not run.
+      </p>
     </NoticeBox>
     <button
       v-if="status.safeMode && versions?.migrationAvailable"
       type="button"
       class="button"
       :disabled="busy"
-      @click="migrate"
+      @click="check(migratePlugins)"
     >
       Migrate lockfile to v2
     </button>
@@ -110,7 +114,7 @@ async function restore(event: SubmitEvent): Promise<void> {
       @submit.prevent="restore"
     >
       <p class="muted">
-        Restoring replaces the installed plugin state. Download a backup first if possible.
+        Restoring replaces the installed plugins. Download a backup first if possible.
       </p>
       <label>
         <span>Backup file</span>
@@ -130,7 +134,7 @@ async function restore(event: SubmitEvent): Promise<void> {
       </button>
     </form>
     <NoticeBox v-if="restored" tone="ok" title="Backup restored">
-      Plugin state was replaced. Run the startup check before leaving safe mode.
+      Check the next startup before leaving safe mode.
     </NoticeBox>
     <ErrorNotice v-if="error" :error="error" title="Plugin recovery failed" />
   </section>

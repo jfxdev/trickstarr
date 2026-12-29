@@ -102,9 +102,7 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
       tone="warn"
       title="Declaration could not be applied"
     >
-      The server is using the last committed plugin set. Check the declaration and server logs ({{
-        data.reconciliationError
-      }}).
+      The last committed plugin set is in use. The log says more ({{ data.reconciliationError }}).
     </NoticeBox>
     <NoticeBox v-if="data?.mode === 'declarative'" title="Declarative mode">
       Edit the plugin declaration and restart the server to apply changes.
@@ -127,8 +125,8 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
     >
       <template v-if="data.mode === 'declarative'">No plugins are declared.</template>
       <template v-else>
-        No plugin is installed. Trickstarr comes without any, and has no catalog. You choose one
-        from npm, a GitHub release or a file.
+        No plugin is installed. Trickstarr has no catalog. Choose one from npm, a GitHub release or
+        a file.
       </template>
     </EmptyState>
     <ul v-if="data.plugins.length > 0" class="list" aria-label="Installed plugins">
@@ -159,7 +157,7 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
     </section>
   </template>
   <p v-else-if="!error" class="muted">Asking the server…</p>
-  <PluginRecovery v-if="status" :status="status" @restored="reload" />
+  <PluginRecovery v-if="status" :status="status" :plugins="data" @restored="reload" />
   <p class="section muted text">
     Installed plugins run as trusted code in processes of their own and are not sandboxed. Install
     only code that you trust, for sources that you may use.

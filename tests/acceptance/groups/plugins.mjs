@@ -258,7 +258,7 @@ export default async function plugins({ world, check, project }) {
 
   let backup;
   await check(
-    'an update that fails on import leaves the old version in service and stops the next start, and safe mode runs nothing',
+    'an update that fails on import leaves the old version in service, does not stop the next start, and safe mode runs nothing',
     async () => {
       await good(install(other));
       await good(admin('POST', '/plugins/other/enable'));
@@ -274,14 +274,20 @@ export default async function plugins({ world, check, project }) {
         [pending.state, pending.failure, pending.activeVersion],
         ['version-pending', 'IMPORT_FAILED', '1.0.0'],
       );
-      // The next start stops on it and starts no other version instead.
+      // The next start goes on without it, and starts no other version instead.
       await world.stop();
-      const { code, output } = await world.startFailing();
-      assert.notEqual(code, 0);
-      assert.match(output, /PROVIDERS_INVALID/);
-      assert.match(output, /other: failed to load/);
+      await world.start();
+      const failed = await stateOf('other');
+      assert.deepEqual(
+        [failed.state, failed.failure, failed.activeVersion],
+        ['failed', 'IMPORT_FAILED', null],
+      );
+      assert.equal((await world.request('/readyz')).status, 200);
+      const { json: found } = await search('paper without a plugin');
+      assert.equal(found.partial, true);
 
       world.configure(safe);
+      await world.stop();
       const from = mark();
       const startupMs = await world.start();
       assert.equal(ran(from), 0, 'safe mode ran the code of a plugin');
