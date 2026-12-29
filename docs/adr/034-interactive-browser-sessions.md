@@ -62,12 +62,12 @@ Add the opt-in `browser-session` transport and optional `ScopedScraper.interact`
     proxy counts decoded bytes authoritatively before browser events report them. A source that
     compresses regardless therefore cannot be used with sessions. Its refusals still count as such.
   - Every context is destroyed in `finally` on completion, error, timeout, cancellation, or shutdown.
-- **Fail-fast refusals and cooldown.** `401`, `403`, `429`, `451` or a challenge from a declared host
-  ends the session, also during a wait, and the source cools down. This holds for documents, frames
-  and every subrequest, including those of workers, and is stricter than a render, which is judged by
-  its document alone. The egress proxy judges what is not a document, because interception does not
-  report all of it. A `5xx` ends the session if it answers for a document. A frame or subrequest that
-  merely fails does not.
+- **Fail-fast refusals and cooldown.** `401`, `403`, `429`, `451` or a challenge from a declared
+  host ends the session, also during a wait, and the source cools down. This holds for documents,
+  frames and every subrequest, including those of workers, and is stricter than a render, which is
+  judged by its document alone. The egress proxy judges what is not a document, because interception
+  does not report all of it. A challenge is also found in HTML with a status of success. A `5xx`
+  ends the session if it answers for a document. A frame or subrequest that merely fails does not.
 - **No privileged surface or sensitive logs.** No page handle, JavaScript evaluation, cookie jar,
   or session handle is exposed to providers. Debug logs record only declared host, step number,
   HTTP status, phase enum, and aggregate block/denial counts.

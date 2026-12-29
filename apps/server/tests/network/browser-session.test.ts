@@ -577,6 +577,13 @@ it.each([
     'blocked',
   ],
   [
+    'a request with a challenge and status 200',
+    '<script>fetch("/part");</script>',
+    reply(200, CHALLENGE),
+    'CHALLENGE_REQUIRED',
+    'blocked',
+  ],
+  [
     'a frame with a challenge and status 200',
     '<iframe src="/part"></iframe>',
     reply(200, CHALLENGE),

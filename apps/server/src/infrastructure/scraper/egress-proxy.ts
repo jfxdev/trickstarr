@@ -112,6 +112,14 @@ const FRAMES: ReadonlySet<string> = new Set(['iframe', 'frame', 'embed', 'object
 // How long to wait for the body of a refusal, which may show that it is a challenge.
 const REFUSAL_WAIT_MS = 2000;
 
+/** Whether an answer that is no refusal may hold a page all the same, whatever asked for it. */
+function mayBeChallenge(request: IncomingMessage, { headers }: IncomingMessage): boolean {
+  return (
+    FRAMES.has(String(request.headers['sec-fetch-dest'])) ||
+    /html/i.test(headers['content-type'] ?? '')
+  );
+}
+
 /** Keeps the start of a body that somebody else reads. */
 function collect(message: IncomingMessage): () => string {
   const chunks: Buffer[] = [];
@@ -307,7 +315,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
         await judging;
         return;
       }
-      if (session !== undefined && FRAMES.has(String(request.headers['sec-fetch-dest']))) {
+      if (session !== undefined && !isDocument(request) && mayBeChallenge(request, upstream)) {
         // A challenge may come with a status of success.
         const text = collect(upstream);
         upstream.once('end', () => {
