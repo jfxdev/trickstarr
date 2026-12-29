@@ -124,8 +124,8 @@ pipeline that publishes to Forgejo.
 
 `sdk` in the manifest is the range you have tested, with an upper bound. While the SDK is `0.x`, each
 minor version may break providers, so use `^0.3.0` rather than a wider range. The server refuses an
-incompatible plugin before running it, and does not start with an enabled one. Release a version for a new SDK early, because
-operators need it [before they can upgrade](runbook.md#when-the-sdk-changes). See [ADR 008](adr/008-compatibility.md).
+incompatible plugin before running it. With an enabled one it starts without it in managed mode, and not at all in the others. Release a version for a new SDK early, because
+operators need it [when they upgrade](runbook.md#when-the-sdk-changes). See [ADR 008](adr/008-compatibility.md).
 
 ## Install a plugin
 
@@ -180,7 +180,8 @@ A listed plugin that cannot be verified stops the server, even if it is disabled
 | `ID_MISMATCH`        | The manifest declares another ID                                        |
 
 These are reported as `PLUGINS_INVALID`. `PROVIDERS_INVALID` means that the files are genuine but the
-manifest, SDK range, configuration or the module itself is not acceptable: it throws, ends its process, is no provider or is not ready within ten seconds.
+manifest, SDK range, configuration or the module itself is not acceptable: it throws, ends its process, is no provider or is not ready within ten seconds. In managed
+mode, another SDK range or a failing module [only stops the plugin](plugin-management.md#when-a-plugin-does-not-run).
 
 ## Deprecate
 

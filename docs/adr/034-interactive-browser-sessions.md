@@ -111,6 +111,6 @@ declare `"sdk": "^0.3.0"`.
   explicitly and test offline with `@trickstarr/provider-testing`.
 - Operators can see `browser-session` in a provider's declared `capabilities.transports`.
 - Existing `^0.2.0` providers must declare `"sdk": "^0.3.0"` to load on this server version. A
-  server with an enabled one does not start (`PROVIDERS_INVALID`), rather than leave it out. The
-  runbook has the [order of an upgrade](../runbook.md#when-the-sdk-changes).
+  server with an enabled one does not start (`PROVIDERS_INVALID`), rather than leave it out. Since
+  [ADR 035](035-plugin-processes.md#start-and-shutdown), a managed one is left out and shown as `failed`. The runbook has the [order of an upgrade](../runbook.md#when-the-sdk-changes).
 - `render` and `fetch` behave as before.

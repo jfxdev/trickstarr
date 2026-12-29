@@ -78,7 +78,7 @@ not be started.
 | **Disabled**              | It does not run                                                                      |
 
 - If a plugin does not run, its details [say why](plugin-management.md#when-a-plugin-does-not-run), and **Try again** starts it once more.
-  Repair it, roll back or disable it before you restart Trickstarr, which does not start while an enabled plugin fails.
+  This is also where you find a plugin that Trickstarr had to start without, because it is for another SDK or failed.
 - **Restart required** only appears in safe mode, and in declarative mode after a plugin has failed. Trickstarr cannot restart itself, so there is
   no button for it.
 - Rolling back goes to the previous version only, once.

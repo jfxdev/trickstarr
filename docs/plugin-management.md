@@ -138,8 +138,8 @@ The status names a `state` for each plugin:
 - **Running searches keep the providers they began with.** After an update they may use the old version for five more seconds. After disabling, they
   report `PROVIDER_STOPPED` for the plugin and are `partial`. New searches do not know it any more.
 - **A command that succeeds can end in `failed` or `version-pending`.** What you asked for is stored, but the plugin did not start. Nothing is
-  rolled back for you, and a version that ran before goes on. **But the next start of the server
-  tries what you asked for, and stops if that still fails.** [What to do](#when-a-plugin-does-not-run) depends on the reason.
+  rolled back for you, and a version that ran before goes on. The next start of the server
+  tries what you asked for again. [What to do](#when-a-plugin-does-not-run) depends on the reason.
 - **If you distrust a plugin, disabling it is not enough.** Its process ends, but it had the rights of the server and may have left something
   behind. See [what to do if a secret has leaked](runbook.md#a-secret-has-leaked).
 
@@ -160,23 +160,25 @@ you have edited a file.
 A process that ends by itself is started again after 1, 2, 4, 8 and 16 seconds. The sixth failure within ten minutes ends that, and the state
 is `failed`. Other plugins go on.
 
-| `failure`            | Meaning, and what to do                                                                                                     |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `FILES_INVALID`      | Files are missing or were changed. Find out why, then install the version again                                             |
-| `CONFIG_INVALID`     | The configuration that was read at the start does not fit. Correct the file and restart                                     |
-| `PROCESS_FAILED`     | The system could not start a process. Look at `pids_limit`, memory and the log                                              |
-| `IMPORT_FAILED`      | The code threw or ended while it was loaded. Tell its author, or use another version                                        |
-| `START_TIMEOUT`      | Not ready within ten seconds. Enable it again if the machine was busy; otherwise tell its author                            |
-| `PLUGIN_INVALID`     | It is no provider, or declares something else than its manifest file. Tell its author                                       |
-| `CRASHED`            | It ended by itself too often: an exception that nobody caught, or `process.exit()`                                          |
-| `OUT_OF_MEMORY`      | It needed more than 128 MB of heap or 384 MiB in all, or the kernel ended it. If all plugins do, the container is too small |
-| `UNRESPONSIVE`       | It did not answer for ten seconds, as in an endless loop                                                                    |
-| `PROTOCOL_VIOLATION` | It sent something that is not allowed, or too much                                                                          |
+| `failure`            | Meaning, and what to do                                                                                                                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SDK_INCOMPATIBLE`   | It is for another SDK than this server has, as after an upgrade, so its code is not run. Install and select a version that fits, or disable it. See [the order of an upgrade](runbook.md#when-the-sdk-changes) |
+| `FILES_INVALID`      | Files are missing or were changed. Find out why, then install the version again                                                                                                                                |
+| `CONFIG_INVALID`     | The configuration that was read at the start does not fit. Correct the file and restart                                                                                                                        |
+| `PROCESS_FAILED`     | The system could not start a process. Look at `pids_limit`, memory and the log                                                                                                                                 |
+| `IMPORT_FAILED`      | The code threw or ended while it was loaded. Tell its author, or use another version                                                                                                                           |
+| `START_TIMEOUT`      | Not ready within ten seconds. Enable it again if the machine was busy; otherwise tell its author                                                                                                               |
+| `PLUGIN_INVALID`     | It is no provider, or declares something else than its manifest file. Tell its author                                                                                                                          |
+| `CRASHED`            | It ended by itself too often: an exception that nobody caught, or `process.exit()`                                                                                                                             |
+| `OUT_OF_MEMORY`      | It needed more than 128 MB of heap or 384 MiB in all, or the kernel ended it. If all plugins do, the container is too small                                                                                    |
+| `UNRESPONSIVE`       | It did not answer for ten seconds, as in an endless loop                                                                                                                                                       |
+| `PROTOCOL_VIOLATION` | It sent something that is not allowed, or too much                                                                                                                                                             |
 
 `enable` tries again. `update`, `rollback` and `disable` lead out of it, too.
 
-**Do that before you restart the server, or upgrade it.** An enabled plugin whose code fails keeps Trickstarr from starting, in every mode, also if an
-older version has served until then. No other version is started in its place. If it has happened, use [safe mode](#safe-mode).
+**In managed mode, such a plugin does not keep Trickstarr from starting.** This holds for a plugin that is for another SDK and for one whose code fails. The others
+work, searches are `partial`, and you can update, roll back, disable or remove it as usual. Nothing of that happens by itself: it stays
+enabled, no other version is started in its place, and the next start tries again. In manual and declarative mode it does stop the start.
 
 ### Update
 
@@ -350,9 +352,8 @@ header `X-Trickstarr-CSRF: 1`. `requestId` finds the request in the log, where e
 `administrative operation`.
 
 At startup the loader checks enabled plugins again and reports `PLUGINS_INVALID` or `PROVIDERS_INVALID`, as in
-[manual mode](external-providers.md#when-startup-fails). The server ends, and so do the plugins
-that have started. `PROVIDERS_INVALID` is also the code for a plugin that is as approved but whose code fails: `issues` names it, the store stays as it is, and
-[safe mode](#safe-mode) leads out.
+[manual mode](external-providers.md#when-startup-fails). The server ends then, and [safe mode](#safe-mode) leads
+out. In managed mode, a plugin for another SDK and one whose code fails are no such errors: they are [`failed`](#when-a-plugin-does-not-run).
 
 ## Recover
 
@@ -369,12 +370,13 @@ provider discovery, acquisition, reconciliation or import occurs during startup.
 the same exclusive store lock as a normal server. With the example Compose deployment, set the flag in
 `docker/.env` and recreate the stopped service with `docker compose up -d`.
 
-If a managed plugin stops startup, because its files, manifest or configuration are wrong or its code fails, disable it or roll back from the Plugins page. For declarative
+If a managed plugin stops startup, because its files, manifest or configuration are wrong, disable it or roll back from the Plugins page. For declarative
 plugins, revert the mounted declaration before restarting.
 Use **Check next startup** to verify pinned files, manifests, SDK compatibility and provider
 configuration before restarting. In declarative mode preflight needs committed artifacts matching
 the mounted declaration. It does not fetch new bundles. The check runs without importing plugin code, so a bundle that
-throws during import can still fail at the next normal start. When ready, stop the server, remove
+throws during import can still fail at the next normal start. In managed mode it passes with a plugin for another SDK, and
+names it, because Trickstarr starts without it. When ready, stop the server, remove
 `TRICKSTARR_SAFE_MODE` and start again. Manual mode still uses the mounted configuration and plugin
 directory. Change those files outside Trickstarr if a manual plugin prevents normal startup.
 

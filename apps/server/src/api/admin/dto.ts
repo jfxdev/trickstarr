@@ -311,8 +311,8 @@ const pluginSchema = named(
       .enum(PLUGIN_FAILURE_CODES)
       .nullable()
       .describe(
-        'Why the desired version does not run. `null` if it does, or if it is still being started. **If it still fails when ' +
-          'the service is started the next time, the service does not start.** Repair, roll back or disable it before.',
+        'Why the desired version does not run. `null` if it does, or if it is still being started. The service ' +
+          'also starts without a plugin that fails, unless the mode is `declarative`.',
       ),
     enabled: z.boolean().describe('Whether `desiredVersion` is to run.'),
     desiredVersion: z.string(),
@@ -389,5 +389,11 @@ export const pluginPreflightSchema = z.strictObject({
   lockfileVersion: z.int(),
   migrationAvailable: z.boolean(),
   backupVersion: z.int(),
+  incompatible: z
+    .array(z.strictObject({ id: z.string(), version: z.string(), sdk: z.string() }))
+    .readonly()
+    .describe(
+      'Enabled plugins for another SDK. The service starts without them. Empty in the other modes, which refuse.',
+    ),
 });
 export type PluginPreflightDto = z.output<typeof pluginPreflightSchema>;

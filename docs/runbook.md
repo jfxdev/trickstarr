@@ -14,25 +14,25 @@ translates metrics into causes. Every JSON error has a `requestId`, which is in 
 
 The last line of the log has the reason in `code` and `issues`.
 
-| Code or sign                           | What to do                                                                       |
-| -------------------------------------- | -------------------------------------------------------------------------------- |
-| `CONFIG_INVALID`                       | `issues` names each setting. Nothing is ignored, so correct the file or variable |
-| `PLUGINS_INVALID`, `PROVIDERS_INVALID` | [Start in safe mode](#a-plugin-keeps-it-from-starting)                           |
-| `PROVIDERS_INVALID`, `requires SDK`    | The plugin is for another SDK: [update it](#when-the-sdk-changes)                |
-| `STORE_BUSY`                           | Another container uses the volume. Stop that one                                 |
-| `STORE_UNSUPPORTED`                    | `/data` must be on a local Linux file system                                     |
-| `the browser could not be started`     | It runs, but without Chromium: [Sandbox](container.md#sandbox)                   |
+| Code or sign                           | What to do                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------- |
+| `CONFIG_INVALID`                       | `issues` names each setting. Nothing is ignored, so correct the file or variable   |
+| `PLUGINS_INVALID`, `PROVIDERS_INVALID` | [Start in safe mode](#a-plugin-keeps-it-from-starting)                             |
+| `PROVIDERS_INVALID`, `requires SDK`    | A manual or declared plugin is for another SDK: [update it](#when-the-sdk-changes) |
+| `STORE_BUSY`                           | Another container uses the volume. Stop that one                                   |
+| `STORE_UNSUPPORTED`                    | `/data` must be on a local Linux file system                                       |
+| `the browser could not be started`     | It runs, but without Chromium: [Sandbox](container.md#sandbox)                     |
 
 ## A plugin does not run
 
 Sign: the state `failed` under _Plugins_, or `trickstarr_plugin_process_up` is 0. Searches are `partial`, and other plugins go on.
-[The reason](plugin-management.md#when-a-plugin-does-not-run) is next to it. Try again, go back to the former version or disable it. No restart is needed.
+[The reason](plugin-management.md#when-a-plugin-does-not-run) is next to it. Try again, install another version, go back to the former one or disable it. No restart is needed.
 
-**Do that before the next restart,** also if a former version still serves. Trickstarr does not start while the chosen version of an enabled plugin fails.
+In managed mode, Trickstarr also starts without a plugin that is for another SDK or whose code fails. The log names it with `plugin could not be started`.
 
 ## A plugin keeps it from starting
 
-Wrong files, manifests or settings do that, and code that fails while it is started. `issues` in the log names the plugin.
+Wrong files, manifests or settings do that. In manual and declarative mode it is also a plugin for another SDK, or whose code fails. `issues` in the log names the plugin.
 
 1. Set `TRICKSTARR_SAFE_MODE=true` and run `dc up -d --wait`. No plugin is loaded.
 2. In the web UI under _Plugins_, disable the plugin or go back to its former version. In declarative mode, correct the declaration
@@ -100,23 +100,24 @@ take half a second longer: restart it, or take it out as [described](container.m
 ### When the SDK changes
 
 The notes of a release name its SDK. If the [matrix](adr/008-compatibility.md#compatibility-matrix) has another row for it, as for 0.3
-after 0.2, **get a new version of every plugin before you upgrade the server.** Nothing is adapted or left out: with one enabled
-plugin for another SDK, the server does not start. It ends with `PROVIDERS_INVALID`, and `issues` names each such plugin and the SDK
-that it requires. No plugin has run then, and nothing was changed.
+after 0.2, **get a new version of every plugin before you upgrade the server.** Nothing is adapted, and a plugin for another SDK never runs:
+
+- **In managed mode** the server starts without it. It is `failed` with `SDK_INCOMPATIBLE`, and searches are `partial`.
+- **In declarative and manual mode** the server does not start. It ends with `PROVIDERS_INVALID`, and `issues` names each such plugin and the
+  SDK that it requires. No plugin has run then, and nothing was changed.
 
 The former server refuses a plugin that is only for the new SDK, just as the new server refuses the old one. So:
 
-- **Managed mode:** in step 4, while the new version is in safe mode, install the new version of each plugin, select it with _Update_, and
-  disable what has none. _Check next startup_ must pass before you leave safe mode. Only a plugin whose range has both
-  SDKs can be updated before.
+- **Managed mode:** after the upgrade, install the new version of each plugin under _Plugins_, select it with _Update_, and disable what has
+  none. If no search should be `partial` meanwhile, do it in step 4, in safe mode: _Check next startup_ names what is left. Only a plugin
+  whose range has both SDKs can be updated before.
 - **Declarative mode:** put the new pins into the declaration and start the new image with it, in one step and without safe mode. _Check next
   startup_ cannot say anything about archives that are not installed yet. Take out a plugin without a new version:
   `enabled: false` is not enough to have the declaration accepted.
 - **Manual mode:** keep the former plugin files, because no backup has them and you need them to go back. Then replace files and allowlist
   entries together with the image. Every plugin in the allowlist is checked, also a disabled one.
 
-If you have upgraded already and the server does not start, use [safe mode](#a-plugin-keeps-it-from-starting) for the same steps, or go
-back.
+If you have upgraded already and the server does not start, correct the declaration or the files, or go back.
 
 **The configuration** has `version: 1`. If a later server wants another one, it refuses to start and says so, before it has changed
 anything.
@@ -128,7 +129,7 @@ anything.
 2. If you migrated the lockfile since, the former version may refuse it. So restore the backup from before the upgrade, with
    the newer version in safe mode.
 3. Start the former image, `TRICKSTARR_IMAGE=trickstarr:before-upgrade`, in safe mode. If you updated plugins for another SDK, roll
-   them back here or restore the backup here: the newer version refuses the old ones. _Check next startup_ must pass.
+   them back here or restore the backup here: the newer version refuses the old ones. _Check next startup_ must pass and name no plugin.
 4. Leave safe mode, and run a test search. IDs, links and cursors of the newer version may be answered with an error. Search again.
 
 **A plugin alone:** in managed mode, _Roll back_, without a restart. In declarative mode, put its former version back into the declaration, and in

@@ -73,7 +73,7 @@ async function restore(event: SubmitEvent): Promise<void> {
   <section class="section recovery" aria-labelledby="recovery-heading">
     <h2 id="recovery-heading">Plugin recovery</h2>
     <NoticeBox v-if="status.safeMode" tone="warn" title="Safe mode is on">
-      External providers are inactive. Turn off safe mode and restart to load enabled plugins.
+      External providers are inactive. Restart without safe mode to load plugins.
     </NoticeBox>
     <div class="actions">
       <button type="button" class="button" :disabled="busy" @click="check">
@@ -90,7 +90,10 @@ async function restore(event: SubmitEvent): Promise<void> {
     </div>
     <NoticeBox v-if="versions" tone="ok" title="Preflight passed">
       Config schema {{ versions.configVersion }}, lockfile schema {{ versions.lockfileVersion }},
-      backup format {{ versions.backupVersion }}. Plugin code is checked at normal startup.
+      backup format {{ versions.backupVersion }}. Plugin code is not checked.
+      <p v-for="{ id, version, sdk } in versions.incompatible" :key="id">
+        {{ id }} {{ version }} needs SDK {{ sdk }} and will not run.
+      </p>
     </NoticeBox>
     <button
       v-if="status.safeMode && versions?.migrationAvailable"
@@ -130,7 +133,7 @@ async function restore(event: SubmitEvent): Promise<void> {
       </button>
     </form>
     <NoticeBox v-if="restored" tone="ok" title="Backup restored">
-      Plugin state was replaced. Run the startup check before leaving safe mode.
+      Check the next startup before leaving safe mode.
     </NoticeBox>
     <ErrorNotice v-if="error" :error="error" title="Plugin recovery failed" />
   </section>

@@ -6,7 +6,11 @@ import type { PluginManager } from './application/plugins/plugin-manager.js';
 import type { PluginRunner } from './application/plugins/plugin-runner.js';
 import { reconcilePlugins } from './application/plugins/reconcile-plugins.js';
 import { findVersion, NO_PLUGINS, sameContent } from './application/plugins/state.js';
-import { preflightProviders, type ProviderSettings } from './application/provider-registry.js';
+import {
+  preflightProviders,
+  type IncompatibleProvider,
+  type ProviderSettings,
+} from './application/provider-registry.js';
 import { AppError } from './domain/errors.js';
 import {
   PluginManagementError,
@@ -104,23 +108,26 @@ function refuse(error: unknown, id?: string): never {
 function assertRunnable(
   descriptions: Parameters<typeof preflightProviders>[0],
   providers: Settings['providers'],
-  id?: string,
-): void {
+  { id, tolerateFailures = false }: { readonly id?: string; readonly tolerateFailures?: boolean },
+): readonly IncompatibleProvider[] {
   try {
-    preflightProviders(descriptions, { settings: providers, validator: ajvConfigValidator });
+    return preflightProviders(descriptions, {
+      ...{ settings: providers, validator: ajvConfigValidator, tolerateFailures },
+    });
   } catch (error) {
-    refuse(error, id);
+    return refuse(error, id);
   }
 }
 
 function preflightFor(settings: Settings): PluginPreflight {
   return async (source, state) => {
     assertDeclaration(settings, state);
-    assertRunnable(
+    return assertRunnable(
       await describePlugins(source).catch((error: unknown) => refuse(error)),
       settings.pluginStore.mode === 'manual'
         ? settings.providers
         : enabledSettings(source, settings),
+      { tolerateFailures: settings.pluginStore.mode === 'managed' },
     );
   };
 }
@@ -156,8 +163,14 @@ export async function preparePlugins<Registration extends Closable>(
       maintenance: {
         ...maintenance,
         preflight: async () => {
-          await preflight(settings.plugins, NO_PLUGINS);
-          return { lockfileVersion: LEGACY_LOCKFILE_VERSION, migrationAvailable: false };
+          const incompatible = await preflight(settings.plugins, NO_PLUGINS);
+          return {
+            ...{
+              lockfileVersion: LEGACY_LOCKFILE_VERSION,
+              migrationAvailable: false,
+              incompatible,
+            },
+          };
         },
       },
       source: safeMode ? NO_SOURCE : settings.plugins,
@@ -202,7 +215,7 @@ export async function preparePlugins<Registration extends Closable>(
     const descriptions = await describePlugins(source).catch((error: unknown) =>
       refuse(error, plugin.id),
     );
-    assertRunnable(descriptions, providers, plugin.id);
+    assertRunnable(descriptions, providers, { id: plugin.id });
   };
   const manager = (runner: PluginRunner | undefined) =>
     createPluginManager({

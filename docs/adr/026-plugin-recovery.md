@@ -1,7 +1,7 @@
 # ADR 026: Plugin safe mode and verified recovery
 
-Status: accepted (issue #19). Since [ADR 035](035-plugin-processes.md), a plugin that fails while the server runs needs no safe mode. One that
-keeps the server from starting does, also if only its code fails
+Status: accepted (issue #19). Since [ADR 035](035-plugin-processes.md), a managed plugin that is for another SDK or whose code
+fails needs no safe mode, because the server starts without it. Check next startup, restore and migration accept the former and do not run the latter
 
 ## Decision
 

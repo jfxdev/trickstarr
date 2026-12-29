@@ -4,8 +4,8 @@ Status: accepted (issue #14). Builds on the plugin store (ADR 016) and on provid
 storage, lock or scheduler of its own.
 
 **Superseded in part by [ADR 035](035-plugin-processes.md):** changes take effect without a restart, a disabled plugin can return, there are other
-states (`failed` instead of `stopped`), and a change that fails leaves the running server as it was. Still valid: an enabled plugin that does not start
-stops the start of the server, desired state is stored and active state derived, a rollback goes one step back and only on request, and the rules for approval, references and cursors.
+states (`failed` instead of `stopped`), and a change that fails leaves the running server as it was. In managed mode, a plugin that
+does not start does not stop the start of the server either. Still valid: desired state is stored and active state derived, a rollback goes one step back and only on request, and the rules for approval, references and cursors.
 
 ## Context
 
