@@ -113,7 +113,7 @@ describe('in-process execution', () => {
                     reject(new ProviderError('CANCELLED', 'x'));
                   });
                 });
-          return { fetch: request, render: request };
+          return { fetch: request, render: request, interact: request };
         },
       };
       const provider = defineProvider({
@@ -123,10 +123,16 @@ describe('in-process execution', () => {
           const first = scraper.fetch({ host, path: '/first' });
           const second = scraper.fetch({ host, path: '/second' });
           const third = scraper.render({ host, path: '/third' });
+          const fourth = scraper.interact?.({
+            host,
+            path: '/fourth',
+            steps: [{ click: '#next', destination: { host } }],
+          });
           // Fails here, so nobody ever waits for the others.
           await first;
           await second;
           await third;
+          await fourth;
           return { items: [] };
         },
       });
@@ -134,7 +140,7 @@ describe('in-process execution', () => {
       expect(await executor.search(provider.manifest, query, options())).toMatchObject({
         error: { code: 'UNAVAILABLE' },
       });
-      expect(torn).toEqual(['/second', '/third']);
+      expect(torn).toEqual(['/second', '/third', '/fourth']);
       // Node reports unhandled rejections once the microtasks are done.
       await new Promise((resolve) => setImmediate(resolve));
       expect(unhandled).not.toHaveBeenCalled();

@@ -42,6 +42,7 @@ export function noticeRefusals(scrapers: ScraperFactory, refusals: RefusalLog): 
   return {
     create: (manifest, call) => {
       const scraper = scrapers.create(manifest, call);
+      const interact = scraper.interact?.bind(scraper);
       const watched = async <T>(request: () => Promise<T>): Promise<T> => {
         try {
           return await request();
@@ -53,6 +54,9 @@ export function noticeRefusals(scrapers: ScraperFactory, refusals: RefusalLog): 
       return Object.freeze({
         fetch: (request) => watched(() => scraper.fetch(request)),
         render: (request) => watched(() => scraper.render(request)),
+        ...(interact === undefined
+          ? {}
+          : { interact: (request) => watched(() => interact(request)) }),
       } satisfies ReturnType<ScraperFactory['create']>);
     },
   };

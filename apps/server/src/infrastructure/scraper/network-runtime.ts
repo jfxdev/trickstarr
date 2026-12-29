@@ -1,5 +1,6 @@
 import {
   assertActive,
+  interactiveRequestSchema,
   ProviderError,
   renderRequestSchema,
   scraperRequestSchema,
@@ -141,6 +142,16 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
       assertActive({ ...call, clock });
     };
 
+    const browserCall = {
+      ...base,
+      kind: 'browser',
+      // A page may do anything between two reads, so a browser call is never repeated.
+      idempotent: false,
+    } as const;
+    const onBlocked = ({ ads, denied }: { ads: number; denied: number }) => {
+      logger.debug('page requests blocked', { providerId, ads, denied });
+    };
+
     return Object.freeze({
       fetch: (input) =>
         reporting(providerId, () => {
@@ -158,13 +169,27 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
         reporting(providerId, () => {
           active();
           const request = accept(renderRequestSchema, input, manifest, 'browser');
-          // A page may do anything between two reads, so a render is never repeated.
-          return governor.run({ ...base, kind: 'browser', idempotent: false }, (attempt) =>
-            render(request, {
+          return governor.run(browserCall, (attempt) =>
+            render.render(request, { ...attempt, allowedHosts, onBlocked }),
+          );
+        }),
+      interact: (input) =>
+        reporting(providerId, () => {
+          active();
+          const request = accept(interactiveRequestSchema, input, manifest, 'browser-session');
+          if (request.steps.some(({ destination }) => !allowedHosts.includes(destination.host))) {
+            throw new PolicyViolation('A session destination is not a declared host');
+          }
+          return governor.run(browserCall, (attempt) =>
+            render.interact(request, {
               ...attempt,
               allowedHosts,
-              onBlocked: ({ ads, denied }) => {
-                logger.debug('page requests blocked', { providerId, ads, denied });
+              onBlocked,
+              onDocument: (step, host, status) => {
+                logger.debug('browser session document', { providerId, step, host, status });
+              },
+              onStepFailure: (step, phase) => {
+                logger.debug('browser session stopped', { providerId, step, phase });
               },
             }),
           );
