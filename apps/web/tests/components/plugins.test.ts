@@ -491,6 +491,124 @@ describe('installing', () => {
     },
   );
 
+  describe('from a private registry', () => {
+    const versions = (more: object = {}) => ({
+      registry: 'forge',
+      package: '@scope/one',
+      versions: [
+        { version: '2.0.0', prerelease: false, installable: false, installed: false },
+        { version: '1.1.0', prerelease: false, installable: true, installed: false },
+        { version: '1.0.0', prerelease: false, installable: true, installed: true },
+      ],
+      truncated: false,
+      ...more,
+    });
+    const VERSIONS = 'POST plugin-versions';
+    const finders = (page: Page) =>
+      page.all('dialog button').filter((button) => button.textContent.trim() === 'Find versions');
+    const list = (page: Page) => page.all('dialog select')[1] as HTMLSelectElement | undefined;
+    const typed = (page: Page) =>
+      page.all('dialog input[type="text"]').map((field) => (field as HTMLInputElement).value)[1];
+    const open = async (): Promise<Page> => {
+      server.routes['GET status'] = status({ pluginMode: 'managed', pluginRegistries: [FORGE] });
+      const page = await start();
+      await choose(page, 'forge');
+      return page;
+    };
+
+    it('lists versions on request only, and fills in the chosen one', async () => {
+      const page = await open();
+      expect(dialogButton(page, 'Find versions').disabled).toBe(true);
+      await page.fill('Package', ' @scope/one ');
+      expect(server.to(VERSIONS)).toHaveLength(0);
+      server.routes[VERSIONS] = versions();
+      dialogButton(page, 'Find versions').focus();
+      await inDialog(page, 'Find versions');
+      expect(server.to(VERSIONS).map(({ body }) => body)).toEqual([
+        { source: { type: 'npm', registry: 'forge', package: '@scope/one' } },
+      ]);
+      // Nothing is chosen for anybody.
+      expect(typed(page)).toBe('');
+      const select = list(page);
+      expect(document.activeElement).toBe(select);
+      expect(
+        [...(select?.options ?? [])].map(({ text, disabled }) => [text.trim(), disabled]),
+      ).toEqual([
+        ['2.0.0, no SHA-512 digest', true],
+        ['1.1.0', false],
+        ['1.0.0, installed', false],
+      ]);
+      if (select) select.value = '1.1.0';
+      select?.dispatchEvent(new Event('change'));
+      await settle();
+      expect(typed(page)).toBe('1.1.0');
+      server.routes['POST plugin-previews'] = preview();
+      await page.submit();
+      expect(server.to('POST plugin-previews')[0]?.body).toEqual({
+        source: { type: 'npm', registry: 'forge', package: '@scope/one', version: '1.1.0' },
+      });
+    });
+
+    it('lists nothing for the public registry or an unclear one', async () => {
+      const page = await open();
+      expect(finders(page)).toHaveLength(1);
+      await choose(page, '');
+      expect(finders(page)).toHaveLength(0);
+      await closeAll();
+      server.routes['GET status'] = status({
+        pluginMode: 'managed',
+        pluginRegistries: [FORGE, { ...FORGE, id: 'second' }],
+      });
+      server.routes['GET plugins'] = fromForge();
+      await refreshSession();
+      const other = await openApp('/plugins');
+      await openPlugin(other, 'one');
+      await other.click('Get another version');
+      expect(finders(other)).toHaveLength(0);
+      await choose(other, 'second');
+      server.routes[VERSIONS] = versions({ registry: 'second' });
+      await inDialog(other, 'Find versions');
+      expect(server.to(VERSIONS)[0]?.body).toEqual({
+        source: { type: 'npm', registry: 'second', package: '@scope/one' },
+      });
+    });
+
+    it('still takes a version by hand if listing fails', async () => {
+      const page = await open();
+      await page.fill('Package', '@scope/one');
+      server.routes[VERSIONS] = () => json(problem('SOURCE_REFUSED', 'refused'), 502);
+      await inDialog(page, 'Find versions');
+      expect(page.one('dialog').textContent).toContain('The source refused the request');
+      expect(list(page)).toBeUndefined();
+      server.routes['POST plugin-previews'] = preview();
+      await page.fill('Exact version', '1.0.0');
+      await page.submit();
+      expect(server.to('POST plugin-previews')).toHaveLength(1);
+    });
+
+    it('forgets the list when it is about another package, and drops an answer that is late', async () => {
+      const page = await open();
+      await page.fill('Package', '@scope/one');
+      server.routes[VERSIONS] = versions({ truncated: true });
+      await inDialog(page, 'Find versions');
+      expect(page.text()).toContain('Versions found: 3, the newest');
+      await page.fill('Package', '@scope/two');
+      expect(list(page)).toBeUndefined();
+
+      server.routes[VERSIONS] = () => pending().promise;
+      await inDialog(page, 'Find versions');
+      expect(dialogButton(page, 'Preview').disabled).toBe(true);
+      await inDialog(page, 'Finding…');
+      expect(server.to(VERSIONS)).toHaveLength(2);
+      await page.fill('Package', '@scope/three');
+      expect(server.to(VERSIONS)[1]?.init.signal?.aborted).toBe(true);
+      expect(dialogButton(page, 'Preview').disabled).toBe(false);
+      await inDialog(page, 'Find versions');
+      await inDialog(page, 'Stop');
+      expect(server.to(VERSIONS)[2]?.init.signal?.aborted).toBe(true);
+    });
+  });
+
   it('names what is missing, and asks for a file of a release', async () => {
     const page = await start();
     await page.submit();
