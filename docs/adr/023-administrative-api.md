@@ -33,6 +33,7 @@ and what one door refuses for its content, the other refuses, too. Each route ca
 | Request                                 | Does                                                                  |
 | --------------------------------------- | --------------------------------------------------------------------- |
 | `GET /plugins`, `GET /plugins/:id`      | Versions, origin, digests, desired and active state                   |
+| `POST /plugin-versions`                 | Lists the versions of a package in a private registry (ADR 033)       |
 | `POST /plugin-previews`                 | Fetches and checks a package from a registry or GitHub, keeps nothing |
 | `POST /plugin-previews/upload`          | The same for a `.tgz` in the body                                     |
 | `POST /plugin-installations`            | Fetches it again and stores it, if it is the approved one             |

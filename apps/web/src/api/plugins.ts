@@ -8,6 +8,8 @@ import type {
   PluginRollbackRequestDto,
   PluginsResponseDto,
   PluginUpdateRequestDto,
+  PluginVersionsDto,
+  PluginVersionsRequestDto,
   ServiceStatusDto,
   UploadInstallationQueryDto,
   UploadPreviewQueryDto,
@@ -23,6 +25,7 @@ export type Version = Plugin['versions'][number];
 export type Source = Version['source'];
 export type Registry = ServiceStatusDto['pluginRegistries'][number];
 export type Preview = PluginPreviewDto;
+export type VersionList = PluginVersionsDto;
 export type Manifest = Preview['plugin'];
 
 /** What to get. A file stays a file, so nothing of it is read into the page. */
@@ -35,6 +38,17 @@ const upload = (
   const text = new URLSearchParams({ ...query }).toString();
   return `${path}/upload${text === '' ? '' : `?${text}`}`;
 };
+
+/** Asks one private registry, and only when somebody wants to know. */
+export const findVersions = (
+  source: PluginVersionsRequestDto['source'],
+  signal: AbortSignal,
+): Promise<VersionList> =>
+  request('plugin-versions', {
+    method: 'POST',
+    body: { source } satisfies PluginVersionsRequestDto,
+    signal,
+  });
 
 /** The server gets and checks the archive, and keeps nothing. */
 export function previewPlugin(

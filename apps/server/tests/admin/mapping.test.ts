@@ -4,7 +4,7 @@ import {
   adminProblem,
   type AdminErrorCode,
 } from '../../src/api/admin/errors.js';
-import { toInstallation, toPlugins, toPreview } from '../../src/api/admin/mapping.js';
+import { toInstallation, toPlugins, toPreview, toVersions } from '../../src/api/admin/mapping.js';
 import type {
   AcquisitionReport,
   InstallationPreview,
@@ -158,6 +158,18 @@ describe('what leaves the server', () => {
           })),
         },
       ],
+    });
+  });
+
+  it('is named field by field in a list of versions', () => {
+    const version = { version: '1.0.0', prerelease: false, installable: true, installed: false };
+    const selection = { type: 'npm', registry: 'forge', package: '@plugins/minimal' } as const;
+    const list = { versions: [{ ...version, ...extra }], truncated: false, ...extra };
+    expect(toVersions({ ...selection, ...extra }, list)).toEqual({
+      registry: 'forge',
+      package: '@plugins/minimal',
+      versions: [version],
+      truncated: false,
     });
   });
 

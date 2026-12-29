@@ -107,7 +107,9 @@ claim isolation, in code, UI or documentation. Digests show that a plugin is the
   recovery after a crash ([ADR 016](docs/adr/016-plugin-store.md)). There is no database.
 - **Sources:** an exact npm version, a file of a GitHub release or an upload, chosen by the operator
   ([ADR 019](docs/adr/019-plugin-artifact-sources.md)). Private registries come only from the configuration file, get their
-  token at their own origin only, and never stand in for one another ([ADR 032](docs/adr/032-private-registries.md)). No
+  token at their own origin only, and never stand in for one another ([ADR 032](docs/adr/032-private-registries.md)). An
+  operator can list the versions of one named package in one of them, which approves nothing
+  ([ADR 033](docs/adr/033-registry-version-listing.md)). No
   catalog, automatic updates, `npm install`, lifecycle scripts or builds. Downloads and unpacking are bounded, and archives
   with links, traversal or bombs are refused.
 - **Lifecycle:** new code becomes active at the next start, and `restartRequired` says so. Disabling takes effect at once and
@@ -271,7 +273,8 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
 - **Search and metadata:** [004](docs/adr/004-search-and-cache.md), [005](docs/adr/005-pagination.md), [009](docs/adr/009-normalization.md), [014](docs/adr/014-ranking.md)
 - **Execution and resolution:** [013](docs/adr/013-provider-execution.md), [015](docs/adr/015-artifact-resolution.md), [017](docs/adr/017-release-identity.md)
 - **Plugins:** [010](docs/adr/010-plugin-format.md), [016](docs/adr/016-plugin-store.md), [019](docs/adr/019-plugin-artifact-sources.md),
-  [022](docs/adr/022-plugin-lifecycle.md), [024](docs/adr/024-declarative-plugins.md), [026](docs/adr/026-plugin-recovery.md), [032](docs/adr/032-private-registries.md)
+  [022](docs/adr/022-plugin-lifecycle.md), [024](docs/adr/024-declarative-plugins.md), [026](docs/adr/026-plugin-recovery.md), [032](docs/adr/032-private-registries.md),
+  [033](docs/adr/033-registry-version-listing.md)
 - **API, sessions, diagnostics:** [018](docs/adr/018-http-api.md), [021](docs/adr/021-operator-sessions.md), [023](docs/adr/023-administrative-api.md), [025](docs/adr/025-provider-diagnostics.md)
 - **Web UI:** [020](docs/adr/020-web-ui.md)
 - **Deployment and operation:** [007](docs/adr/007-configuration-and-persistence.md), [012](docs/adr/012-container-distribution.md), [028](docs/adr/028-observability.md), [030](docs/adr/030-continuous-release.md), [031](docs/adr/031-corresponding-source.md)

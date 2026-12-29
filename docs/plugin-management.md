@@ -194,6 +194,8 @@ admin "$api/plugin-installations/upload?trusted=true" --url-query "archiveDigest
   -H 'Content-Type: application/gzip' --data-binary @plugin.tgz
 ```
 
+For a package of a [private registry](private-registries.md#find-a-version), `POST /plugin-versions` lists the versions that you can name.
+
 The rest, with `example-id` as the plugin:
 
 | Request                                     | Body                                                                                            |
@@ -229,7 +231,9 @@ The rest, with `example-id` as the plugin:
 
 ## Where plugins come from
 
-You choose one exact package. There is no catalog, no search and no automatic update.
+You choose one exact package. There is no catalog, no search for packages and no automatic update. Of a package in a
+[private registry](private-registries.md#find-a-version) you can list the versions, if you know its name. That neither approves nor
+installs anything.
 
 | Source           | You name                                     | Vouched for by                                        |
 | ---------------- | -------------------------------------------- | ----------------------------------------------------- |

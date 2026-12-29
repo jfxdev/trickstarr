@@ -24,11 +24,19 @@ import {
   type PluginRollbackRequestDto,
   type PluginsResponseDto,
   type PluginUpdateRequestDto,
+  type PluginVersionsRequestDto,
   type UploadInstallationQueryDto,
   type UploadPreviewQueryDto,
 } from './dto.js';
 import { adminProblem, DECLARATIVE, NOT_MANAGED } from './errors.js';
-import { toInstallation, toPlugin, toPlugins, toPreview, UNMANAGED_PLUGINS } from './mapping.js';
+import {
+  toInstallation,
+  toPlugin,
+  toPlugins,
+  toPreview,
+  toVersions,
+  UNMANAGED_PLUGINS,
+} from './mapping.js';
 import type { AdminServices } from './services.js';
 
 export interface AdminRouteOptions {
@@ -79,6 +87,7 @@ const errors = (...statuses: ErrorStatus[]) =>
     ]),
   );
 const ACQUISITION_ERRORS = [400, 409, 413, 415, 422, 404, 502, 504] as const;
+const LISTING_ERRORS = [400, 404, 409, 413, 415, 502, 504] as const;
 const CHANGE_ERRORS = [400, 404, 409, 422, 507] as const;
 
 const param = (maxLength: number, description: string) => ({
@@ -241,6 +250,31 @@ export function createAdminRoutes(
   };
 
   const acquisitions = (admin: FastifyInstance): void => {
+    admin.post<{ Body: PluginVersionsRequestDto }>(
+      '/plugin-versions',
+      {
+        schema: describe({
+          operationId: 'listPluginVersions',
+          summary: 'List the versions of one package in a private registry',
+          description:
+            'Asks the registry now, and only for the package that you name. Changes and approves nothing: to install ' +
+            'a version, preview it and approve its digest.',
+          body: ref('PluginVersionsRequest'),
+          response: {
+            200: { description: 'The newest versions', ...ref('PluginVersions') },
+            ...errors(...LISTING_ERRORS),
+          },
+        }),
+      },
+      ({ body: { source } }, reply) =>
+        withStore(reply, async ({ acquisition }) =>
+          toVersions(
+            source,
+            await acquisition.listVersions(source, { signal: clientSignal(reply) }),
+          ),
+        ),
+    );
+
     admin.post<{ Body: PluginPreviewRequestDto }>(
       '/plugin-previews',
       {

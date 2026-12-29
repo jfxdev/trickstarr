@@ -16,7 +16,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   ARCHIVE_INVALID: 'The archive was refused',
   ARCHIVE_UNSAFE: 'The archive was refused',
   LAYOUT_INVALID: 'The archive was refused',
-  TOO_LARGE: 'The archive is too large',
+  TOO_LARGE: 'This is too large',
   PACKAGE_NOT_FOUND: 'The source does not have this',
   SELECTION_INVALID: 'The selection is not valid',
   SOURCE_INVALID: 'The source gave an unusable answer',

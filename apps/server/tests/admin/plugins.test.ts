@@ -8,6 +8,7 @@ import type {
 } from '../../src/contract.js';
 import {
   githubSelection,
+  listing,
   NPM_TARBALL_ROUTE,
   NPM_VERSION_ROUTE,
   npmSelection,
@@ -441,6 +442,7 @@ describe('if the configuration lists the plugins', () => {
     });
     for (const response of [
       await send('GET', '/plugins/sample'),
+      await send('POST', '/plugin-versions', { source: listing }),
       await send('POST', '/plugin-previews', { source: npmSelection }),
       await send('POST', '/plugins/sample/enable'),
       await send('DELETE', '/plugins/sample'),

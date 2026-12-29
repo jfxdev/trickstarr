@@ -1,9 +1,15 @@
 import { z } from 'zod';
-import type { ArtifactSource } from '../../application/plugins/acquisition/ports.js';
+import type {
+  AcquisitionCall,
+  ArtifactSource,
+  PackageSource,
+} from '../../application/plugins/acquisition/ports.js';
 import {
+  isRemoteSelection,
   NPM_REGISTRY,
   parseArchiveDigest,
   PluginAcquisitionError,
+  type ArchiveDigest,
   type NpmSelection,
 } from '../../domain/plugin-acquisition.js';
 import type { RegistryAccess } from '../registry-access.js';
@@ -34,6 +40,11 @@ interface Registry {
   readonly find: (document: unknown, name: string, version: string) => unknown;
 }
 
+/** One path has all versions of a package. */
+interface PrivateRegistry extends Registry {
+  readonly pathOf: (name: string) => string;
+}
+
 const encoded = (name: string) => name.replace('/', '%2F');
 
 const PUBLIC: Registry = {
@@ -47,16 +58,40 @@ const PUBLIC: Registry = {
 };
 
 const undescribed = () =>
-  new PluginAcquisitionError(
-    'SOURCE_INVALID',
-    'the registry did not describe the selected version',
-  );
+  new PluginAcquisitionError('SOURCE_INVALID', 'the registry did not describe what was selected');
+
+/** The versions in the document of a whole package, whatever they are. */
+function versionsIn(document: unknown, name: string): Readonly<Record<string, unknown>> {
+  const described = packageSchema.safeParse(document);
+  if (!described.success || described.data.name !== name) throw undescribed();
+  return described.data.versions;
+}
+
+/** What describes one version, if it does. */
+function describedVersion(value: unknown, name: string, version: string) {
+  const { data } = versionSchema.safeParse(value);
+  return data?.name === name && data.version === version ? data : undefined;
+}
+
+/**
+ * The digest that an installation needs, and that decides whether a listed version can be installed. Several are allowed,
+ * but two of the same kind would leave open which one counts.
+ */
+function strongDigest(
+  integrity = '',
+): { readonly text: string; readonly digest: ArchiveDigest } | undefined {
+  const [text = '', ...others] = integrity
+    .split(/\s+/)
+    .filter((entry) => entry.startsWith('sha512-'));
+  const digest = others.length === 0 ? parseArchiveDigest(text) : undefined;
+  return digest && { text, digest };
+}
 
 /**
  * Reads the document of the whole package, the only one that every npm client relies on. Forgejo has none for
  * a single version.
  */
-function privateRegistry({ id, host, port, path, token }: RegistryAccess): Registry {
+function privateRegistry({ id, host, port, path, token }: RegistryAccess): PrivateRegistry {
   return {
     source: id,
     host,
@@ -66,11 +101,37 @@ function privateRegistry({ id, host, port, path, token }: RegistryAccess): Regis
     accept: 'application/vnd.npm.install-v1+json, application/json;q=0.9',
     pathOf: (name) => `${path}${encoded(name)}`,
     find: (document, name, version) => {
-      const described = packageSchema.safeParse(document);
-      if (!described.success || described.data.name !== name) throw undescribed();
-      const { versions } = described.data;
+      const versions = versionsIn(document, name);
       if (Object.hasOwn(versions, version)) return versions[version];
       throw new PluginAcquisitionError('NOT_FOUND', 'the registry does not have this version');
+    },
+  };
+}
+
+const read = (
+  client: RemoteClient,
+  { source, host, headers, accept }: Registry,
+  path: string,
+  call: AcquisitionCall,
+) => client.json({ source, host, path, headers: { ...headers(), accept } }, call);
+
+/** What one private registry has of a package. Reads the same document as an installation. */
+export function createPackageSource(client: RemoteClient, access: RegistryAccess): PackageSource {
+  const registry = privateRegistry(access);
+  return {
+    async describe(selection, call) {
+      const { package: name } = selection;
+      const versions = versionsIn(await read(client, registry, registry.pathOf(name), call), name);
+      return {
+        host: registry.host,
+        versions: Object.entries(versions)
+          // The rest of what the registry has written goes no further.
+          .filter(([version]) => isRemoteSelection({ ...selection, version }))
+          .map(([version, value]) => ({
+            version,
+            integrity: strongDigest(describedVersion(value, name, version)?.dist.integrity)?.text,
+          })),
+      };
     },
   };
 }
@@ -84,31 +145,14 @@ export function createNpmSource(
   access?: RegistryAccess,
 ): ArtifactSource<NpmSelection> {
   const registry = access === undefined ? PUBLIC : privateRegistry(access);
-  const { source, host, port, accept } = registry;
+  const { source, host, port } = registry;
   return {
     async acquire({ package: name, version }, call) {
-      const document = await client.json(
-        {
-          source,
-          host,
-          path: registry.pathOf(name, version),
-          headers: { ...registry.headers(), accept },
-        },
-        call,
-      );
-      const described = versionSchema.safeParse(registry.find(document, name, version));
-      if (
-        !described.success ||
-        described.data.name !== name ||
-        described.data.version !== version
-      ) {
-        throw undescribed();
-      }
-      const { tarball, integrity = '' } = described.data.dist;
-      // Several digests are allowed, but two of the same kind would leave open which one counts.
-      const strong = integrity.split(/\s+/).filter((entry) => entry.startsWith('sha512-'));
-      const [text = ''] = strong;
-      const published = strong.length === 1 ? parseArchiveDigest(text) : undefined;
+      const document = await read(client, registry, registry.pathOf(name, version), call);
+      const described = describedVersion(registry.find(document, name, version), name, version);
+      if (described === undefined) throw undescribed();
+      const { tarball, integrity } = described.dist;
+      const published = strongDigest(integrity);
       if (published === undefined) {
         throw new PluginAcquisitionError(
           'INTEGRITY_MISSING',
@@ -134,13 +178,13 @@ export function createNpmSource(
       );
       return {
         bytes,
-        published,
+        published: published.digest,
         provenance: () => ({
           type: 'npm',
           registry: host,
           package: name,
           version,
-          integrity: text,
+          integrity: published.text,
         }),
       };
     },

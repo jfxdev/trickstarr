@@ -4,6 +4,7 @@ import { createApplication, type Application } from '@trickstarr/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   githubSelection,
+  listing,
   npmSelection,
   publishGithub,
   publishNpm,
@@ -130,13 +131,15 @@ describe('declarative plugins through the server', () => {
     });
     expect(blocked.statusCode).toBe(409);
     expect(blocked.json()).toMatchObject({ error: { code: 'PLUGINS_DECLARATIVE' } });
-    const api = await app.inject({
-      method: 'POST',
-      url: '/admin/v1/plugin-previews',
-      payload: { source: npmSelection },
-      headers: { ...basic(), 'x-trickstarr-csrf': '1' },
-    });
-    expect(api.statusCode).toBe(409);
+    for (const [url, source] of [
+      ['/admin/v1/plugin-previews', npmSelection],
+      ['/admin/v1/plugin-versions', listing],
+    ] as const) {
+      const headers = { ...basic(), 'x-trickstarr-csrf': '1' };
+      const api = await app.inject({ method: 'POST', url, payload: { source }, headers });
+      expect(api.statusCode).toBe(409);
+      expect(api.json()).toMatchObject({ error: { code: 'PLUGINS_DECLARATIVE' } });
+    }
     await expect(restarted.plugins?.enable('second')).rejects.toMatchObject({
       reason: 'PLUGINS_DECLARATIVE',
     });

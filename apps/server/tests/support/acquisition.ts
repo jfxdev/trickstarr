@@ -86,6 +86,48 @@ export function publishForge(
   network.routes.set(FORGE_TARBALL_ROUTE, guarded(token, reply(200, Buffer.from(archive))));
 }
 
+/** Only named, never downloaded. */
+export const listing = { type: 'npm', registry: 'forge', package: '@plugins/minimal' } as const;
+export const LISTING_ROUTE = `${FORGE}${FORGE_PATH}@plugins%2Fminimal`;
+export const ANY_INTEGRITY = `sha512-${'A'.repeat(86)}==`;
+
+/** The document of a package with these versions. A value replaces parts of `dist`, or all of a version. */
+export function describeForge(
+  network: FixtureNetwork,
+  token: string,
+  versions: Readonly<Record<string, unknown>> | readonly string[],
+  described: object = {},
+): void {
+  const { package: name } = listing;
+  const entries = Array.isArray(versions)
+    ? versions.map((version: string) => [version, {}] as const)
+    : Object.entries(versions);
+  const document = Object.fromEntries(
+    entries.map(([version, dist]) => [
+      version,
+      typeof dist === 'object'
+        ? {
+            name,
+            version,
+            description: 'text of a stranger',
+            dist: {
+              tarball: `https://${FORGE}/minimal-${version}.tgz`,
+              integrity: ANY_INTEGRITY,
+              ...dist,
+            },
+          }
+        : dist,
+    ]),
+  );
+  network.routes.set(
+    LISTING_ROUTE,
+    guarded(
+      token,
+      json({ name, 'dist-tags': { latest: '9.9.9' }, versions: document, ...described }),
+    ),
+  );
+}
+
 export function publishGithub(
   network: FixtureNetwork,
   archive: Uint8Array,

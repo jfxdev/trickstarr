@@ -60,6 +60,7 @@ describe('/openapi.json', () => {
           'GET /admin/v1/plugins/maintenance/backup',
           'POST /admin/v1/plugins/maintenance/restore',
           'POST /admin/v1/plugins/maintenance/migrate',
+          'POST /admin/v1/plugin-versions',
           'POST /admin/v1/plugin-previews',
           'POST /admin/v1/plugin-previews/upload',
           'POST /admin/v1/plugin-installations',

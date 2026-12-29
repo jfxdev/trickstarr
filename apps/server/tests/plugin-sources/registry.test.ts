@@ -1,12 +1,14 @@
 import {
   PluginAcquisitionError,
   type ArtifactSelection,
+  type PackageSelection,
   type PluginAcquisitionReason,
 } from '@trickstarr/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { RegistryAccess } from '../../src/infrastructure/registry-access.js';
 import { BearerToken } from '../../src/infrastructure/secrets.js';
 import {
+  describeForge,
   FORGE,
   FORGE_PACKAGE_ROUTE,
   FORGE_PATH,
@@ -15,6 +17,8 @@ import {
   GITHUB,
   githubSelection,
   guarded,
+  listing,
+  LISTING_ROUTE,
   NPM,
   npmSelection,
   openAcquisition,
@@ -31,7 +35,7 @@ import {
   startFixtureNetwork,
   type FixtureNetwork,
 } from '../support/fixture-network.js';
-import { dataDirectory, executed } from '../support/plugin-store.js';
+import { dataDirectory, executed, pluginPackage } from '../support/plugin-store.js';
 
 const TOKEN = 'a3f1c07e5b9d2846a3f1c07e5b9d2846a3f1c07e';
 const HOST = 'git.lan.example';
@@ -362,5 +366,208 @@ describe('private addresses', () => {
     const { acquisition } = await open(forge({ privateAddresses: [] }));
     network.dns.set(HOST, [PUBLIC_ADDRESS]);
     await expect(acquisition.preview(forgeSelection)).resolves.toMatchObject({});
+  });
+});
+
+describe('listing the versions of a package', () => {
+  const versionsOf = async (acquisition: Opened['acquisition']) =>
+    (await acquisition.listVersions(listing)).versions.map(({ version }) => version);
+
+  it('asks this registry once, with its token, and gives the newest first', async () => {
+    describeForge(network, TOKEN, ['0.1.9', '0.1.10', '1.0.0-rc.1', '0.2.0']);
+    const { acquisition } = await open();
+    const list = await acquisition.listVersions(listing);
+    expect(list).toEqual({
+      versions: ['1.0.0-rc.1', '0.2.0', '0.1.10', '0.1.9'].map((version) => ({
+        version,
+        prerelease: version === '1.0.0-rc.1',
+        installable: true,
+        installed: false,
+      })),
+      truncated: false,
+    });
+    expect(
+      network.received.map(({ method, host, headers }) => [method, host, headers.authorization]),
+    ).toEqual([['GET', FORGE, `Bearer ${TOKEN}`]]);
+    expect(data.files()).toEqual([]);
+  });
+
+  it('gives the newest 100, and says that there are more', async () => {
+    const all = Array.from({ length: 101 }, (_, patch) => `1.0.${String(patch)}`);
+    describeForge(network, TOKEN, all.slice(1));
+    const { acquisition } = await open();
+    await expect(acquisition.listVersions(listing)).resolves.toMatchObject({ truncated: false });
+    describeForge(network, TOKEN, all);
+    const { versions, truncated } = await acquisition.listVersions(listing);
+    expect(truncated).toBe(true);
+    expect(versions).toHaveLength(100);
+    expect([versions[0]?.version, versions[99]?.version]).toEqual(['1.0.100', '1.0.1']);
+  });
+
+  it('leaves out what could not be selected', async () => {
+    describeForge(network, TOKEN, [
+      ...['1.0.0', 'latest', '^1.0.0', 'v1.0.0', '1.0', '01.0.0', '1.0.0+build', ' 1.0.1', ''],
+      ...['https://evil.example/', '../1.0.0', '1.0.0-<b>', `1.0.0-${'a'.repeat(128)}`],
+    ]);
+    const { acquisition } = await open();
+    await expect(versionsOf(acquisition)).resolves.toEqual(['1.0.0']);
+  });
+
+  it('says which versions an installation would refuse for want of a digest', async () => {
+    const [one, other] = [integrityOf(archive), integrityOf(Buffer.from('other'))];
+    const sha1 = 'sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=';
+    describeForge(network, TOKEN, {
+      '8.0.0': { integrity: `${sha1} ${one}` },
+      '7.0.0': { integrity: `${one} ${other}` },
+      '6.0.0': { integrity: sha1 },
+      '5.0.0': { integrity: null },
+      '4.0.0': { integrity: 'sha512-short' },
+      '3.0.0': { integrity: undefined },
+      '2.0.0': 'not described',
+      '1.0.0': { tarball: undefined },
+    });
+    const { acquisition } = await open();
+    const { versions } = await acquisition.listVersions(listing);
+    expect(versions.map(({ installable }) => installable)).toEqual([
+      true,
+      ...Array<boolean>(7).fill(false),
+    ]);
+    for (const { version, installable } of versions) {
+      const reason = await reasonOf(acquisition.preview({ ...listing, version }));
+      if (installable) expect(reason).toBe('NOT_FOUND');
+      else expect(['INTEGRITY_MISSING', 'SOURCE_INVALID']).toContain(reason);
+      // The registry gets eight requests at once, and then one each second.
+      if (network.received.length > 6) break;
+    }
+  });
+
+  it('knows an installed version by package, host, version and digest', async () => {
+    const { acquisition, manager } = await open();
+    const { package: name } = listing;
+    const content = pluginPackage();
+    const source = { type: 'npm', package: name, version: '1.0.0' } as const;
+    await manager.install({
+      files: { manifest: content.manifest, artifact: content.artifact },
+      source: { ...source, registry: HOST, integrity: integrityOf(archive) },
+      approval: { trusted: true },
+    });
+    const installed = async (dist: object) => {
+      describeForge(network, TOKEN, { '1.0.1': dist, '1.0.0': dist });
+      return (await acquisition.listVersions(listing)).versions.map((entry) => entry.installed);
+    };
+    await expect(installed({ integrity: integrityOf(archive) })).resolves.toEqual([false, true]);
+    await expect(installed({})).resolves.toEqual([false, false]);
+    await expect(installed({ integrity: undefined })).resolves.toEqual([false, false]);
+  });
+
+  it('does not take a version from another registry for an installed one', async () => {
+    const { acquisition, manager } = await open();
+    const { manifest, artifact } = pluginPackage();
+    const integrity = integrityOf(archive);
+    await manager.install({
+      files: { manifest, artifact },
+      source: { type: 'npm', registry: NPM, package: listing.package, version: '1.0.0', integrity },
+      approval: { trusted: true },
+    });
+    describeForge(network, TOKEN, { '1.0.0': { integrity } });
+    await expect(acquisition.listVersions(listing)).resolves.toMatchObject({
+      versions: [{ installable: true, installed: false }],
+    });
+  });
+
+  it.each<[string, () => void, PluginAcquisitionReason]>([
+    [
+      'refuses the token',
+      () => {
+        describeForge(network, 'another-token', ['1.0.0']);
+      },
+      'SOURCE_REFUSED',
+    ],
+    ['does not have the package', () => undefined, 'NOT_FOUND'],
+    [
+      'sends more than 2 MiB',
+      () => {
+        network.routes.set(LISTING_ROUTE, reply(200, Buffer.alloc(2 * 1024 * 1024 + 1)));
+      },
+      'TOO_LARGE',
+    ],
+    [
+      'describes another package',
+      () => {
+        describeForge(network, TOKEN, ['1.0.0'], { name: '@plugins/other' });
+      },
+      'SOURCE_INVALID',
+    ],
+    [
+      'does not answer with JSON',
+      () => {
+        network.routes.set(LISTING_ROUTE, reply(200, `<p>${TOKEN}</p>`));
+      },
+      'SOURCE_INVALID',
+    ],
+    [
+      'redirects',
+      () => {
+        network.routes.set(LISTING_ROUTE, reply(302, '', { location: `https://${NPM}/x` }));
+      },
+      'NOT_FOUND',
+    ],
+    [
+      'moved to an address that is not opened',
+      () => {
+        network.dns.set(HOST, ['192.168.1.99']);
+      },
+      'DESTINATION_REFUSED',
+    ],
+  ])('fails as an installation does if the registry %s', async (_name, prepare, reason) => {
+    const { acquisition } = await open();
+    prepare();
+    await expect(reasonOf(acquisition.listVersions(listing))).resolves.toBe(reason);
+    expect(network.received.every(({ host }) => host === FORGE)).toBe(true);
+    expect(network.received.length).toBeLessThanOrEqual(1);
+  });
+
+  it.each<[string, object]>([
+    ['is not configured', { registry: 'other' }],
+    ['is the public one', { registry: 'npm' }],
+    ['is not named', { registry: undefined }],
+    ['is a host', { registry: HOST }],
+    ['comes with a version', { version: '1.0.0' }],
+    ['comes with a URL', { url: 'https://evil.example/' }],
+    ['comes with a path', { package: '../../secret' }],
+  ])('contacts nobody if the registry %s', async (_name, more) => {
+    const { acquisition } = await open();
+    const { registry, ...unnamed } = listing;
+    for (const selection of [{ ...listing, ...more }, unnamed, null, 'x']) {
+      await expect(
+        reasonOf(acquisition.listVersions(selection as unknown as PackageSelection)),
+      ).resolves.toBe('SELECTION_INVALID');
+    }
+    expect(registry).toBe('forge');
+    expect(network.connections).toEqual([]);
+  });
+
+  it('shares its places with installations, and can be cancelled', async () => {
+    network.routes.set(LISTING_ROUTE, () => undefined);
+    const { acquisition } = await open();
+    const controller = new AbortController();
+    const waiting = [
+      reasonOf(acquisition.listVersions(listing, { signal: controller.signal })),
+      reasonOf(acquisition.listVersions(listing, { signal: controller.signal })),
+    ];
+    await expect(reasonOf(acquisition.listVersions(listing))).resolves.toBe('BUSY');
+    await expect(reasonOf(acquisition.preview(forgeSelection))).resolves.toBe('BUSY');
+    controller.abort();
+    await expect(Promise.all(waiting)).resolves.toEqual(['CANCELLED', 'CANCELLED']);
+    describeForge(network, TOKEN, ['1.0.0']);
+    await expect(versionsOf(acquisition)).resolves.toEqual(['1.0.0']);
+  });
+
+  it('ends after the time that an acquisition has', async () => {
+    network.routes.set(LISTING_ROUTE, () => undefined);
+    network.dns.set(HOST, [LAN]);
+    const under = await openAcquisition(data, network, { registries: [forge()], timeoutMs: 100 });
+    opened.push(under);
+    await expect(reasonOf(under.acquisition.listVersions(listing))).resolves.toBe('TIMEOUT');
   });
 });

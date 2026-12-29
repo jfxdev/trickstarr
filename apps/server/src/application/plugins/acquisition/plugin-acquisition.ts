@@ -1,5 +1,5 @@
 import type { PluginProvenance } from '../../../domain/managed-plugin.js';
-import type { ArtifactSelection } from '../../../domain/plugin-acquisition.js';
+import type { ArtifactSelection, PackageSelection } from '../../../domain/plugin-acquisition.js';
 import type { InspectedPackage } from '../inspect-package.js';
 import type { PluginManagementStatus, TrustApproval } from '../plugin-manager.js';
 
@@ -46,6 +46,22 @@ export interface InstallationResult extends AcquisitionReport {
   readonly status: PluginManagementStatus;
 }
 
+export interface ListedVersion {
+  readonly version: string;
+  readonly prerelease: boolean;
+  /** Whether the registry has the digest that an installation needs. No promise that one succeeds. */
+  readonly installable: boolean;
+  /** Whether the store has it from this host, with the digest that the registry shows now. */
+  readonly installed: boolean;
+}
+
+export interface VersionList {
+  /** Newest first. */
+  readonly versions: readonly ListedVersion[];
+  /** Whether there are older ones that are not in the list. */
+  readonly truncated: boolean;
+}
+
 /** The operator's decision to trust one archive. Only ever create it from a confirmation. */
 export interface ArchiveApproval extends TrustApproval {
   /**
@@ -74,6 +90,8 @@ export interface PreviewOptions extends AcquisitionOptions {
  * `PluginAcquisitionError`, and with `PluginManagementError` once the package itself is judged.
  */
 export interface PluginAcquisition {
+  /** Asks one private registry for the versions of one package. Approves and keeps nothing. */
+  listVersions(selection: PackageSelection, options?: AcquisitionOptions): Promise<VersionList>;
   /** Acquires and checks a package, for the operator to decide about. Keeps nothing. */
   preview(selection: ArtifactSelection, options?: PreviewOptions): Promise<InstallationPreview>;
   /**

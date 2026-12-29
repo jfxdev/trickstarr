@@ -8,9 +8,11 @@ import {
   shallowRef,
   useId,
   useTemplateRef,
+  watch,
 } from 'vue';
 import type { ApiError } from '../api/client.js';
 import {
+  findVersions,
   installPlugin,
   previewPlugin,
   type Plugins,
@@ -18,6 +20,7 @@ import {
   type Registry,
   type Selection,
   type Source,
+  type VersionList,
 } from '../api/plugins.js';
 import { formatBytes } from '../app/format.js';
 import { asApiError } from '../app/load.js';
@@ -42,13 +45,15 @@ const emit = defineEmits<{ close: []; installed: [Plugins]; open: [string] }>();
 
 const id = useId();
 const root = useTemplateRef('root');
+const offered = useTemplateRef('offered');
 const form = shallowReactive(createForm(source, registries));
 // The registry of an installed plugin that is not, or not clearly, one of those that are configured.
 const isUnclear = form.registry === undefined;
 const isChecked = ref(false);
-const busy = ref<'preview' | 'install'>();
+const busy = ref<'versions' | 'preview' | 'install'>();
 const error = shallowRef<ApiError>();
 const preview = shallowRef<Preview>();
+const found = shallowRef<VersionList>();
 const approved = ref(false);
 const result = shallowRef<Plugins>();
 // What was previewed, whatever happens to the form. Holds the file, and only as long as it is needed.
@@ -74,7 +79,7 @@ const canInstall = computed(() => preview.value?.installation !== 'conflict');
 
 /** Runs one request at a time, and drops its answer if the dialog is gone. */
 async function run<T>(
-  what: 'preview' | 'install',
+  what: NonNullable<typeof busy.value>,
   ask: (signal: AbortSignal) => Promise<T>,
 ): Promise<T | undefined> {
   const controller = new AbortController();
@@ -96,6 +101,27 @@ const toTop = async (): Promise<void> => {
   await nextTick();
   root.value?.focus();
 };
+
+async function find({ target }: Event): Promise<void> {
+  const { registry, package: name } = form;
+  if (!registry || busy.value) return;
+  found.value = undefined;
+  await run('versions', async (signal) => {
+    // In here, because one that was cancelled can end after the next one and must not take its answer away.
+    found.value = await findVersions({ type: 'npm', registry, package: name.trim() }, signal);
+  });
+  await nextTick();
+  // On to the list, unless somebody is typing elsewhere by now.
+  if (document.activeElement === target) offered.value?.focus();
+}
+// What was found, or is being looked for, is about another package now.
+watch(
+  () => [form.type, form.registry, form.package],
+  () => {
+    found.value = undefined;
+    if (busy.value === 'versions') stop();
+  },
+);
 
 async function review(): Promise<void> {
   if (busy.value !== undefined) return;
@@ -137,7 +163,7 @@ async function back(): Promise<void> {
   await toTop();
 }
 
-function cancelPreview(): void {
+function stop(): void {
   current?.abort();
   busy.value = undefined;
 }
@@ -194,6 +220,33 @@ const choose = (event: Event): void => {
             placeholder="1.2.3"
             :issue="issue('version')"
           />
+          <!-- Stays where it is while it works, so that the focus does. -->
+          <button
+            v-if="form.registry"
+            type="button"
+            class="button find"
+            :disabled="!form.package.trim()"
+            :aria-disabled="!!busy"
+            @click="find"
+          >
+            {{ busy === 'versions' ? 'Finding…' : 'Find versions' }}
+          </button>
+          <div v-if="found" class="field">
+            <label :for="`${id}-found`">
+              Versions found: {{ found.versions.length }}{{ found.truncated ? ', the newest' : '' }}
+            </label>
+            <select :id="`${id}-found`" ref="offered" v-model="form.version" class="input">
+              <option
+                v-for="one in found.versions"
+                :key="one.version"
+                :value="one.version"
+                :disabled="!one.installable"
+              >
+                {{ one.version }}{{ one.installed ? ', installed' : ''
+                }}{{ one.installable ? '' : ', no SHA-512 digest' }}
+              </option>
+            </select>
+          </div>
         </div>
         <div v-else-if="form.type === 'github'" class="fields">
           <FormField
@@ -306,7 +359,7 @@ const choose = (event: Event): void => {
 
     <template #actions>
       <template v-if="step === 1">
-        <button v-if="busy" type="button" class="button" @click="cancelPreview">Stop</button>
+        <button v-if="busy" type="button" class="button" @click="stop">Stop</button>
         <button v-else type="button" class="button" @click="emit('close')">Cancel</button>
         <button
           type="submit"
@@ -314,7 +367,7 @@ const choose = (event: Event): void => {
           :form="`${id}-form`"
           :disabled="busy !== undefined"
         >
-          {{ busy ? 'Getting and checking…' : 'Preview' }}
+          {{ busy === 'preview' ? 'Getting and checking…' : 'Preview' }}
         </button>
       </template>
       <template v-else-if="step === 2">
@@ -362,6 +415,16 @@ form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
   gap: var(--space-3);
+}
+
+/* Beside the version, and level with it also if something is missing there. */
+.fields:has(.find) {
+  grid-template-columns: 1fr 1fr;
+}
+
+.find {
+  align-self: start;
+  margin-top: calc(1lh + var(--space-1));
 }
 
 .file {

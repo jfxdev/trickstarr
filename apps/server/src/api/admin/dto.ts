@@ -41,6 +41,13 @@ const npmSelection = z
   .describe(
     'One version of one package in the public npm registry, or in a configured private one.',
   );
+const packageSelection = z
+  .strictObject({
+    type: npmSelection.shape.type,
+    registry: z.string().min(1).max(32).describe('ID of a private registry in the configuration.'),
+    package: npmSelection.shape.package,
+  })
+  .describe('One package of one private registry. The public npm registry cannot be listed.');
 const githubSelection = z
   .strictObject({
     type: z.literal('github'),
@@ -70,6 +77,40 @@ export const previewRequestSchema = named(
   }),
 );
 export type PluginPreviewRequestDto = z.output<typeof previewRequestSchema>;
+
+export const versionsRequestSchema = named(
+  'PluginVersionsRequest',
+  z.strictObject({ source: packageSelection }),
+);
+export type PluginVersionsRequestDto = z.output<typeof versionsRequestSchema>;
+
+export const versionsSchema = named(
+  'PluginVersions',
+  z.object({
+    registry: z.string().describe('ID of the registry.'),
+    package: z.string(),
+    versions: z
+      .array(
+        z.object({
+          version: z.string(),
+          prerelease: z.boolean(),
+          installable: z
+            .boolean()
+            .describe(
+              'Whether the registry shows exactly one SHA-512 digest, which an installation needs. A preview can ' +
+                'still refuse it.',
+            ),
+          installed: z
+            .boolean()
+            .describe('Whether it is in the store, from this host and with the same digest.'),
+        }),
+      )
+      .describe('Newest first, by SemVer. At most 100.'),
+    truncated: z.boolean().describe('Whether older versions are missing from the list.'),
+  }),
+  { description: 'What a registry has of one package. Approves nothing.' },
+);
+export type PluginVersionsDto = z.output<typeof versionsSchema>;
 
 export const installationRequestSchema = named(
   'PluginInstallationRequest',

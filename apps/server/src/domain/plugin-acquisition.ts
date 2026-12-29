@@ -15,6 +15,9 @@ export interface NpmSelection {
   readonly version: string;
 }
 
+/** One package of one private registry, without a version. Only good for asking which ones there are. */
+export type PackageSelection = Required<Omit<NpmSelection, 'version'>>;
+
 /** One file attached to one release on github.com. */
 export interface GithubSelection {
   readonly type: 'github';
@@ -85,6 +88,17 @@ export function isRemoteSelection(value: unknown): value is RemoteSelection {
     default:
       return false;
   }
+}
+
+/** Whether a value names a package whose versions can be listed. The public registry has to be named by nobody. */
+export function isPackageSelection(value: unknown): value is PackageSelection {
+  if (typeof value !== 'object' || value === null) return false;
+  const selection = { ...value };
+  return (
+    'registry' in selection &&
+    !('version' in selection) &&
+    isRemoteSelection({ ...selection, version: '0.0.0' })
+  );
 }
 
 export type DigestAlgorithm = 'sha256' | 'sha512';

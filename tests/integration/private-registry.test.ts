@@ -3,9 +3,12 @@ import { join } from 'node:path';
 import { createApplication, type Application } from '@trickstarr/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  describeForge,
   FORGE,
   FORGE_PATH,
   forgeSelection,
+  listing,
+  NPM,
   publishForge,
   SOURCE_HOSTS,
 } from '../../apps/server/tests/support/acquisition.js';
@@ -18,7 +21,7 @@ import {
 import { dataDirectory } from '../../apps/server/tests/support/plugin-store.js';
 import { signedIn, uiDirectory } from '../../apps/server/tests/support/ui.js';
 import { declarativeBundle } from '../support/declarative-plugin.js';
-import { captureLogs, ENV } from '../support/env.js';
+import { API_KEY, captureLogs, ENV } from '../support/env.js';
 
 const TOKEN = 'a3f1c07e5b9d2846a3f1c07e5b9d2846a3f1c07e';
 const HOST = 'git.lan.example';
@@ -144,6 +147,119 @@ describe('a private registry in managed mode', () => {
     for (const url of ['/api/v1/providers', '/metrics', '/healthz', '/readyz']) {
       expect((await app.inject({ url, headers: KEY })).body).not.toContain(HOST);
     }
+  });
+
+  it('lists the versions of a package that an operator names, and nothing else of the registry', async () => {
+    describeForge(network, TOKEN, {
+      '0.1.9': {},
+      '0.1.10': {},
+      '0.2.0': { integrity: undefined },
+      '0.3.0-rc.1': {},
+      latest: {},
+    });
+    await start(managed);
+    const { status, body } = await ask('POST', '/plugin-versions', { source: listing });
+    expect(status).toBe(200);
+    const known = { prerelease: false, installable: true, installed: false };
+    expect(body()).toEqual({
+      registry: 'forge',
+      package: '@plugins/minimal',
+      versions: [
+        { ...known, version: '0.3.0-rc.1', prerelease: true },
+        { ...known, version: '0.2.0', installable: false },
+        { ...known, version: '0.1.10' },
+        { ...known, version: '0.1.9' },
+      ],
+      truncated: false,
+    });
+    expect(network.received).toHaveLength(1);
+  });
+
+  it('shows which version is installed', async () => {
+    const { archive, pin } = declarativeBundle(data.base);
+    publishForge(network, archive, TOKEN);
+    await start(managed);
+    const { type, registry, package: name } = forgeSelection;
+    const listed = async () =>
+      (await ask('POST', '/plugin-versions', { source: { type, registry, package: name } })).body();
+    expect(await listed()).toMatchObject({ versions: [{ version: '1.0.0', installed: false }] });
+    const approval = { trusted: true, archiveDigest: pin.archiveDigest };
+    const source = forgeSelection;
+    expect((await ask('POST', '/plugin-installations', { source, approval })).status).toBe(200);
+    expect(await listed()).toMatchObject({ versions: [{ version: '1.0.0', installed: true }] });
+  });
+
+  it.each<[string, () => void, number, string]>([
+    [
+      'refuses the token',
+      () => {
+        describeForge(network, 'another-token', ['1.0.0']);
+      },
+      502,
+      'SOURCE_REFUSED',
+    ],
+    ['does not have the package', () => undefined, 404, 'PACKAGE_NOT_FOUND'],
+    [
+      'sends more than 2 MiB',
+      () => {
+        describeForge(network, TOKEN, ['1.0.0'], { readme: 'x'.repeat(2 * 1024 * 1024) });
+      },
+      413,
+      'TOO_LARGE',
+    ],
+    [
+      'describes another package',
+      () => {
+        describeForge(network, TOKEN, ['1.0.0'], { name: '@plugins/other' });
+      },
+      502,
+      'SOURCE_INVALID',
+    ],
+  ])('lists nothing if it %s, and asks nobody else', async (_name, prepare, status, code) => {
+    prepare();
+    await start(managed);
+    const answer = await ask('POST', '/plugin-versions', { source: listing });
+    expect(answer.status).toBe(status);
+    expect(answer.body()).toMatchObject({ error: { code } });
+    expect(network.received.map(({ host }) => host)).toEqual([FORGE]);
+    expect(network.paths(NPM)).toEqual([]);
+    expect(logs.text()).toContain('administrative operation');
+  });
+
+  it('is not asked for a list that nobody may have, or that names it wrongly', async () => {
+    describeForge(network, TOKEN, ['1.0.0']);
+    const { app } = await start(managed);
+    const send = async (headers: Record<string, string>, source: object) => {
+      const { statusCode, body } = await app.inject({
+        method: 'POST',
+        url: '/admin/v1/plugin-versions',
+        headers,
+        payload: { source },
+      });
+      seen.push(body);
+      const { error } = JSON.parse(body) as { error: { code: string } };
+      return [statusCode, error.code];
+    };
+    const operator = { ...basic(), ...CSRF };
+    expect(await send(basic(), listing)).toEqual([403, 'FORBIDDEN']);
+    for (const headers of [CSRF, { ...KEY, ...CSRF }, { ...basic(API_KEY), ...CSRF }]) {
+      expect((await send(headers, listing))[0]).toBe(401);
+    }
+    expect(await send(operator, { ...listing, registry: 'other' })).toEqual([
+      400,
+      'SELECTION_INVALID',
+    ]);
+    const { registry, ...unnamed } = listing;
+    expect(registry).toBe('forge');
+    for (const source of [
+      unnamed,
+      { ...listing, version: '1.0.0' },
+      { ...listing, url: 'https://evil.example/' },
+      { ...listing, type: 'github' },
+    ]) {
+      expect((await send(operator, source))[0]).toBe(400);
+    }
+    expect(network.connections).toEqual([]);
   });
 
   it('cannot be added or changed by a request', async () => {
