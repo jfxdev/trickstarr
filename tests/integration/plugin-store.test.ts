@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createApplication, type Application } from '@trickstarr/server';
 import { build } from 'esbuild';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   dataDirectory,
   executed,
@@ -232,7 +232,10 @@ describe('managed plugins', () => {
     });
     expect(versions(server)).toEqual([]);
     expect(data.files().filter((path) => path.endsWith('plugin.mjs'))).toEqual([]);
-    await expect(managerOf(server).status()).resolves.toMatchObject({ removed: [] });
+    // The command does not wait for the process to end.
+    await vi.waitFor(async () => {
+      expect(await managerOf(server).status()).toMatchObject({ removed: [] });
+    });
   });
 
   it('let the next server have the store when one could not start', async () => {

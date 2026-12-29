@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_KEY, PASSWORD } from '../../../../tests/support/env.js';
 import type {
   PluginDto,
@@ -118,7 +118,10 @@ describe.each<Access>(['password', 'session'])('an operator with a %s', (access)
     });
     const removed = await second.send('DELETE', '/plugins/sample');
     expect(removed.json()).toMatchObject({ restartRequired: false, plugins: [] });
-    expect(await second.state()).toMatchObject({ plugins: [], removed: [] });
+    // The command does not wait for the process to end.
+    await vi.waitFor(async () => {
+      expect(await second.state()).toMatchObject({ plugins: [], removed: [] });
+    });
   });
 
   it('is told why a plugin could not be started, and nothing of what it has said', async () => {
