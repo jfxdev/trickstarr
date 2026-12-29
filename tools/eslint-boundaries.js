@@ -126,6 +126,12 @@ const CONTEXT = `${SRC}/application/provider-context.ts`;
 const PLUGIN_LOADER = `${SRC}/infrastructure/plugins/directory-provider-loader.ts`;
 const STATIC_LOADER = `${SRC}/infrastructure/static-provider-loader.ts`;
 const IMPORTER = `${SRC}/infrastructure/plugins/import-artifact.ts`;
+/** The process of a plugin (ADR 035). `CHILD` runs in it, next to the plugin. */
+const CHILD = `${SRC}/infrastructure/plugin-process/child.ts`;
+const CHILD_MAIN = `${SRC}/infrastructure/plugin-process/child-main.ts`;
+const PLUGIN_PROCESS = `${SRC}/infrastructure/plugin-process/plugin-process.ts`;
+const CONNECTION = `${SRC}/infrastructure/plugin-process/connection.ts`;
+const SPAWN = `${SRC}/infrastructure/plugin-process/spawn.ts`;
 
 /**
  * Server modules that lead to a provider's code (ADR 013) or into private networks (ADR 032), and the only files
@@ -137,13 +143,17 @@ const RESTRICTED = [
   {
     module: '@trickstarr/sdk',
     names: ['Provider', 'defineProvider'],
-    files: [REGISTRATION, EXECUTABLES, STATIC_LOADER],
+    files: [REGISTRATION, EXECUTABLES, STATIC_LOADER, PLUGIN_PROCESS],
   },
-  { module: '@trickstarr/sdk', names: ['ProviderContext'], files: [CONTEXT, IN_PROCESS] },
-  { module: EXECUTABLES, files: [REGISTRATION] },
+  {
+    module: '@trickstarr/sdk',
+    names: ['ProviderContext'],
+    files: [CONTEXT, IN_PROCESS, PLUGIN_PROCESS, CHILD],
+  },
+  { module: EXECUTABLES, files: [REGISTRATION, IN_PROCESS] },
   {
     module: REGISTRATION,
-    names: ['registerProviders', 'ProviderRegistration'],
+    names: ['registerProviders', 'registerProvider', 'ProviderRegistration'],
     files: [ROOT, IN_PROCESS, PUBLIC],
   },
   {
@@ -154,14 +164,20 @@ const RESTRICTED = [
   { module: CONTEXT, files: [IN_PROCESS, ROOT, PUBLIC] },
   {
     module: `${SRC}/application/execution/provider-executor.ts`,
-    names: ['ProviderExecutor'],
+    names: ['ProviderExecutor', 'LiveExecutor'],
     files: [CREATE_EXECUTOR, IN_PROCESS, CALLS, PUBLIC],
   },
   { module: CREATE_EXECUTOR, files: [IN_PROCESS, PUBLIC] },
   { module: IN_PROCESS, files: [ROOT, PUBLIC] },
   { module: PLUGIN_LOADER, files: [ROOT, PUBLIC] },
   { module: STATIC_LOADER, files: [PUBLIC] },
-  { module: IMPORTER, files: [PLUGIN_LOADER] },
+  // Only the process of a plugin runs its code, and nobody but its supervisor talks to that.
+  { module: IMPORTER, files: [CHILD] },
+  { module: CHILD, files: [CHILD_MAIN] },
+  { module: CHILD_MAIN, files: [] },
+  { module: PLUGIN_PROCESS, files: [PLUGIN_LOADER] },
+  { module: CONNECTION, files: [PLUGIN_PROCESS] },
+  { module: SPAWN, names: ['spawnPluginProcess'], files: [PLUGIN_PROCESS] },
   // Opens private addresses, which nothing but a configured plugin registry may have (ADR 032).
   {
     module: `${SRC}/infrastructure/plugin-sources/registry-destination.ts`,

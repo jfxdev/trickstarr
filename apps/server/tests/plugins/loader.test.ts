@@ -23,19 +23,15 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { importArtifact } from '../../src/infrastructure/plugins/import-artifact.js';
 import { pluginDirectory, sha256 } from '../../../../tests/support/plugin-directory.js';
+import { executed, forgetRuns, recordRun } from '../../../../tests/support/plugin-runs.js';
 import { sampleManifestInput } from '../../../../tests/support/sample-provider.js';
-
-// Every synthetic plugin records that it ran, so tests can prove that a rejected one did not.
-const runs = globalThis as { pluginRuns?: string[] };
-const executed = (): readonly string[] => runs.pluginRuns ?? [];
 
 let plugins: ReturnType<typeof pluginDirectory>;
 beforeEach(() => {
-  runs.pluginRuns = [];
+  forgetRuns();
   plugins = pluginDirectory();
 });
 afterEach(() => {
-  delete runs.pluginRuns;
   plugins.remove();
 });
 
@@ -46,7 +42,7 @@ const manifestOf = (id: string, overrides: object = {}): string =>
 // that ran in an earlier test could run again unnoticed.
 let built = 0;
 const codeOf = (manifest: string, extra = ''): string => `${extra} // ${String(++built)}
-globalThis.pluginRuns.push(${JSON.stringify(sha256(manifest))});
+${recordRun(sha256(manifest))}
 export default {
   manifest: ${manifest},
   search() {}, resolve() {}, health() {},
@@ -122,6 +118,17 @@ describe('valid plugins', () => {
     const link = join(plugins.base, 'link');
     symlinkSync(plugins.root, link);
     await expect(load([pin], link)).resolves.toHaveLength(1);
+  });
+
+  it('says so if the system does not end their processes together with the server', async () => {
+    const source = { directory: plugins.root, allow: [install('sample')] };
+    const guardedBy = async (guarded: boolean) => {
+      const logger = createFakeLogger();
+      await directoryProviderLoader(source, { logger, guarded: () => guarded }).discover();
+      return logger.entries.map(({ level }) => level);
+    };
+    await expect(guardedBy(false)).resolves.toEqual(['warn']);
+    await expect(guardedBy(true)).resolves.toEqual([]);
   });
 
   it('runs the verified bytes even if the file changes afterwards', async () => {
