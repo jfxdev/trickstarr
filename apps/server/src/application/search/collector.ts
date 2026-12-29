@@ -91,11 +91,13 @@ export class Collector {
     return [...this.#before, ...this.#added];
   }
 
-  add({ id, version }: ProviderIdentity, { candidate, stale, refusals }: Taken): Outcome {
+  add(source: ProviderIdentity, { candidate, stale, refusals }: Taken): Outcome {
     const { ref, ...described } = candidate;
     const { digest, identities, guidOf, releaseId, maxBytes } = this.#options;
+    const { id, version } = source;
+    // What is returned names no content. It is for the reference and for what is remembered.
     const provider = Object.freeze({ id, version });
-    const identity = identityOf(candidate, identities.find(provider, ref));
+    const identity = identityOf(candidate, identities.find(source, ref));
     const own = digest(JSON.stringify(['release', id, version, ref]));
     const content =
       identity.status === 'verified'
@@ -110,7 +112,7 @@ export class Collector {
       return 'duplicate';
     }
     const release: Release = Object.freeze({
-      id: releaseId(provider, candidate, refusals),
+      id: releaseId(source, candidate, refusals),
       providerId: id,
       ...described,
     });

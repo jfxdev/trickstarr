@@ -32,6 +32,7 @@ import {
   hang,
   untilEnded,
   type FakeProvider,
+  fakeEntry,
 } from '../../../../tests/support/fake-executor.js';
 
 beforeEach(() => {
@@ -52,7 +53,13 @@ async function startInProcess(...providers: readonly FakeProvider[]): Promise<St
   const loaded = providers.map((fake): Provider => {
     const manifest = fakeManifest(fake);
     const run = (request: ProviderRequest, { signal, deadline }: ProviderContext) =>
-      answer(fake, { manifest, request, signal, deadline }) as Promise<never>;
+      answer(fake, {
+        entry: fakeEntry(fake),
+        manifest,
+        request,
+        signal,
+        deadline,
+      }) as Promise<never>;
     return {
       manifest,
       search: (query, context) => run({ operation: 'search', query }, context),
@@ -313,7 +320,7 @@ describe.each([
     it('lists every provider with its lifecycle', async () => {
       const { executor } = await start({}, { manifest: { id: 'off' }, enabled: false });
       expect(executor.providers()).toMatchObject([
-        { manifest: SAMPLE, lifecycle: 'ready', active: 0, abandoned: 0 },
+        { manifest: SAMPLE, activation: 1, lifecycle: 'ready', active: 0, abandoned: 0 },
         { manifest: { id: 'off' }, lifecycle: 'disabled' },
       ]);
     });

@@ -10,7 +10,7 @@ import type {
   ExecutionFailure,
   ExecutionOptions,
   ExecutionOutcome,
-  ProviderExecutor,
+  LiveExecutor,
   ProviderIdentity,
   ProviderStatus,
 } from './provider-executor.js';
@@ -23,7 +23,18 @@ export type ProviderRequest =
   | { readonly operation: 'resolve'; readonly ref: ReleaseRef }
   | { readonly operation: 'health' };
 
-export interface ProviderCall {
+/** A provider as the executor knows it. */
+export interface ExecutorEntry {
+  readonly manifest: ProviderManifest;
+  readonly enabled: boolean;
+  readonly implementation?: string | undefined;
+  /** Enabled, but without code that could be called. Listed as stopped. */
+  readonly failed?: boolean;
+}
+
+export interface ProviderCall<Entry extends ExecutorEntry = ExecutorEntry> {
+  /** The very object that was given to the executor. */
+  readonly entry: Entry;
   readonly manifest: ProviderManifest;
   readonly request: ProviderRequest;
   /** Aborts when the call ends, for whatever reason, including success. */
@@ -36,33 +47,52 @@ export interface ProviderCall {
  * Reaches the provider's code, and is all that differs between executors. The result and any error
  * are taken as untrusted, so neither needs checking here.
  */
-export type ProviderInvoker = (call: ProviderCall) => unknown;
+export type ProviderInvoker<Entry extends ExecutorEntry = ExecutorEntry> = (
+  call: ProviderCall<Entry>,
+) => unknown;
 
-export interface ExecutorOptions {
-  readonly providers: readonly {
-    readonly manifest: ProviderManifest;
-    readonly enabled: boolean;
-  }[];
-  readonly invoke: ProviderInvoker;
+export interface ExecutorOptions<Entry extends ExecutorEntry = ExecutorEntry> {
+  readonly providers: readonly Entry[];
+  readonly invoke: ProviderInvoker<Entry>;
   readonly clock: Clock;
   readonly logger: ProviderLoggerFactory;
 }
 
-interface Slot {
+interface Slot<Entry extends ExecutorEntry = ExecutorEntry> {
+  readonly entry: Entry;
   readonly manifest: ProviderManifest;
-  readonly enabled: boolean;
+  readonly activation: number;
   readonly stop: AbortController;
   draining: boolean;
   active: number;
   abandoned: number;
   /** Told when the last active call has ended. */
   idle: (() => void)[];
+  /** Ends the time that a replaced provider has. */
+  expire: () => void;
 }
 
-function statusOf({ manifest, enabled, draining, active, abandoned }: Slot): ProviderStatus {
+function statusOf({ entry, activation, draining, active, abandoned }: Slot): ProviderStatus {
+  const { manifest, enabled, implementation } = entry;
   const leaving = active > 0 ? 'draining' : 'stopped';
   const lifecycle = !enabled ? 'disabled' : draining ? leaving : 'ready';
-  return Object.freeze({ manifest, lifecycle, active, abandoned });
+  return Object.freeze({
+    manifest,
+    ...(implementation === undefined ? {} : { implementation }),
+    activation,
+    lifecycle,
+    active,
+    abandoned,
+  });
+}
+
+/** An identity without content accepts any. */
+function answersTo({ entry }: Slot, { id, version, implementation }: ProviderIdentity): boolean {
+  return (
+    entry.manifest.id === id &&
+    entry.manifest.version === version &&
+    (implementation === undefined || implementation === entry.implementation)
+  );
 }
 
 /** Settles with the work, or as soon as the signal aborts. */
@@ -95,29 +125,68 @@ async function drain(slot: Slot, graceMs: number): Promise<void> {
  * Admission, deadlines, lifecycle, output validation and error normalization around an invoker. See
  * ADR 013.
  */
-export function createExecutor(options: ExecutorOptions): ProviderExecutor {
+export function createExecutor<Entry extends ExecutorEntry>(
+  options: ExecutorOptions<Entry>,
+): LiveExecutor<Entry> {
   const { invoke, clock, logger } = options;
-  const slots = new Map<string, Slot>(
-    options.providers.map(({ manifest, enabled }) => [
-      manifest.id,
-      {
-        manifest,
-        enabled,
-        stop: new AbortController(),
-        draining: false,
-        active: 0,
-        abandoned: 0,
-        idle: [],
-      },
-    ]),
-  );
+  let activations = 0;
+  const slotFor = (entry: Entry): Slot<Entry> => ({
+    entry,
+    manifest: entry.manifest,
+    activation: ++activations,
+    stop: new AbortController(),
+    draining: entry.failed === true,
+    active: 0,
+    abandoned: 0,
+    idle: [],
+    expire: () => undefined,
+  });
+  const slots = new Map(options.providers.map((entry) => [entry.manifest.id, slotFor(entry)]));
+  const leaving = new Set<Slot<Entry>>();
 
-  function admit({ id, version }: ProviderIdentity): Slot | ExecutionErrorCode {
-    const slot = slots.get(id);
+  function find(provider: ProviderIdentity): Slot<Entry> | undefined {
+    const current = slots.get(provider.id);
+    if (current !== undefined && answersTo(current, provider)) return current;
+    return [...leaving].find((slot) => !slot.draining && answersTo(slot, provider));
+  }
+
+  function admit(provider: ProviderIdentity): Slot<Entry> | ExecutionErrorCode {
+    const slot = find(provider) ?? slots.get(provider.id);
     if (slot === undefined) return 'UNKNOWN_PROVIDER';
-    if (!slot.enabled) return 'PROVIDER_DISABLED';
-    if (slot.manifest.version !== version) return 'VERSION_MISMATCH';
+    if (!slot.entry.enabled) return 'PROVIDER_DISABLED';
+    if (!answersTo(slot, provider)) return 'VERSION_MISMATCH';
     return slot.draining ? 'PROVIDER_STOPPED' : slot;
+  }
+
+  /** Ends what is still on its way out, so that there is one at most for each ID. */
+  function hurry(id: string): void {
+    for (const slot of leaving) {
+      if (slot.manifest.id !== id) continue;
+      slot.stop.abort();
+      slot.expire();
+    }
+  }
+
+  /** Refuses new calls and finishes those that run, next to whatever has taken the place. */
+  async function leave(slot: Slot<Entry>, graceMs: number): Promise<void> {
+    leaving.add(slot);
+    try {
+      await drain(slot, graceMs);
+    } finally {
+      leaving.delete(slot);
+    }
+  }
+
+  /** Lets searches that have begun go on with what they have begun with. */
+  async function replace(slot: Slot<Entry>, graceMs: number): Promise<void> {
+    leaving.add(slot);
+    let timer: NodeJS.Timeout | undefined;
+    await new Promise<void>((resolve) => {
+      slot.expire = resolve;
+      timer = setTimeout(resolve, graceMs);
+    });
+    clearTimeout(timer);
+    await leave(slot, 0);
   }
 
   function report({ id, version }: ProviderManifest, operation: string, error: unknown) {
@@ -135,12 +204,12 @@ export function createExecutor(options: ExecutorOptions): ProviderExecutor {
   }
 
   async function run<T>(
-    slot: Slot,
+    slot: Slot<Entry>,
     request: ProviderRequest,
     read: (output: unknown, manifest: ProviderManifest) => T,
     { signal: caller, timeoutMs }: ExecutionOptions,
   ): Promise<{ readonly value: T } | { readonly error: ExecutionFailure }> {
-    const { manifest, stop } = slot;
+    const { entry, manifest, stop } = slot;
     const allowedMs = timeoutMs > 0 ? Math.min(timeoutMs, MAX_EXECUTION_MS) : 0;
     const deadline = clock.now() + allowedMs;
     const own = new AbortController();
@@ -166,7 +235,7 @@ export function createExecutor(options: ExecutorOptions): ProviderExecutor {
     const provider = { returned: false };
     // The constructor turns what a provider throws at once into a rejection.
     const work = new Promise<unknown>((resolve) => {
-      resolve(invoke({ manifest, request, signal, deadline }));
+      resolve(invoke({ entry, manifest, request, signal, deadline }));
     }).finally(() => {
       provider.returned = true;
     });
@@ -204,7 +273,7 @@ export function createExecutor(options: ExecutorOptions): ProviderExecutor {
     call: ExecutionOptions,
   ): Promise<ExecutionOutcome<T>> {
     const provider = Object.freeze({ id: identity.id, version: identity.version });
-    const slot = admit(provider);
+    const slot = admit(identity);
     const result =
       typeof slot === 'string' ? { error: failure(slot) } : await run(slot, request, read, call);
     return Object.freeze(
@@ -212,8 +281,13 @@ export function createExecutor(options: ExecutorOptions): ProviderExecutor {
     );
   }
 
-  return Object.freeze<ProviderExecutor>({
+  return Object.freeze<LiveExecutor<Entry>>({
     providers: () => [...slots.values()].map(statusOf),
+    leaving: () => [...leaving].map(statusOf),
+    find: (provider) => {
+      const slot = find(provider);
+      return slot === undefined ? undefined : statusOf(slot);
+    },
     search: (provider, query, call) =>
       execute(
         provider,
@@ -229,8 +303,26 @@ export function createExecutor(options: ExecutorOptions): ProviderExecutor {
       if (slot === undefined) throw new AppError('UNKNOWN_PROVIDER', 'Unknown provider');
       await drain(slot, graceMs);
     },
+    activate: async (entry, graceMs) => {
+      const { id } = entry.manifest;
+      const before = slots.get(id);
+      slots.set(id, slotFor(entry));
+      if (before === undefined) return;
+      hurry(id);
+      if (before.draining || !before.entry.enabled) await leave(before, graceMs);
+      else await replace(before, graceMs);
+    },
+    retire: async (providerId, graceMs) => {
+      const slot = slots.get(providerId);
+      if (slot === undefined) throw new AppError('UNKNOWN_PROVIDER', 'Unknown provider');
+      slots.delete(providerId);
+      hurry(providerId);
+      await leave(slot, graceMs);
+    },
     close: async (graceMs) => {
-      await Promise.all([...slots.values()].map((slot) => drain(slot, graceMs)));
+      const replaced = [...leaving];
+      await Promise.all([...slots.values(), ...replaced].map((slot) => drain(slot, graceMs)));
+      for (const slot of replaced) slot.expire();
     },
   });
 }

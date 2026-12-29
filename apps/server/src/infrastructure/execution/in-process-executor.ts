@@ -1,6 +1,7 @@
 import type { ProviderContext, ScopedScraper } from '@trickstarr/sdk';
-import { createExecutor } from '../../application/execution/create-executor.js';
-import type { ProviderExecutor } from '../../application/execution/provider-executor.js';
+import { createExecutor, type ExecutorEntry } from '../../application/execution/create-executor.js';
+import type { ExecutableProvider } from '../../application/execution/executable-providers.js';
+import type { LiveExecutor } from '../../application/execution/provider-executor.js';
 import {
   createScopedContextFactory,
   type ContextDependencies,
@@ -35,23 +36,34 @@ export interface InProcessExecutorOptions {
   readonly contexts: ContextDependencies;
 }
 
+/** A provider together with its code, or without it if it is off or could not be started. */
+export interface LoadedEntry extends ExecutorEntry {
+  readonly executable?: ExecutableProvider | undefined;
+}
+
 /**
- * Runs trusted providers in this process. **This is not a sandbox**: a provider can block the
- * process, ignore cancellation and bypass its context. See ADR 013.
+ * Calls providers in this process. For a plugin that is an object that passes the call on to a process of its own (ADR
+ * 035). **This is not a sandbox**: a provider that is part of this process can block it, ignore cancellation and bypass
+ * its context. See ADR 013.
  */
-export function createInProcessExecutor(options: InProcessExecutorOptions): ProviderExecutor {
+export function createInProcessExecutor(
+  options: InProcessExecutorOptions,
+): LiveExecutor<LoadedEntry> {
   const { registration, contexts } = options;
-  const { registry, executables } = registration;
+  const { registry, executables, failed } = registration;
   const createContext = createScopedContextFactory(contexts);
-  return createExecutor({
-    providers: registry.list(),
+  return createExecutor<LoadedEntry>({
+    providers: registry.list().map((described) => ({
+      ...described,
+      failed: failed.has(described.manifest.id),
+      executable: executables.get(described.manifest.id),
+    })),
     clock: contexts.clock,
     logger: contexts.logger,
-    invoke: ({ manifest, request, signal, deadline }) => {
-      const entry = executables.get(manifest.id);
-      if (entry === undefined) throw new Error('The provider has not been loaded');
-      const { provider } = entry;
-      const context = withHandledRequests(createContext(entry, { signal, deadline }));
+    invoke: ({ entry: { executable }, request, signal, deadline }) => {
+      if (executable === undefined) throw new Error('The provider has not been loaded');
+      const { provider } = executable;
+      const context = withHandledRequests(createContext(executable, { signal, deadline }));
       switch (request.operation) {
         case 'search':
           return provider.search(request.query, context);

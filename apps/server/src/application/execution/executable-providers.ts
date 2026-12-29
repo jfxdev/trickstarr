@@ -1,10 +1,15 @@
 import type { JsonObject, Provider, ProviderManifest } from '@trickstarr/sdk';
+import type { PluginProcess } from '../ports.js';
 
 /** A provider whose code can be run, with its validated configuration. */
 export interface ExecutableProvider {
   readonly manifest: ProviderManifest;
   readonly provider: Provider;
   readonly config: JsonObject;
+  /** Set for plugins. Names their exact content. */
+  readonly implementation?: string;
+  /** Set if `provider` only stands in for code in another process. */
+  readonly process?: PluginProcess;
 }
 
 /**

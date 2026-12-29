@@ -14,18 +14,18 @@ const VALUE_LIMITS: JsonLimits = Object.freeze({
 });
 
 /**
- * The `context.cache` of each provider version. It lives in this process only. What it refuses to
+ * The `context.cache` of each version and content of a provider. It lives in this process only. What it refuses to
  * keep is a cache miss later on, never an error for the provider. `store` must be one in memory.
  */
 export function createProviderCaches(
   store: CacheStore,
   loggers: ProviderLoggerFactory,
 ): CacheFactory {
-  const create = (id: string, version: string, logger: Logger): ScopedCache => {
+  const create = (owner: string, logger: Logger): ScopedCache => {
     const refuse = (reason: string) => {
       logger.warn('value not cached', { reason });
     };
-    const scoped = (key: string) => `${id}@${version}:${key}`;
+    const scoped = (key: string) => `${owner}:${key}`;
     return Object.freeze<ScopedCache>({
       get: async (key) => {
         const text = await store.get(scoped(key));
@@ -54,5 +54,11 @@ export function createProviderCaches(
       delete: (key) => store.delete(scoped(key)),
     });
   };
-  return { create: ({ id, version }) => create(id, version, loggers(id)) };
+  return {
+    create: ({ id, version }, implementation) =>
+      create(
+        [`${id}@${version}`, ...(implementation === undefined ? [] : [implementation])].join(':'),
+        loggers(id),
+      ),
+  };
 }

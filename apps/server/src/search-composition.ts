@@ -7,7 +7,7 @@ import type { ProviderIdentity } from './application/execution/provider-executor
 import type { CacheUsage } from './application/metrics/service-metrics.js';
 import type { ProviderCalls } from './application/provider-calls.js';
 import { createProviderHealth, type ProviderHealthService } from './application/provider-health.js';
-import type { ProviderRegistry } from './application/provider-registry.js';
+import type { ProviderRegistry, RegisteredProvider } from './application/provider-registry.js';
 import { createWeightedRanker } from './application/ranking/weighted-ranker.js';
 import { createPageLoader } from './application/search/pages.js';
 import type { ArtifactResolutionService } from './application/resolution/resolution-service.js';
@@ -15,7 +15,6 @@ import { createSearchService, type SearchService } from './application/search/se
 import { createMemoryStore } from './infrastructure/cache/memory-store.js';
 import { createRedisStore } from './infrastructure/cache/redis-store.js';
 import { createTieredStore } from './infrastructure/cache/tiered-store.js';
-import type { PluginDigests } from './domain/managed-plugin.js';
 import type { Settings } from './infrastructure/config.js';
 import type { Secrets } from './infrastructure/secrets.js';
 import { createTokenSealer } from './infrastructure/token-sealer.js';
@@ -25,8 +24,9 @@ export interface SearchRuntimeOptions {
   readonly calls: ProviderCalls;
   readonly instrumentation: Instrumentation;
   readonly registry: ProviderRegistry;
-  readonly pins?: ReadonlyMap<string, PluginDigests>;
   readonly settings: Settings;
+  /** Also those of plugins that may be enabled later. */
+  readonly priorities?: Settings['providers'];
   readonly secrets: Secrets;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -47,6 +47,7 @@ export interface SearchRuntime {
 /** Wires search, its caches and its cursors around the calls to providers. */
 export function createSearchRuntime(options: SearchRuntimeOptions): SearchRuntime {
   const { calls, instrumentation, registry, settings, secrets, clock, logger } = options;
+  const { priorities = settings.providers } = options;
   const memory = createMemoryStore({
     clock,
     maxBytes: Math.floor(
@@ -71,23 +72,30 @@ export function createSearchRuntime(options: SearchRuntimeOptions): SearchRuntim
     encryption: secrets.apiKey.deriveKey('search-cursor'),
     digest: secrets.apiKey.deriveKey('search-fingerprint'),
   });
-  const implementations = new Map<string, string | null>();
-  const scopes = new Map(
-    registry.list().map((entry) => {
-      const { id } = entry.manifest;
-      const config = entry.enabled ? JSON.stringify(entry.config) : '';
-      const pin = options.pins?.get(id);
-      const implementation =
-        pin === undefined ? null : `${pin.manifestSha256}:${pin.artifactSha256}`;
-      implementations.set(id, implementation);
-      const key =
-        implementation === null ? `config:${config}` : JSON.stringify([implementation, config]);
-      return [id, sealer.digest(key)];
-    }),
-  );
+  // What is in service can change (ADR 035), but an entry never does.
+  const scopes = new WeakMap<RegisteredProvider, string>();
+  const registered = (id: string) => registry.list().find(({ manifest }) => manifest.id === id);
+  const scopeOf = (id: string): string => {
+    const entry = registered(id);
+    if (entry === undefined) return '';
+    const known = scopes.get(entry);
+    if (known !== undefined) return known;
+    const config = entry.enabled ? JSON.stringify(entry.config) : '';
+    const implementation = entry.enabled ? entry.implementation : undefined;
+    const scope = sealer.digest(
+      implementation === undefined ? `config:${config}` : JSON.stringify([implementation, config]),
+    );
+    scopes.set(entry, scope);
+    return scope;
+  };
+  const implementationOf = (id: string): string | null | undefined => {
+    const entry = registered(id);
+    // One that is disabled is refused as that.
+    return entry?.enabled === true ? (entry.implementation ?? null) : undefined;
+  };
   // Names a release in memory without revealing its reference.
-  const keyOf = ({ id, version }: ProviderIdentity, ref: ReleaseRef) =>
-    sealer.digest(JSON.stringify(['release', id, version, implementations.get(id), ref]));
+  const keyOf = ({ id, version, implementation }: ProviderIdentity, ref: ReleaseRef) =>
+    sealer.digest(JSON.stringify(['release', id, version, implementation ?? null, ref]));
   const identities = createIdentityLedger({ clock, keyOf });
   // Its own key too, so that a GUID, which clients keep, matches nothing else.
   const guidKey = secrets.apiKey.deriveKey('release-guid');
@@ -97,7 +105,7 @@ export function createSearchRuntime(options: SearchRuntimeOptions): SearchRuntim
     identities,
     guidOf,
     keyOf,
-    implementationOf: (id) => implementations.get(id),
+    implementationOf,
   });
   const shared = {
     calls,
@@ -106,7 +114,7 @@ export function createSearchRuntime(options: SearchRuntimeOptions): SearchRuntim
     clock,
     instrumentation,
     random: Math.random,
-    scopeOf: (providerId: string) => scopes.get(providerId) ?? '',
+    scopeOf,
   };
   const search = createSearchService({
     ...shared,
@@ -115,7 +123,7 @@ export function createSearchRuntime(options: SearchRuntimeOptions): SearchRuntim
     ranker: createWeightedRanker(settings.ranking.weights),
     logger,
     settings: settings.search,
-    priorityOf: (providerId) => settings.providers[providerId]?.priority ?? 0,
+    priorityOf: (providerId) => priorities[providerId]?.priority ?? 0,
     identities,
     releaseId: publish,
     guidOf,

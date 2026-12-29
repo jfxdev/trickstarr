@@ -34,6 +34,8 @@ export const DRAIN_GRACE_MS = 5000;
 export interface ProviderIdentity {
   readonly id: string;
   readonly version: string;
+  /** Names the exact content of a plugin. Without it, any content of that version is meant. */
+  readonly implementation?: string;
 }
 
 export interface ExecutionOptions {
@@ -65,6 +67,10 @@ export type ProviderLifecycle = 'ready' | 'draining' | 'stopped' | 'disabled';
 
 export interface ProviderStatus {
   readonly manifest: ProviderManifest;
+  /** Set for plugins. See `ProviderIdentity`. */
+  readonly implementation?: string;
+  /** Another number each time that a provider goes into service, even with the same content. */
+  readonly activation: number;
   readonly lifecycle: ProviderLifecycle;
   /** Calls whose outcome is still awaited. */
   readonly active: number;
@@ -81,8 +87,12 @@ export interface ProviderStatus {
  * has been stopped, whatever the provider still returns is ignored.
  */
 export interface ProviderExecutor {
-  /** Every registered provider, in registration order, including disabled ones. */
+  /** Every registered provider, in registration order, including disabled ones. One immutable snapshot. */
   providers(): readonly ProviderStatus[];
+  /** Those that have been replaced or taken out of service, and are finishing their calls. */
+  leaving(): readonly ProviderStatus[];
+  /** The one that a call with this identity would reach. It may be one that has just been replaced. */
+  find(provider: ProviderIdentity): ProviderStatus | undefined;
   search(
     provider: ProviderIdentity,
     query: SearchQuery,
@@ -100,9 +110,21 @@ export interface ProviderExecutor {
   ): Promise<ExecutionOutcome<ProviderHealth>>;
   /**
    * Refuses new calls to one provider, lets running ones finish within `graceMs`, then ends them
-   * with `PROVIDER_STOPPED`. It stays stopped until restart. Rejects with `UNKNOWN_PROVIDER`.
+   * with `PROVIDER_STOPPED`. It stays listed, as stopped, until another takes its place. Rejects with `UNKNOWN_PROVIDER`.
    */
   drain(providerId: string, graceMs: number): Promise<void>;
   /** Drains every provider at once. */
   close(graceMs: number): Promise<void>;
+}
+
+/** An executor whose providers can change while it runs (ADR 035). Every change takes effect in one step. */
+export interface LiveExecutor<Entry> extends ProviderExecutor {
+  /**
+   * Puts a provider into service. If there is one with the same ID, it gets no new searches: only calls that name its
+   * content still reach it, for `graceMs`. Then those that run end with `PROVIDER_STOPPED`. Settles once the one before
+   * has no more calls. An older one that was still on its way out ends at once.
+   */
+  activate(entry: Entry, graceMs: number): Promise<void>;
+  /** Like `drain`, but the provider is no longer listed. */
+  retire(providerId: string, graceMs: number): Promise<void>;
 }

@@ -81,7 +81,7 @@ export interface ProviderCalls {
   refusals(provider: ProviderIdentity): number;
   /**
    * Part of the key of whatever keeps or shares answers. It changes with every refusal, and when the
-   * provider leaves service, so that neither a cache nor a call on its way answers for it any more. The
+   * provider goes into or out of service, so that neither a cache nor a call on its way answers for it any more. The
    * call that is made instead says why.
    */
   era(provider: ProviderIdentity): string;
@@ -109,7 +109,8 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
 
   let closed = false;
 
-  const statusOf = (id: string) => executor.providers().find(({ manifest }) => manifest.id === id);
+  const isKnown = (id: string) =>
+    [...executor.providers(), ...executor.leaving()].some(({ manifest }) => manifest.id === id);
 
   type Run<T> = (options: ExecutionOptions) => Promise<ExecutionOutcome<T>>;
 
@@ -126,7 +127,7 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
     // While the service is stopping that is the answer, whatever state a provider is in.
     if (closed) return refuse();
     // At once, so that a provider that is stuck or out of service cannot fill the queue.
-    const status = statusOf(provider.id);
+    const status = executor.find(provider);
     if (status?.lifecycle !== 'ready') return run({ signal: caller, timeoutMs: 0 });
     if (status.abandoned >= MAX_UNRETURNED) return refuse();
 
@@ -149,7 +150,7 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
           record({ type: 'wait', for: 'provider-slot', durationMs: clock.now() - asked });
         });
       try {
-        const { lifecycle, active = 0, abandoned = 0 } = statusOf(provider.id) ?? {};
+        const { lifecycle, active = 0, abandoned = 0 } = executor.find(provider) ?? {};
         // The executor counts a call before it first yields, so no other can slip in after this. It has
         // a better answer itself if the provider has left service meanwhile.
         if (lifecycle === 'ready' && active + abandoned >= MAX_UNRETURNED) return refuse();
@@ -174,7 +175,7 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
   ): Promise<ExecutionOutcome<T>> {
     // An old reference may name a provider that is gone. That needs no slot, and its ID must not
     // become a new name among the counters.
-    if (statusOf(provider.id) === undefined) return run({ signal, timeoutMs: 0 });
+    if (!isKnown(provider.id)) return run({ signal, timeoutMs: 0 });
     const startedAt = clock.now();
     const outcome = await admitted(provider, signal, run);
     if (!outcome.ok && REFUSALS.has(outcome.error.code)) refusals.record(provider.id);
@@ -197,12 +198,17 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
     health: (provider, signal) =>
       call('health', provider, signal, (bounds) => executor.health(provider, bounds)),
     refusals: ({ id }) => refusals.count(id),
-    era: (provider) =>
-      `${String(refusals.count(provider.id))}${statusOf(provider.id)?.lifecycle === 'ready' ? '' : ':out'}`,
+    era: (provider) => {
+      const status = executor.find(provider);
+      const service = status?.lifecycle === 'ready' ? String(status.activation) : 'out';
+      return `${String(refusals.count(provider.id))}:${service}`;
+    },
     hasPending: (id) => {
       const { active, queued } = scheduler.stats(id);
-      const abandoned = statusOf(id)?.abandoned ?? 0;
-      return active + queued + abandoned > 0;
+      const lost = [...executor.providers(), ...executor.leaving()].some(
+        ({ manifest, abandoned }) => manifest.id === id && abandoned > 0,
+      );
+      return active + queued > 0 || lost;
     },
     load: () => scheduler.load(),
     close: () => {

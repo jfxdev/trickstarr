@@ -49,10 +49,9 @@ export function createProviderHealth(options: ProviderHealthOptions): ProviderHe
 
   return {
     check: async (providerId, signal) => {
-      const manifest = calls
-        .providers()
-        .find((status) => status.manifest.id === providerId)?.manifest;
-      if (manifest === undefined) throw new AppError('UNKNOWN_PROVIDER', 'Unknown provider');
+      const status = calls.providers().find(({ manifest: { id } }) => id === providerId);
+      if (status === undefined) throw new AppError('UNKNOWN_PROVIDER', 'Unknown provider');
+      const { manifest } = status;
       const refusals = calls.refusals(manifest);
       const loaded = await cache.load({
         key: `health:1:${manifest.id}:${manifest.version}:${calls.era(manifest)}:${scopeOf(providerId)}`,
