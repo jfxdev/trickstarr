@@ -1,6 +1,8 @@
 import { chmodSync, cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createApplication, type Application } from '@trickstarr/server';
+import { createFakeLogger } from '@trickstarr/provider-testing';
+import { SDK_VERSION } from '@trickstarr/sdk';
+import { createApplication, openFilesystemPluginStore, type Application } from '@trickstarr/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   githubSelection,
@@ -265,6 +267,44 @@ describe('declarative plugins through the server', () => {
     );
     rmSync(join(data.base, pin.source.path));
     expect(registry(await start([pin]))).toEqual([['sample', '1.0.0']]);
+  });
+
+  it('does not start with a declared plugin for the SDK before, and takes its update in one start', async () => {
+    const { pin, files } = find('sample', '1.0.0', { sdk: '^0.2.0' });
+    const { manifestSha256, artifactSha256 } = pin;
+    const store = await openFilesystemPluginStore({
+      directory: data.root,
+      logger: createFakeLogger(),
+      mode: 'declarative',
+    });
+    await store.update((_state, generation) => {
+      const version = {
+        ...{ version: pin.version, generation, sdk: '^0.2.0', manifestSha256, artifactSha256 },
+        manifestBytes: files.manifest.byteLength,
+        artifactBytes: files.artifact.byteLength,
+        source: { type: 'local' as const },
+        installedAt: '2025-01-01T00:00:00.000Z',
+      };
+      const plugin = { id: pin.id, enabled: true, desiredVersion: pin.version };
+      return {
+        state: { plugins: [{ ...plugin, previousVersion: null, versions: [version] }] },
+        additions: [{ id: pin.id, version, files }],
+      };
+    });
+    await store.close();
+    const before = lockfile();
+
+    const refused = {
+      code: 'PROVIDERS_INVALID',
+      issues: [`sample: requires SDK "^0.2.0", this server provides ${SDK_VERSION}`],
+    };
+    await expect(start([pin])).rejects.toMatchObject(refused);
+    // Not a way out either: the declaration is refused, so the enabled plugin of the store counts.
+    await expect(start([{ ...pin, enabled: false }])).rejects.toMatchObject(refused);
+    expect(lockfile()).toBe(before);
+
+    const { pin: update } = find('sample', '2.0.0');
+    expect(registry(await start([update]))).toEqual([['sample', '2.0.0']]);
   });
 
   it('retains the previous version for offline rollback and prunes superseded versions', async () => {

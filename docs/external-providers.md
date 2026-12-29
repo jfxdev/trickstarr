@@ -120,7 +120,8 @@ pipeline that publishes to Forgejo.
 
 `sdk` in the manifest is the range you have tested, with an upper bound. While the SDK is `0.x`, each
 minor version may break providers, so use `^0.3.0` rather than a wider range. The server refuses an
-incompatible plugin before running it. See [ADR 008](adr/008-compatibility.md).
+incompatible plugin before running it, and does not start with an enabled one. Release a version for a new SDK early, because
+operators need it [before they can upgrade](runbook.md#when-the-sdk-changes). See [ADR 008](adr/008-compatibility.md).
 
 ## Install a plugin
 

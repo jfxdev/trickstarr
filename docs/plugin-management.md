@@ -295,7 +295,7 @@ The API answers with these codes. At startup and in the log they are the reason 
 | `LOCKFILE_INVALID`, `LOCKFILE_UNSUPPORTED`, `LOCKFILE_MISSING`            | See below                                                                                                                         |
 | `ARTIFACT_INVALID`                                                        | Stored files are missing or were changed. Find out why, then install the version again                                            |
 | `NOT_APPROVED`, `DIGEST_MISMATCH`, `SOURCE_INVALID`                       | The installation was not confirmed, or not for these files                                                                        |
-| `MANIFEST_INVALID`, `SDK_INCOMPATIBLE`, `TOO_LARGE`                       | The plugin does not fit this server. Ask its author                                                                               |
+| `MANIFEST_INVALID`, `SDK_INCOMPATIBLE`, `TOO_LARGE`                       | The plugin does not fit this server. Ask its author, and see [the order of an upgrade](runbook.md#when-the-sdk-changes)           |
 | `ROLLBACK_UNAVAILABLE`                                                    | No earlier version is remembered, or not the one you named. Look at the status, or select a version                               |
 | `VERSION_CONFLICT`, `VERSION_IN_USE`, `UNKNOWN_PLUGIN`, `UNKNOWN_VERSION` | The request contradicts what is installed. Look at the state again                                                                |
 

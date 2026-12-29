@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SDK_VERSION } from '@trickstarr/sdk';
 import { createApplication, DEFAULT_PLUGIN_STORE } from '@trickstarr/server';
+import type { PluginState } from '../../apps/server/src/domain/managed-plugin.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pluginArchive } from '../../apps/server/tests/support/archive.js';
 import { basic, createApiHarness, KEY } from '../../apps/server/tests/support/api.js';
 import {
   dataDirectory,
@@ -12,6 +15,7 @@ import {
 } from '../../apps/server/tests/support/plugin-store.js';
 import { signedIn, uiDirectory } from '../../apps/server/tests/support/ui.js';
 import { API_KEY, ENV, PASSWORD } from '../support/env.js';
+import { sha256 } from '../support/plugin-directory.js';
 
 const harness = createApiHarness();
 const ui = uiDirectory();
@@ -334,6 +338,63 @@ describe('verified managed recovery', () => {
     expect(rejected.json()).toMatchObject({ error: { code: 'PREFLIGHT_FAILED' } });
     expect(readFileSync(data.lockfile)).toEqual(before);
     expect(executed()).toEqual([]);
+  });
+
+  it('does not start with an enabled plugin for the SDK before, until it is updated in safe mode', async () => {
+    const former = await data.open({ sdkVersion: '0.2.0' });
+    await former.manager.install(installRequest({ sdk: '^0.2.0' }, 'former SDK'));
+    await former.manager.enable('sample');
+    await expect(
+      former.manager.install(installRequest({ version: '2.0.0' }, 'too early')),
+    ).rejects.toMatchObject({ reason: 'SDK_INCOMPATIBLE' });
+    await former.store.close();
+    const before = readFileSync(data.lockfile);
+
+    await expect(start(false)).rejects.toMatchObject({
+      code: 'PROVIDERS_INVALID',
+      issues: [`sample: requires SDK "^0.2.0", this server provides ${SDK_VERSION}`],
+    });
+    expect(executed()).toEqual([]);
+    expect(readFileSync(data.lockfile)).toEqual(before);
+
+    const { app, write, preflight } = await safeSession();
+    expect((await preflight()).json()).toMatchObject({ error: { code: 'PREFLIGHT_FAILED' } });
+    const update = pluginArchive({ version: '2.0.0' });
+    const installed = await app.inject({
+      method: 'POST',
+      url: `/ui/api/plugin-installations/upload?trusted=true&archiveDigest=${sha256(update)}`,
+      headers: { ...write, 'content-type': 'application/gzip' },
+      payload: update,
+    });
+    expect(installed.statusCode, installed.body).toBe(200);
+    const change = (action: string, payload: object) =>
+      app.inject({
+        method: 'POST',
+        url: `/ui/api/plugins/sample/${action}`,
+        headers: write,
+        payload,
+      });
+    const { plugins } = data.state() as PluginState;
+    const { manifestSha256, artifactSha256 } =
+      plugins[0]?.versions.find(({ version }) => version === '2.0.0') ?? {};
+    const approval = { trusted: true, manifestSha256, artifactSha256 };
+    expect((await change('update', { version: '2.0.0', approval })).statusCode).toBe(200);
+    // The way back is the former server, not this one.
+    expect((await change('rollback', { version: '1.0.0' })).json()).toMatchObject({
+      error: { code: 'SDK_INCOMPATIBLE' },
+    });
+    expect((await preflight()).statusCode).toBe(200);
+    await harness.stop();
+    const { application } = await start(false);
+    expect(application.registry.list().map(({ manifest }) => manifest.version)).toEqual(['2.0.0']);
+  });
+
+  it('starts with a disabled plugin for the SDK before', async () => {
+    const former = await data.open({ sdkVersion: '0.2.0' });
+    await former.manager.install(installRequest({ sdk: '^0.2.0' }, 'former SDK'));
+    await former.store.close();
+    const { application } = await start(false);
+    expect(application.registry.list()).toEqual([]);
   });
 
   it('refuses to replace an unsupported lockfile or restore a backup with unsupported metadata', async () => {
