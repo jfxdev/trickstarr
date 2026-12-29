@@ -3,10 +3,10 @@ import { computed } from 'vue';
 import type { Plugin, Version } from '../api/plugins.js';
 import { formatBytes, formatTime, UNKNOWN } from '../app/format.js';
 import {
+  failureOf,
   isUsed,
   limitationsText,
   originOf,
-  RESTART_TEXT,
   rolesOf,
   stateOf,
 } from '../plugins/lifecycle.js';
@@ -39,17 +39,19 @@ const integrityOf = ({ source }: Version): string | undefined =>
         <p class="muted">{{ state.meaning }}</p>
         <p v-if="plugin.activeCalls > 0">Calls still running: {{ plugin.activeCalls }}</p>
       </dd>
-      <dt>Loaded version</dt>
+      <dt>Running version</dt>
       <dd class="mono">{{ plugin.activeVersion ?? UNKNOWN }}</dd>
       <dt>Chosen version</dt>
       <dd class="mono">{{ plugin.desiredVersion }}</dd>
       <dt>Previous version</dt>
       <dd class="mono">{{ plugin.previousVersion ?? UNKNOWN }}</dd>
-      <dt>After a restart</dt>
-      <dd>{{ plugin.enabled ? `Enabled: ${plugin.desiredVersion} runs` : 'Disabled' }}</dd>
     </dl>
-    <NoticeBox v-if="plugin.pendingActivation" tone="warn" title="Restart required">
-      {{ RESTART_TEXT }}
+    <NoticeBox
+      v-if="plugin.failure"
+      tone="danger"
+      :title="`${plugin.desiredVersion} does not run: ${failureOf(plugin.failure)}`"
+    >
+      The log of the server says more.
     </NoticeBox>
     <div v-if="!readOnly" class="actions">
       <button
@@ -61,12 +63,12 @@ const integrityOf = ({ source }: Version): string | undefined =>
         Disable
       </button>
       <button
-        v-else
+        v-if="!plugin.enabled || plugin.failure"
         type="button"
         class="button strong"
         @click="emit('ask', operations.enable(plugin))"
       >
-        Enable
+        {{ plugin.enabled ? 'Try again' : 'Enable' }}
       </button>
       <button type="button" class="button" @click="emit('update')">Get another version</button>
       <button

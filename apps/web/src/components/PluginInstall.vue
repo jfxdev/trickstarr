@@ -25,7 +25,7 @@ import {
 import { formatBytes } from '../app/format.js';
 import { asApiError } from '../app/load.js';
 import { pluginErrorTitle } from '../plugins/errors.js';
-import { originOf, RESTART_TEXT, stateOf } from '../plugins/lifecycle.js';
+import { originOf, stateOf } from '../plugins/lifecycle.js';
 import { createForm, missingIn, selectionOf, SOURCE_TYPES } from '../plugins/selection.js';
 import ErrorNotice from './ErrorNotice.vue';
 import FormField from './FormField.vue';
@@ -348,9 +348,6 @@ const choose = (event: Event): void => {
             </p>
             <p v-else-if="!installed.enabled">It does not run. Open the plugin to enable it.</p>
           </template>
-        </NoticeBox>
-        <NoticeBox v-if="installed?.pendingActivation" tone="warn" title="Restart required">
-          {{ RESTART_TEXT }}
         </NoticeBox>
       </template>
 

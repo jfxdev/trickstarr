@@ -1,40 +1,36 @@
 import type { Limitation, Plugin, Source, Version } from '../api/plugins.js';
 import type { Label } from '../app/labels.js';
 
-/** The server knows what runs. This only puts its answer into words. See ADR 022. */
+/** The server knows what runs. This only puts its answer into words. See ADR 035. */
 const STATES: Readonly<Record<Plugin['state'], Label & { readonly meaning: string }>> = {
   active: { text: 'Running', tone: 'ok', meaning: 'The chosen version is in service.' },
-  disabled: { text: 'Disabled', tone: 'neutral', meaning: 'It is not loaded.' },
+  disabled: { text: 'Disabled', tone: 'neutral', meaning: 'It does not run.' },
   draining: {
     text: 'Draining',
     tone: 'warn',
     meaning: 'It takes no new calls and finishes those it has begun.',
   },
-  stopped: {
-    text: 'Stopped, still loaded',
-    tone: 'warn',
-    meaning: 'It is unavailable. Its code stays loaded until Trickstarr restarts.',
-  },
   'activation-pending': {
-    text: 'Starts with a restart',
+    text: 'Starting',
     tone: 'warn',
-    meaning: 'It is enabled, but unavailable until Trickstarr restarts.',
+    meaning: 'It is enabled, but not in service yet.',
   },
   'version-pending': {
-    text: 'Changes with a restart',
+    text: 'Other version running',
     tone: 'warn',
-    meaning: 'The running version stays in service until Trickstarr restarts.',
+    meaning: 'The chosen version is not in service.',
   },
+  failed: { text: 'Failed', tone: 'danger', meaning: 'It is enabled, but out of service.' },
 };
 
 export const stateOf = ({ state }: Pick<Plugin, 'state'>) => STATES[state];
 
-export const RESTART_TEXT =
-  'Trickstarr cannot restart itself. Restart its container or service when it suits you.';
+/** The codes are words already, so a list of texts would only take space. */
+export const failureOf = (code: string): string => code.toLowerCase().replaceAll('_', ' ');
 
 export function rolesOf(plugin: Plugin, { version }: Version): string {
   return [
-    ...(plugin.activeVersion === version ? ['loaded'] : []),
+    ...(plugin.activeVersion === version ? ['running'] : []),
     ...(plugin.desiredVersion === version ? ['chosen'] : []),
     ...(plugin.previousVersion === version ? ['previous'] : []),
   ].join(', ');

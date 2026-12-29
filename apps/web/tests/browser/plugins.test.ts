@@ -265,7 +265,7 @@ describe.each(['light', 'dark'] as const)('in the %s theme', (colorScheme) => {
     await press(page, 'Enable');
     await page.getByText('lantern is enabled').waitFor();
     await page.keyboard.press('Escape');
-    await check('Restart required');
+    await check('Running');
   });
 });
 

@@ -51,8 +51,8 @@ const integrity = computed((): Label & { readonly meaning: string } => {
         "
       />
       <p>
-        An installed plugin runs as trusted code inside the Trickstarr process. It is not sandboxed,
-        and can read secrets, files and network traffic that Trickstarr can.
+        An installed plugin runs as trusted code in a process of its own. It is not sandboxed, and
+        can read secrets, files and network traffic that Trickstarr can.
       </p>
       <p class="muted">Digest of the archive that you approve:</p>
       <p class="mono wrap">{{ preview.approval.archiveDigest }}</p>

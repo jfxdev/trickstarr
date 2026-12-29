@@ -13,7 +13,7 @@ import PluginOperation from '../components/PluginOperation.vue';
 import SidePanel from '../components/SidePanel.vue';
 import StatusTag from '../components/StatusTag.vue';
 import { pluginErrorTitle } from '../plugins/errors.js';
-import { originOf, RESTART_TEXT, stateOf } from '../plugins/lifecycle.js';
+import { originOf, stateOf } from '../plugins/lifecycle.js';
 import type { Operation } from '../plugins/operations.js';
 
 const { data, error, isLoading, reload, adopt } = useLoad(fetchPlugins);
@@ -24,13 +24,16 @@ function refresh(): void {
   void reloadStatus();
 }
 
-// Draining ends by itself, within seconds. Everything else changes only when somebody does something.
+// These end by themselves, within seconds. Everything else changes only when somebody does something.
 const POLL_MS = 1000;
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch([data, error], ([now]) => {
   clearTimeout(timer);
-  const all = [...(now?.plugins ?? []), ...(now?.removed ?? [])];
-  if (all.some(({ state }) => state === 'draining'))
+  if (now === undefined || now.restartRequired) return;
+  if (
+    now.removed.length > 0 ||
+    now.plugins.some(({ pendingActivation, failure }) => pendingActivation && !failure)
+  )
     timer = setTimeout(() => void reload(), POLL_MS);
 });
 onScopeDispose(() => {
@@ -58,7 +61,9 @@ function install(plugin: Plugin | null): void {
 }
 function finish(plugins: Plugins): void {
   adopt(plugins);
-  done.value = operation.value?.done;
+  // Stored, but it does not run. The details say so.
+  const failed = plugins.plugins.some(({ id, failure }) => id === chosenId.value && failure);
+  done.value = failed ? undefined : operation.value?.done;
   operation.value = undefined;
   if (chosen.value === undefined) isPanelOpen.value = false;
 }
@@ -90,7 +95,7 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
   <div class="notices">
     <NoticeBox v-if="done && !isPanelOpen" tone="ok" :title="done" />
     <NoticeBox v-if="data?.restartRequired" tone="warn" title="Restart required">
-      What runs differs from what is chosen. {{ RESTART_TEXT }}
+      What runs differs from what is chosen until Trickstarr restarts. It cannot do that itself.
     </NoticeBox>
     <NoticeBox
       v-if="data?.reconciliationError"
@@ -135,7 +140,7 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
           </span>
           <span class="versions mono">
             <template v-if="plugin.activeVersion && plugin.activeVersion !== plugin.desiredVersion">
-              <span class="sr-only">Loaded is </span>{{ plugin.activeVersion }}
+              <span class="sr-only">Running is </span>{{ plugin.activeVersion }}
               <span aria-hidden="true">→</span><span class="sr-only">, chosen is </span>
             </template>
             {{ plugin.desiredVersion }}
@@ -145,7 +150,7 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
       </li>
     </ul>
     <section v-if="data.removed.length > 0" class="section">
-      <h2>Removed, but loaded until the restart</h2>
+      <h2>Removed, finishing calls</h2>
       <ul>
         <li v-for="plugin in data.removed" :key="plugin.id" class="mono">
           {{ plugin.id }} {{ plugin.version }} <StatusTag :label="stateOf(plugin)" />
@@ -156,8 +161,8 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
   <p v-else-if="!error" class="muted">Asking the server…</p>
   <PluginRecovery v-if="status" :status="status" @restored="reload" />
   <p class="section muted text">
-    Installed plugins run as trusted code inside the Trickstarr process and are not sandboxed.
-    Install only code that you trust, for sources that you may use.
+    Installed plugins run as trusted code in processes of their own and are not sandboxed. Install
+    only code that you trust, for sources that you may use.
   </p>
 
   <SidePanel v-model:visible="isPanelOpen" :title="chosenId ?? ''">

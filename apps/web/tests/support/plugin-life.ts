@@ -21,7 +21,7 @@ const pluginPanel = (page: Page) => ({
 
 /**
  * One continuous browser context and store per viewport. Each transition gets its own test
- * deadline because creating five real Fastify instances can exhaust a single deadline under load.
+ * deadline, because all of them together can exhaust a single one under load.
  */
 export function describePluginLife(ui: Ui, name: string, context?: BrowserContextOptions): void {
   describe(name, { concurrent: false, shuffle: false }, () => {
@@ -70,21 +70,21 @@ export function describePluginLife(ui: Ui, name: string, context?: BrowserContex
       await pluginPanel(page).dialog.waitFor();
     });
 
-    step(2, 'enables the plugin on restart', async () => {
+    step(2, 'enables the plugin, which runs at once and after a restart', async () => {
       const panel = pluginPanel(page);
       await press(page, 'Enable');
-      await page.getByText('not sandboxed').last().waitFor();
+      await page.getByText('no sandbox').last().waitFor();
       await press(page, 'Enable');
-      await panel.dialog.getByText('Starts with a restart').waitFor();
+      await panel.dialog.getByText('lantern is enabled').waitFor();
       await page.keyboard.press('Escape');
       await panel.dialog.waitFor({ state: 'hidden' });
-      await restartNotice(page).waitFor();
-      await stage.restart(page);
       await stateIn(page, 'Running').waitFor();
       expect(await restartNotice(page).count()).toBe(0);
+      await stage.restart(page);
+      await stateIn(page, 'Running').waitFor();
     });
 
-    step(3, 'installs an archive and selects the update on restart', async () => {
+    step(3, 'installs an archive and changes to it', async () => {
       const panel = pluginPanel(page);
       await panel.open();
       await press(page, 'Get another version');
@@ -98,29 +98,24 @@ export function describePluginLife(ui: Ui, name: string, context?: BrowserContex
       expect(await use.isDisabled()).toBe(true);
       await page.getByRole('checkbox').check();
       await use.click();
-      await panel.dialog.getByText('Changes with a restart').waitFor();
+      await panel.dialog.getByText('1.1.0 is the chosen version of lantern').waitFor();
       await page.keyboard.press('Escape');
       await panel.dialog.waitFor({ state: 'hidden' });
-      await page.getByText('1.0.0 →').waitFor();
-      await stage.restart(page);
-      await stateIn(page, 'Running').waitFor();
       await page.getByRole('button', { name: /^lantern.*1\.1\.0.*Running/ }).waitFor();
     });
 
-    step(4, 'rolls back to the previous version on restart', async () => {
+    step(4, 'rolls back to the previous version', async () => {
       const panel = pluginPanel(page);
       await panel.open();
       await press(page, 'Roll back to 1.0.0');
       await press(page, 'Roll back');
-      await panel.dialog.getByText('Changes with a restart').waitFor();
+      await panel.dialog.getByText('lantern was rolled back').waitFor();
       await page.keyboard.press('Escape');
       await panel.dialog.waitFor({ state: 'hidden' });
-      await stage.restart(page);
-      await stateIn(page, 'Running').waitFor();
       await page.getByRole('button', { name: /^lantern.*1\.0\.0.*Running/ }).waitFor();
     });
 
-    step(5, 'removes a version, disables the plugin and removes it across restart', async () => {
+    step(5, 'removes a version, disables the plugin and removes it', async () => {
       const panel = pluginPanel(page);
       await panel.open();
       await press(page, 'Remove 1.1.0');
@@ -128,13 +123,12 @@ export function describePluginLife(ui: Ui, name: string, context?: BrowserContex
       await page.getByText('Version 1.1.0 of lantern was removed').waitFor();
       await press(page, 'Disable');
       await press(page, 'Disable');
-      await panel.dialog.getByText('Stopped, still loaded').waitFor();
+      await panel.dialog.getByText('Disabled', { exact: true }).waitFor();
       await panel.dialog.getByRole('button', { name: 'Remove', exact: true }).click();
       await press(page, 'Remove');
       await page.getByText('lantern was removed').waitFor();
-      await page.getByText('Removed, but loaded until the restart').waitFor();
-      await stage.restart(page);
       await page.getByText('No plugin is installed.').waitFor();
+      expect(await restartNotice(page).count()).toBe(0);
       expect(complaints).toEqual([]);
     });
   });

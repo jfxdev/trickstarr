@@ -137,6 +137,7 @@ export const plugin = (id: string, more: Partial<Plugin> = {}): Plugin => ({
   desiredVersion: '1.0.0',
   previousVersion: null,
   activeVersion: '1.0.0',
+  failure: null,
   pendingActivation: false,
   versions: [pluginVersion('1.0.0')],
   ...more,
