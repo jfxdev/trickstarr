@@ -90,6 +90,38 @@ the registry.
 The rest is [as with every other source](plugin-management.md#the-administrative-api): preview, approve the digest, enable,
 restart.
 
+### Find a version
+
+In the dialog, enter the package and choose **Find versions** beside **Exact version**. Choosing one from the list fills in the field, and
+you can always type a version yourself. With the API:
+
+```sh
+admin "$api/plugin-versions" \
+  --json '{"source": {"type": "npm", "registry": "forge", "package": "@my-org/my-provider"}}'
+```
+
+```json
+{
+  "registry": "forge",
+  "package": "@my-org/my-provider",
+  "versions": [
+    { "version": "0.1.10", "prerelease": false, "installable": true, "installed": false },
+    { "version": "0.1.9", "prerelease": false, "installable": true, "installed": true }
+  ],
+  "truncated": false
+}
+```
+
+- The newest version comes first, by SemVer. There are at most 100, and `truncated` says that older ones are missing.
+- `installable` is `false` if the registry shows no single SHA-512 digest of the version. The preview can still refuse others.
+- `installed` means that you have this version from this host, **with the same digest.**
+- **The list approves nothing.** Preview and approval stay as they are.
+- Trickstarr asks the registry only when you do. It never looks for updates, lists no packages, and cannot list the public npm.
+
+[ADR 033](adr/033-registry-version-listing.md) has the reasons.
+
+### Declare it
+
 **Declarative mode.** The pipeline below prints the three digests:
 
 ```yaml
@@ -196,8 +228,8 @@ docker compose -f docker/compose.yaml exec trickstarr node -e \
 
 ## Tested with
 
-Forgejo 15.0.3, by `tests/integration/real-forgejo.test.ts`: a private organization, publishing with npm, both modes, update
-and rollback, and refusals. It is optional and does not run in CI. To run it, name a Forgejo program:
+Forgejo 16.0.3, by `tests/integration/real-forgejo.test.ts`: a private organization, publishing with npm, listing versions, both
+modes, update and rollback, and refusals. It is optional and does not run in CI. To run it, name a Forgejo program:
 
 ```sh
 TRICKSTARR_TEST_FORGEJO=/path/to/forgejo pnpm exec vitest run --project node tests/integration/real-forgejo.test.ts
