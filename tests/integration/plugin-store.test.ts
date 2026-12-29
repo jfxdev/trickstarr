@@ -67,41 +67,34 @@ const versions = ({ registry }: Application) =>
   registry.list().map(({ enabled, manifest }) => [manifest.id, manifest.version, enabled]);
 
 describe('managed plugins', () => {
-  // Distinct content, because Node.js runs equal modules only once.
   const request = (version: string, overrides: object = {}, extra = 'managed') =>
     installRequest({ version, ...overrides }, extra);
 
-  it('run after they have been enabled and the server has been restarted, not before', async () => {
+  it('run as soon as they have been enabled, not before, and after a restart', async () => {
     const first = await start();
     expect(versions(first)).toEqual([]);
     await managerOf(first).install(request('1.0.0'));
-    await expect(managerOf(first).enable('sample')).resolves.toMatchObject({
-      restartRequired: true,
-      plugins: [{ active: null }],
-    });
     expect(versions(first)).toEqual([]);
     expect(executed()).toEqual([]);
-
-    const second = await restart();
-    expect(versions(second)).toEqual([['sample', '1.0.0', true]]);
-    expect(second.sources()).toMatchObject([{ providerId: 'sample', health: 'healthy' }]);
-    expect(executed()).toEqual(['sample@1.0.0']);
-    await expect(managerOf(second).status()).resolves.toMatchObject({
+    await expect(managerOf(first).enable('sample')).resolves.toMatchObject({
       restartRequired: false,
       plugins: [{ active: { version: '1.0.0' }, pendingActivation: false }],
     });
+    expect(versions(first)).toEqual([['sample', '1.0.0', true]]);
+    expect(first.sources()).toMatchObject([{ providerId: 'sample' }]);
+    expect(executed()).toEqual(['sample@1.0.0']);
 
-    // Another version is only prepared, and the running one stays as it is.
-    await managerOf(second).install(request('1.1.0'));
-    await expect(managerOf(second).selectVersion('sample', '1.1.0')).resolves.toMatchObject({
-      restartRequired: true,
-    });
-    expect(versions(second)).toEqual([['sample', '1.0.0', true]]);
+    await managerOf(first).install(request('1.1.0'));
     expect(executed()).toHaveLength(1);
+    await expect(managerOf(first).selectVersion('sample', '1.1.0')).resolves.toMatchObject({
+      restartRequired: false,
+    });
+    expect(versions(first)).toEqual([['sample', '1.1.0', true]]);
 
-    const third = await restart();
-    expect(versions(third)).toEqual([['sample', '1.1.0', true]]);
-    expect(executed()).toEqual(['sample@1.0.0', 'sample@1.1.0']);
+    const second = await restart();
+    expect(versions(second)).toEqual([['sample', '1.1.0', true]]);
+    expect(second.sources()).toMatchObject([{ providerId: 'sample', health: 'healthy' }]);
+    expect(executed()).toEqual(['sample@1.0.0', 'sample@1.1.0', 'sample@1.1.0']);
   });
 
   it('do not run while they are disabled, not even as far as being read', async () => {
@@ -136,6 +129,7 @@ describe('managed plugins', () => {
         await managerOf(first).install(request('1.0.0', { id }, name));
         await managerOf(first).enable(id);
       }
+      forgetRuns();
       const parent = 'plugins/artifacts/sample/1.0.0';
       const [stored = ''] = readdirSync(join(data.root, parent));
       const file = join(parent, stored, name);
@@ -159,7 +153,9 @@ describe('managed plugins', () => {
     const first = await start({ providers: { sample: { config: { key: 'value' } } } });
     expect(logs.text()).toContain('not installed is ignored');
     await managerOf(first).install(request('1.0.0', { configSchema }));
+    // The file was read at the start, also what it says about a plugin that was not there yet.
     await managerOf(first).enable('sample');
+    expect(first.registry.list()).toMatchObject([{ enabled: true, config: { key: 'value' } }]);
 
     const providers = { sample: { priority: 5, config: { key: 'value' } } };
     const second = await restart({ providers });
@@ -168,6 +164,24 @@ describe('managed plugins', () => {
 
     // As in manual mode, what is enabled has to be configured properly.
     await expect(restart()).rejects.toMatchObject({ code: 'PROVIDERS_INVALID' });
+  });
+
+  it('are not enabled without the configuration that they need', async () => {
+    const configSchema = {
+      type: 'object',
+      properties: { key: { type: 'string' } },
+      required: ['key'],
+      additionalProperties: false,
+    };
+    const first = await start();
+    await managerOf(first).install(request('1.0.0', { configSchema }));
+    await expect(managerOf(first).enable('sample')).rejects.toMatchObject({
+      reason: 'PREFLIGHT_FAILED',
+    });
+    await expect(managerOf(first).status()).resolves.toMatchObject({
+      plugins: [{ enabled: false, state: 'disabled' }],
+    });
+    expect(executed()).toEqual([]);
   });
 
   it('stop startup when the lockfile cannot be used', async () => {
@@ -208,22 +222,17 @@ describe('managed plugins', () => {
     expect(versions(second)).toEqual([['sample', '1.0.0', true]]);
   });
 
-  it('keep what runs until the next start, even if it is removed', async () => {
-    const first = await start();
-    await managerOf(first).install(request('1.0.0', {}, 'removed'));
-    await managerOf(first).enable('sample');
-    const second = await restart();
-    const files = () => data.files().filter((path) => path.endsWith('plugin.mjs'));
-    const before = files();
-    await expect(managerOf(second).remove('sample')).resolves.toMatchObject({
+  it('go at once when they are removed, with their files', async () => {
+    const server = await start();
+    await managerOf(server).install(request('1.0.0', {}, 'removed'));
+    await managerOf(server).enable('sample');
+    await expect(managerOf(server).remove('sample')).resolves.toMatchObject({
       plugins: [],
-      removed: [{ id: 'sample' }],
-      restartRequired: true,
+      restartRequired: false,
     });
-    expect(files()).toEqual(before);
-    expect(versions(second)).toEqual([['sample', '1.0.0', true]]);
-    expect(versions(await restart())).toEqual([]);
-    expect(files()).toEqual([]);
+    expect(versions(server)).toEqual([]);
+    expect(data.files().filter((path) => path.endsWith('plugin.mjs'))).toEqual([]);
+    await expect(managerOf(server).status()).resolves.toMatchObject({ removed: [] });
   });
 
   it('let the next server have the store when one could not start', async () => {

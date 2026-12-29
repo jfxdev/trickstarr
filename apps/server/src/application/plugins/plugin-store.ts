@@ -1,4 +1,4 @@
-import type { InstalledVersion, PluginState } from '../../domain/managed-plugin.js';
+import type { ActivePlugin, InstalledVersion, PluginState } from '../../domain/managed-plugin.js';
 import type { PluginSource } from '../../domain/plugin.js';
 
 /**
@@ -53,11 +53,10 @@ export interface PluginStore {
   verify(id: string, version: InstalledVersion): Promise<void>;
   /** Removes what interrupted changes left behind. */
   recover(): Promise<void>;
-  /**
-   * Where the loader finds the plugins that are to run. It verifies them again. No change removes their files any
-   * more, not even that of the plugin itself, until the store is opened the next time.
-   */
-  activate(state: PluginState): PluginSource;
+  /** Where the loader finds the plugins that are to run. It verifies them again. */
+  sourceOf(state: PluginState): PluginSource;
+  /** Where one installed version is now. A repair moves it. */
+  find(plugin: ActivePlugin): Promise<PluginSource>;
   /** Refuses further changes, waits for the current one and lets another process own the store. */
   close(): Promise<void>;
 }

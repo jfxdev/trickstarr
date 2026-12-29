@@ -60,7 +60,7 @@ function managed({ acquisition, plugins }: Application) {
 }
 
 describe('plugins from a source', () => {
-  it('are previewed, approved, installed, enabled, and run after a restart without a network', async () => {
+  it('are previewed, approved, installed, enabled, and run at once and after a restart without a network', async () => {
     publishNpm(network, pluginArchive({}, 'acquired'));
     const { acquisition, plugins } = managed(await start());
     const { integrity, plugin } = await acquisition.preview(npmSelection);
@@ -70,13 +70,16 @@ describe('plugins from a source', () => {
       expected: plugin,
     });
     expect(status).toMatchObject({ restartRequired: false, plugins: [{ enabled: false }] });
-    await expect(plugins.enable('sample')).resolves.toMatchObject({ restartRequired: true });
-    expect(executed()).toEqual([]);
+    await expect(plugins.enable('sample')).resolves.toMatchObject({
+      restartRequired: false,
+      plugins: [{ state: 'active' }],
+    });
+    expect(executed()).toEqual(['sample@1.0.0']);
 
     network.reset();
     const { registry } = await start();
     expect(registry.list()).toMatchObject([{ enabled: true, manifest: { id: 'sample' } }]);
-    expect(executed()).toEqual(['sample@1.0.0']);
+    expect(executed()).toEqual(['sample@1.0.0', 'sample@1.0.0']);
     expect(network.connections).toEqual([]);
   });
 

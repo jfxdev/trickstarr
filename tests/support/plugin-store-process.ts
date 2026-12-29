@@ -55,8 +55,7 @@ const stopping: PluginStore = {
 };
 const manager = createPluginManager({
   store: stopping,
-  active: [],
-  runtime: { providers: () => [], drain: () => Promise.resolve() },
+  runner: undefined,
   limits: DEFAULT_PLUGIN_STORE,
   hasher: contentHasher,
   clock: systemClock,

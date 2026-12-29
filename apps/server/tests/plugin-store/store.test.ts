@@ -215,6 +215,8 @@ describe('an unusable lockfile', () => {
     await manager.enable('sample');
     writeFileSync(data.lockfile, 'broken');
     cpSync(at('plugins/recovery/plugins.lock.json'), data.lockfile);
+    // What ran is taken out of service as well.
+    await manager.status();
     await expect(manager.status()).resolves.toEqual(before);
   });
 });
@@ -255,56 +257,50 @@ describe('leftovers', () => {
 });
 
 describe('the files of running plugins', () => {
-  /** A server that runs what is enabled. */
+  // A process has read them already.
   const running = async () => {
-    const first = await install();
-    await first.manager.enable('sample');
-    const active = [{ id: 'sample', version: '1.0.0', ...digests }];
-    const server = await data.open({ active });
-    const { allow } = server.store.activate(await server.store.read());
-    expect(allow).toMatchObject([{ id: 'sample', path: VERSION }]);
+    const server = await install();
+    await server.manager.enable('sample');
+    expect(server.runner.view('sample').active).toMatchObject({ version: '1.0.0' });
     return server;
   };
   const isStored = () => existsSync(at(VERSION, 'plugin.mjs'));
 
-  it('stay until the next start when the plugin is removed', async () => {
+  it('go with the plugin, and the same version again gets a place of its own', async () => {
     const { manager, store } = await running();
     await expect(manager.remove('sample')).resolves.toMatchObject({ plugins: [] });
-    // Neither a later change nor a cleanup takes them.
-    await manager.install(installRequest({ id: 'other' }));
     await store.recover();
-    expect(isStored()).toBe(true);
-    // The same version again gets a place of its own.
-    const { plugins } = await manager.install(installRequest());
-    expect(plugins.find(({ id }) => id === 'sample')?.versions[0]?.generation).toBeGreaterThan(1);
-    expect(isStored()).toBe(true);
-
-    const next = await data.open();
-    await next.store.recover();
     expect(isStored()).toBe(false);
-    for (const plugin of (await next.store.read()).plugins) {
-      for (const version of plugin.versions) await next.store.verify(plugin.id, version);
+    const { plugins } = await manager.install(installRequest());
+    expect(plugins[0]?.versions[0]?.generation).toBeGreaterThan(1);
+    expect(isStored()).toBe(false);
+    for (const plugin of (await store.read()).plugins) {
+      for (const version of plugin.versions) await store.verify(plugin.id, version);
     }
   });
 
-  it('stay while a repair replaces them', async () => {
-    const { manager } = await running();
+  it('can be repaired while it runs', async () => {
+    const { manager, store } = await running();
     rmSync(at(VERSION, 'manifest.json'));
     await manager.install(installRequest());
-    expect(isStored()).toBe(true);
-    expect(readdirSync(at('plugins/artifacts/sample/1.0.0'))).toHaveLength(2);
+    for (const plugin of (await store.read()).plugins) {
+      for (const version of plugin.versions) await store.verify(plugin.id, version);
+    }
+    await expect(manager.enable('sample')).resolves.toMatchObject({
+      plugins: [{ state: 'active' }],
+    });
   });
 
-  it('cannot be removed as a version, even if another one is desired', async () => {
+  it('are kept for the version that is desired and for the one to go back to', async () => {
     const { manager } = await running();
-    for (const version of ['1.1.0', '1.2.0']) {
-      await manager.install(installRequest({ version }));
-      await manager.selectVersion('sample', version);
-    }
+    await manager.install(installRequest({ version: '1.1.0' }));
+    await manager.selectVersion('sample', '1.1.0');
     const before = data.files();
-    await expect(reasonOf(manager.removeVersion('sample', '1.0.0'))).resolves.toBe(
-      'VERSION_IN_USE',
-    );
+    for (const version of ['1.0.0', '1.1.0']) {
+      await expect(reasonOf(manager.removeVersion('sample', version))).resolves.toBe(
+        'VERSION_IN_USE',
+      );
+    }
     expect(data.files()).toEqual(before);
   });
 });

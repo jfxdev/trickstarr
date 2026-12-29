@@ -6,30 +6,37 @@ import type { ProviderManifestInput } from '@trickstarr/sdk';
 import {
   createCounters,
   createPluginManager,
+  createPluginRunner,
   createProviderCalls,
   DEFAULT_PLUGIN_STORE,
   DEFAULT_SEARCH,
   DRAIN_GRACE_MS,
+  implementationOf,
   openFilesystemPluginStore,
   PluginManagementError,
   type ActivePlugin,
   type InstallRequest,
   type PluginPackage,
-  type PluginRuntime,
+  type PluginFailure,
+  type PluginFailureCode,
+  type PluginManagerOptions,
+  type PluginProcess,
   type PluginStore,
   type PluginStoreLimits,
+  type PluginStoreMode,
+  type StartedPlugin,
 } from '@trickstarr/server';
 import { contentHasher } from '../../src/infrastructure/content-hasher.js';
-import { createFakeExecutor, type FakeProvider } from '../../../../tests/support/fake-executor.js';
+import {
+  createFakeExecutor,
+  fakeEntry,
+  type FakeProvider,
+} from '../../../../tests/support/fake-executor.js';
 import { sha256 } from '../../../../tests/support/plugin-directory.js';
+import { recordRun } from '../../../../tests/support/plugin-runs.js';
 import { sampleManifestInput } from '../../../../tests/support/sample-provider.js';
 
-/** Synthetic plugins record that they ran, so tests can prove that one did not. */
-const runs = globalThis as { managedPluginRuns?: string[] };
-export const executed = (): readonly string[] => (runs.managedPluginRuns ??= []);
-export const forgetRuns = (): void => {
-  runs.managedPluginRuns = [];
-};
+export { executed, forgetRuns } from '../../../../tests/support/plugin-runs.js';
 
 export function pluginPackage(
   overrides: Partial<ProviderManifestInput> = {},
@@ -37,9 +44,7 @@ export function pluginPackage(
 ): PluginPackage & { readonly digests: { manifestSha256: string; artifactSha256: string } } {
   const manifest = Buffer.from(JSON.stringify({ ...sampleManifestInput, ...overrides }));
   const { id, version } = { ...sampleManifestInput, ...overrides };
-  // A nonce, because Node.js runs a module only once per distinct content.
-  const artifact = Buffer.from(`// ${extra}
-(globalThis.managedPluginRuns ??= []).push(${JSON.stringify(`${id}@${version}`)});
+  const artifact = Buffer.from(`${recordRun(`${id}@${version}`)}// ${extra}
 export default { manifest: ${manifest.toString()}, search() {}, resolve() {}, health() {} };`);
   const digests = { manifestSha256: sha256(manifest), artifactSha256: sha256(artifact) };
   return { manifest, artifact, digests };
@@ -57,6 +62,37 @@ export function installRequest(
   };
 }
 
+export interface FakePluginProcess extends PluginProcess {
+  readonly plugin: ActivePlugin;
+  closed: boolean;
+  up: boolean;
+  /** Ends it for good, as after too many failures. */
+  giveUp(code: PluginFailureCode): void;
+}
+
+function fakeProcess(plugin: ActivePlugin): FakePluginProcess {
+  let giveUp: (code: PluginFailureCode) => void = () => undefined;
+  const failed = new Promise<PluginFailureCode>((resolve) => {
+    giveUp = resolve;
+  });
+  const process: FakePluginProcess = {
+    plugin,
+    closed: false,
+    up: true,
+    failed,
+    giveUp: (code) => {
+      process.up = false;
+      giveUp(code);
+    },
+    status: () => ({ up: process.up, restarts: 0, residentBytes: null }),
+    close: () => {
+      process.closed = true;
+      return Promise.resolve();
+    },
+  };
+  return process;
+}
+
 /** A temporary data directory. Every `open` stands for a process of its own, which starts after the last has ended. */
 export function dataDirectory() {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'trickstarr-data-')));
@@ -72,13 +108,29 @@ export function dataDirectory() {
     lockfile: join(root, 'plugins.lock.json'),
     async open({
       active = [],
+      failed = [],
       behavior = {},
+      start = () => Promise.resolve(),
+      check,
+      safeMode = false,
+      mode,
+      wrapStore = (inner) => inner,
       limits = {},
       sdkVersion,
     }: {
+      /** What the start of the server has put into service. */
       active?: readonly ActivePlugin[];
-      /** What every active plugin does. */
+      /** What it could not start. */
+      failed?: readonly PluginFailure[];
+      /** What every plugin does. */
       behavior?: Omit<FakeProvider, 'manifest' | 'enabled'>;
+      /** Takes the place of the start of a process, which succeeds at once unless set. */
+      start?: (plugin: ActivePlugin, signal: AbortSignal) => Promise<void>;
+      check?: PluginManagerOptions['check'];
+      safeMode?: boolean;
+      mode?: PluginStoreMode;
+      /** Lets the store fail for the manager. */
+      wrapStore?: (store: PluginStore) => PluginStore;
       limits?: Partial<PluginStoreLimits>;
       sdkVersion?: string;
     } = {}) {
@@ -86,30 +138,58 @@ export function dataDirectory() {
       await owner?.close();
       const store = await openFilesystemPluginStore({ directory: root, logger });
       owner = store;
-      const executor = createFakeExecutor(
-        ...active.map(({ id, version }) => ({ ...behavior, manifest: { id, version } })),
-      );
+      const fakeOf = (plugin: ActivePlugin): FakeProvider => ({
+        ...behavior,
+        manifest: { id: plugin.id, version: plugin.version },
+        implementation: implementationOf(plugin),
+      });
+      const executor = createFakeExecutor(...active.map(fakeOf));
+      const processes: FakePluginProcess[] = [];
+      const run = (plugin: ActivePlugin): StartedPlugin => {
+        const process = fakeProcess(plugin);
+        processes.push(process);
+        return {
+          plugin,
+          process,
+          publish: () => executor.activate(fakeEntry(fakeOf(plugin)), DRAIN_GRACE_MS),
+        };
+      };
       const calls = createProviderCalls({
         executor,
         clock,
         instrumentation: createCounters(),
         limits: DEFAULT_SEARCH,
       });
-      const runtime: PluginRuntime = {
-        providers: () => executor.providers(),
-        drain: (id) => executor.drain(id, DRAIN_GRACE_MS),
-      };
+      const runner = createPluginRunner({
+        initial: { running: active.map(run), failed },
+        logger,
+        runtime: {
+          start: async (plugin, signal) => {
+            await start(plugin, signal);
+            return run(plugin);
+          },
+          retire: (id) => executor.retire(id, DRAIN_GRACE_MS),
+          suspend: (id) => {
+            void executor.drain(id, 0);
+          },
+          activeCalls: (id) =>
+            [...executor.providers(), ...executor.leaving()]
+              .filter(({ manifest }) => manifest.id === id)
+              .reduce((sum, provider) => sum + provider.active, 0),
+        },
+      });
       const manager = createPluginManager({
-        store,
-        active,
-        runtime,
+        store: wrapStore(store),
+        runner: safeMode ? undefined : runner,
+        ...(check === undefined ? {} : { check }),
+        ...(mode === undefined ? {} : { mode }),
         limits: { ...DEFAULT_PLUGIN_STORE, ...limits },
         hasher: contentHasher,
         clock,
         logger,
         ...(sdkVersion === undefined ? {} : { sdkVersion }),
       });
-      return { store, manager, logger, calls, runtime, executor };
+      return { store, manager, logger, calls, executor, runner, processes };
     },
     /** The last process has died, so it closes nothing. Whoever calls this has to free its lock. */
     abandon: () => {

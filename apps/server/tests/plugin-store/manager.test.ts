@@ -1,7 +1,12 @@
 import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderManifestInput } from '@trickstarr/sdk';
-import type { InstallRequest, PluginPackage, PluginProvenance } from '@trickstarr/server';
+import {
+  PluginLoadError,
+  type InstallRequest,
+  type PluginPackage,
+  type PluginProvenance,
+} from '@trickstarr/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   dataDirectory,
@@ -107,6 +112,7 @@ describe('installing', () => {
           ],
           state: 'disabled',
           active: null,
+          failure: null,
           activeCalls: 0,
           pendingActivation: false,
         },
@@ -259,9 +265,13 @@ describe('the desired state', () => {
       'plugin installed',
       'plugin installed',
       'plugin enabled',
+      'plugin in service',
       'plugin version selected',
+      'plugin in service',
       'plugin version selected',
+      'plugin in service',
       'plugin disabled',
+      'plugin stopped',
     ]);
   });
 
@@ -274,7 +284,10 @@ describe('the desired state', () => {
     await manager.selectVersion('sample', '1.0.0');
     await manager.disable('sample');
     await manager.disable('sample');
-    expect(logger.entries).toHaveLength(length + 1);
+    expect(logger.entries.slice(length).map(({ message }) => message)).toEqual([
+      'plugin disabled',
+      'plugin stopped',
+    ]);
   });
 
   it('refuses what is not installed, without repeating it', async () => {
@@ -351,12 +364,10 @@ describe('the version to go back to', () => {
 
 describe('removing', () => {
   it('keeps the versions that are in use', async () => {
-    const { digests } = pluginPackage({ version: '1.2.0' });
-    const { manager } = await data.open({
-      active: [{ id: 'sample', version: '1.2.0', ...digests }],
-    });
+    const { manager } = await data.open();
     for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0']) await manager.install(v(version));
-    // Running: 1.2.0. That is also the one to go back to.
+    await manager.selectVersion('sample', '1.2.0');
+    await manager.enable('sample');
     await manager.selectVersion('sample', '1.1.0');
     for (const version of ['1.1.0', '1.2.0']) {
       await expect(reasonOf(manager.removeVersion('sample', version))).resolves.toBe(
@@ -380,67 +391,54 @@ describe('removing', () => {
 });
 
 describe('desired and active state', () => {
-  const active = [{ id: 'sample', version: '1.0.0', ...pluginPackage().digests }];
-
-  it('differ until the next start', async () => {
-    const { manager: setup } = await data.open({ active: [] });
-    await expect(setup.install(v('1.0.0'))).resolves.toMatchObject({
+  it('agree as soon as a command has answered', async () => {
+    const { manager } = await data.open();
+    await expect(manager.install(v('1.0.0'))).resolves.toMatchObject({
       restartRequired: false,
       plugins: [{ active: null, pendingActivation: false }],
     });
-    await expect(setup.enable('sample')).resolves.toMatchObject({
-      restartRequired: true,
-      plugins: [{ active: null, pendingActivation: true }],
-    });
-
-    const { manager } = await data.open({ active });
-    await expect(manager.status()).resolves.toMatchObject({
+    await expect(manager.enable('sample')).resolves.toMatchObject({
       restartRequired: false,
       plugins: [{ active: { version: '1.0.0' }, pendingActivation: false }],
     });
-    await expect(manager.disable('sample')).resolves.toMatchObject({
-      restartRequired: true,
-      plugins: [{ enabled: false, active: { version: '1.0.0' }, pendingActivation: true }],
-    });
-    // Out of service until the next start, although it is the right version.
-    await expect(manager.enable('sample')).resolves.toMatchObject({
-      restartRequired: true,
-      plugins: [{ state: 'activation-pending', active: { version: '1.0.0' } }],
-    });
     await manager.install(v('1.1.0'));
     await expect(manager.selectVersion('sample', '1.1.0')).resolves.toMatchObject({
-      restartRequired: true,
-      plugins: [{ desiredVersion: '1.1.0', active: { version: '1.0.0' } }],
+      restartRequired: false,
+      plugins: [{ desiredVersion: '1.1.0', active: { version: '1.1.0' } }],
     });
   });
 
   it('remember the running version as the one to go back to', async () => {
-    const { manager } = await data.open({ active });
+    const { manager } = await data.open({
+      start: ({ version }) =>
+        version === '1.1.0'
+          ? Promise.reject(new PluginLoadError('IMPORT_FAILED', 'injected'))
+          : Promise.resolve(),
+    });
     for (const version of ['1.0.0', '1.1.0', '1.2.0']) await manager.install(v(version));
+    await manager.enable('sample');
     await manager.selectVersion('sample', '1.1.0');
     // 1.1.0 has never run, so it is not known to work.
     await expect(manager.selectVersion('sample', '1.2.0')).resolves.toMatchObject({
       plugins: [{ desiredVersion: '1.2.0', previousVersion: '1.0.0' }],
     });
     await expect(manager.selectVersion('sample', '1.0.0')).resolves.toMatchObject({
-      plugins: [{ desiredVersion: '1.0.0', previousVersion: null }],
+      plugins: [{ desiredVersion: '1.0.0', previousVersion: '1.2.0' }],
     });
   });
 
-  it('show a removed plugin while it runs, and notice other content under the same version', async () => {
-    const { manager } = await data.open({ active });
+  it('notice other content under the same version', async () => {
+    const { manager, calls } = await data.open();
     await manager.install(v('1.0.0'));
     await manager.enable('sample');
-    await expect(manager.remove('sample')).resolves.toEqual({
-      plugins: [],
-      removed: [{ ...active[0], state: 'stopped', activeCalls: 0 }],
-      restartRequired: true,
-    });
+    const implementation = () => calls.providers()[0]?.implementation;
+    const before = implementation();
+    await manager.remove('sample');
     await manager.install(installRequest({}, 'other content'));
     await expect(manager.enable('sample')).resolves.toMatchObject({
       removed: [],
-      restartRequired: true,
-      plugins: [{ desiredVersion: '1.0.0', active: active[0], pendingActivation: true }],
+      plugins: [{ desiredVersion: '1.0.0', state: 'active' }],
     });
+    expect(implementation()).not.toBe(before);
   });
 });

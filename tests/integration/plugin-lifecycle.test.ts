@@ -1,15 +1,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { createApplication, type Application, type SearchResponse } from '@trickstarr/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tgz } from '../../apps/server/tests/support/archive.js';
 import { dataDirectory } from '../../apps/server/tests/support/plugin-store.js';
 import { captureLogs, ENV } from '../support/env.js';
 import { sha256 } from '../support/plugin-directory.js';
+import { executed, forgetRuns, pluginGate, recordRun } from '../support/plugin-runs.js';
 import { sampleManifestInput } from '../support/sample-provider.js';
-
-/** Lets a test hold up what the plugins do. They are external modules, which only share this object. */
-const shared = globalThis as { pluginGate?: (() => Promise<void>) | undefined };
 
 let data: ReturnType<typeof dataDirectory>;
 let logs: ReturnType<typeof captureLogs>;
@@ -17,9 +16,10 @@ const started: Application[] = [];
 beforeEach(() => {
   data = dataDirectory();
   logs = captureLogs();
+  forgetRuns();
 });
 afterEach(async () => {
-  shared.pluginGate = undefined;
+  pluginGate.open();
   await Promise.all(started.splice(0).map((application) => application.stop()));
   data.remove();
 });
@@ -55,7 +55,7 @@ function release(version: string, extra = ''): Buffer {
       searchFields: [],
     },
   });
-  const plugin = `${extra}
+  const plugin = `${recordRun(version)}${extra}
 const metadata = { name: 'Reel ${version}', description: null, bio: null, releaseDate: null, attributes: {} };
 export default {
   manifest: ${manifest},
@@ -68,7 +68,7 @@ export default {
     return { items: [item], ...(page < 2 ? { nextCursor: String(page + 1) } : {}) };
   },
   async resolve(ref) {
-    await globalThis.pluginGate?.();
+    ${pluginGate.code}
     if (!ref.startsWith('${version}:')) throw new Error('issued by another version');
     return {
       type: 'magnet', uri: 'magnet:?xt=urn:btih:${'a'.repeat(40)}', category: 'movie', metadata,
@@ -111,151 +111,235 @@ const names = ({ items }: SearchResponse) => items.map((item) => item.release.me
 const idOf = ({ items }: SearchResponse) => items[0]?.release.id ?? '';
 const failed = (code: string) => ({ ok: false, error: { code } });
 
-/** A server that runs the first version. */
+/** A server that runs the first version, which was not there when it started. */
 async function running(): Promise<Application> {
-  const first = await start();
-  await acquire(first, release('1.0.0'));
-  await managerOf(first).enable('sample');
-  return restart();
+  const application = await start();
+  await acquire(application, release('1.0.0'));
+  await managerOf(application).enable('sample');
+  return application;
+}
+
+/** Closes the gate, and resolves with a call that waits behind it. */
+async function held(application: Application, id: string) {
+  pluginGate.close();
+  const call = resolve(application, id);
+  await vi.waitFor(() => {
+    expect(pluginGate.entered()).toBe(true);
+  });
+  return { call };
 }
 
 describe('an external plugin', () => {
+  it('serves as soon as it is enabled, and not before', async () => {
+    const application = await start();
+    await acquire(application, release('1.0.0'));
+    expect(executed()).toEqual([]);
+    expect(application.registry.list()).toEqual([]);
+    await expect(search(application)).resolves.toMatchObject({ items: [], providers: [] });
+    await expect(managerOf(application).enable('sample')).resolves.toMatchObject({
+      restartRequired: false,
+      plugins: [{ state: 'active', active: { version: '1.0.0' }, failure: null }],
+    });
+    expect(names(await search(application))).toEqual(['Reel 1.0.0']);
+    expect(application.sources()).toMatchObject([{ providerId: 'sample' }]);
+
+    // It is as after a restart.
+    const next = await restart();
+    expect(names(await search(next))).toEqual(['Reel 1.0.0']);
+    expect(executed()).toEqual(['1.0.0', '1.0.0']);
+  });
+
   it('is updated and rolled back, and each version only sees what it has issued', async () => {
-    const first = await running();
-    const old = await search(first);
+    const application = await running();
+    const old = await search(application);
     expect(names(old)).toEqual(['Reel 1.0.0']);
 
     // The update is prepared while the first version goes on.
-    const approval = await acquire(first, release('1.1.0'));
+    const approval = await acquire(application, release('1.1.0'));
+    expect(names(await search(application, old.nextCursor))).toEqual(['Reel 1.0.0']);
     await expect(
-      managerOf(first).selectVersion('sample', '1.1.0', approval),
+      managerOf(application).selectVersion('sample', '1.1.0', approval),
     ).resolves.toMatchObject({
-      restartRequired: true,
-      plugins: [{ state: 'version-pending', active: { version: '1.0.0' } }],
-    });
-    expect(names(await search(first, old.nextCursor))).toEqual(['Reel 1.0.0']);
-    expect(await resolve(first, idOf(old))).toMatchObject({ ok: true });
-
-    const second = await restart();
-    expect(managerOf(second)).toBeDefined();
-    await expect(managerOf(second).status()).resolves.toMatchObject({
       restartRequired: false,
       plugins: [{ state: 'active', active: { version: '1.1.0' }, previousVersion: '1.0.0' }],
     });
-    expect(await resolve(second, idOf(old))).toMatchObject(failed('VERSION_MISMATCH'));
-    await expect(search(second, old.nextCursor)).rejects.toMatchObject({ code: 'CURSOR_MISMATCH' });
-    const updated = await search(second);
+    expect(await resolve(application, idOf(old))).toMatchObject(failed('VERSION_MISMATCH'));
+    await expect(search(application, old.nextCursor)).rejects.toMatchObject({
+      code: 'CURSOR_MISMATCH',
+    });
+    // Not the page of the first version, which is still in the cache.
+    const updated = await search(application);
     expect(names(updated)).toEqual(['Reel 1.1.0']);
 
-    await managerOf(second).rollback('sample', '1.0.0');
-    const third = await restart();
-    expect(names(await search(third))).toEqual(['Reel 1.0.0']);
-    expect(await resolve(third, idOf(updated))).toMatchObject(failed('VERSION_MISMATCH'));
+    await managerOf(application).rollback('sample', '1.0.0');
+    expect(names(await search(application))).toEqual(['Reel 1.0.0']);
+    expect(await resolve(application, idOf(updated))).toMatchObject(failed('VERSION_MISMATCH'));
     // What the first version has issued is good again.
-    expect(await resolve(third, idOf(old))).toMatchObject({ ok: true });
+    expect(await resolve(application, idOf(old))).toMatchObject({ ok: true });
   });
 
-  it('leaves service at once when it is disabled, and is not loaded any more afterwards', async () => {
+  it('is updated without a search that notices more than another version', async () => {
     const application = await running();
-    const found = await search(application);
-    const id = idOf(found);
-    let open = (): void => undefined;
-    let entered = false;
-    shared.pluginGate = () => {
-      entered = true;
-      return new Promise((done) => (open = done));
-    };
-    const call = resolve(application, id);
-    await vi.waitFor(() => {
-      expect(entered).toBe(true);
+    await acquire(application, release('1.1.0'));
+    const seen = new Set<string>();
+    let done = false as boolean;
+    const searching = Array.from({ length: 4 }, async () => {
+      for (let count = 0; !done; count += 1) {
+        // Different words, so that not every answer comes from the cache.
+        const answer = await application.search.search(
+          { query: { category: 'movie', title: `reel ${String(count)}`, pageSize: 1 } },
+          { signal },
+        );
+        expect(answer).toMatchObject({ partial: false, providers: [{ status: 'ok' }] });
+        for (const name of names(answer)) seen.add(name);
+      }
     });
+    const manager = managerOf(application);
+    for (let round = 0; round < 3; round += 1) {
+      await manager.selectVersion('sample', '1.1.0');
+      await manager.rollback('sample', '1.0.0');
+    }
+    done = true;
+    await Promise.all(searching);
+    expect([...seen].sort()).toEqual(['Reel 1.0.0', 'Reel 1.1.0']);
+  });
+
+  it('is disabled, enabled and removed while searches go on', async () => {
+    const application = await running();
+    const statuses = new Set<string>();
+    let done = false as boolean;
+    const searching = Array.from({ length: 4 }, async () => {
+      for (let count = 0; !done; count += 1) {
+        // Without a provider, nothing else lets anybody else have a turn.
+        await setImmediate();
+        const { items, providers } = await application.search.search(
+          { query: { category: 'movie', title: `reel ${String(count)}`, pageSize: 1 } },
+          { signal },
+        );
+        // It answered, it has left, or it is not there. Nothing in between.
+        const [provider] = providers;
+        const status = provider?.error?.code ?? provider?.status ?? 'absent';
+        statuses.add(status);
+        expect(items).toHaveLength(status === 'ok' ? 1 : 0);
+      }
+    });
+    const manager = managerOf(application);
+    for (let round = 0; round < 3; round += 1) {
+      await manager.disable('sample');
+      await manager.enable('sample');
+    }
+    await manager.remove('sample');
+    await search(application);
+    done = true;
+    await Promise.all(searching);
+    expect(['absent', 'ok', 'PROVIDER_STOPPED']).toEqual(expect.arrayContaining([...statuses]));
+    expect(statuses).toContain('ok');
+    expect(application.registry.list()).toEqual([]);
+  });
+
+  it('leaves service at once when it is disabled, and lets a running call finish', async () => {
+    const application = await running();
+    const id = idOf(await search(application));
+    const { call } = await held(application, id);
 
     await expect(managerOf(application).disable('sample')).resolves.toMatchObject({
-      restartRequired: true,
+      restartRequired: false,
       plugins: [{ state: 'draining', activeCalls: 1 }],
     });
-    expect(await resolve(application, id)).toMatchObject(failed('PROVIDER_STOPPED'));
+    expect(await resolve(application, id)).toMatchObject(failed('UNKNOWN_PROVIDER'));
     // Not from the cache either, where this page still is.
-    await expect(search(application)).resolves.toMatchObject({
-      items: [],
-      partial: true,
-      providers: [{ status: 'failed', error: { code: 'PROVIDER_STOPPED' } }],
-    });
-    open();
-    expect(await call).toMatchObject({ ok: true });
-    await expect(managerOf(application).status()).resolves.toMatchObject({
-      plugins: [{ state: 'stopped', activeCalls: 0 }],
-    });
+    await expect(search(application)).resolves.toMatchObject({ items: [], providers: [] });
 
-    const next = await restart();
-    expect(next.registry.list()).toEqual([]);
-    expect(await resolve(next, id)).toMatchObject(failed('UNKNOWN_PROVIDER'));
-    await expect(managerOf(next).status()).resolves.toMatchObject({
-      restartRequired: false,
-      plugins: [{ state: 'disabled' }],
+    // It can come back meanwhile, in another process.
+    await expect(managerOf(application).enable('sample')).resolves.toMatchObject({
+      plugins: [{ state: 'active', activeCalls: 1 }],
+    });
+    expect(executed()).toEqual(['1.0.0', '1.0.0']);
+    pluginGate.open();
+    expect(await call).toMatchObject({ ok: true });
+    expect(await resolve(application, id)).toMatchObject({ ok: true });
+    await expect(managerOf(application).status()).resolves.toMatchObject({
+      plugins: [{ state: 'active', activeCalls: 0 }],
     });
   });
 
   it('keeps the store to its server until the last call has ended', async () => {
     const application = await running();
-    const id = idOf(await search(application));
-    let open = (): void => undefined;
-    let entered = false;
-    shared.pluginGate = () => {
-      entered = true;
-      return new Promise((done) => (open = done));
-    };
-    const call = resolve(application, id);
-    await vi.waitFor(() => {
-      expect(entered).toBe(true);
-    });
+    const { call } = await held(application, idOf(await search(application)));
     await managerOf(application).remove('sample');
+    // Its process has read them already.
+    expect(data.files().filter((path) => path.endsWith('plugin.mjs'))).toEqual([]);
     started.pop();
     let ended = false;
     const stopped = application.stop().then(() => (ended = true));
-    // The files of what still runs are safe, because nobody else gets the store.
     await expect(start()).rejects.toMatchObject({ reason: 'STORE_BUSY' });
-    expect(data.files().filter((path) => path.endsWith('plugin.mjs'))).toHaveLength(1);
     expect(ended).toBe(false);
-    open();
+    pluginGate.open();
     expect(await call).toMatchObject({ ok: true });
     await stopped;
     expect((await start()).registry.list()).toEqual([]);
-    expect(data.files().filter((path) => path.endsWith('plugin.mjs'))).toEqual([]);
   });
 });
 
 describe('an update that cannot be activated', () => {
-  const failing = async () => {
+  const BROKEN = 'throw new TypeError("secret-value");';
+  const failing = async (extra = BROKEN) => {
     const application = await running();
-    await acquire(application, release('1.1.0', 'throw new TypeError("secret-value");'));
+    await acquire(application, release('1.1.0', extra));
     // Its files are intact and it fits the SDK. Only running it shows the problem.
-    await managerOf(application).selectVersion('sample', '1.1.0');
-    const before = data.files();
-    const state = readFileSync(data.lockfile, 'utf8');
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const start = restart();
-      await expect(start).rejects.toMatchObject({
-        code: 'PROVIDERS_INVALID',
-        issues: ['sample: failed to load (TypeError)'],
-      });
-      await expect(start).rejects.not.toThrow('secret-value');
-    }
-    // Nothing was changed, and no other version was started instead.
-    expect(data.files()).toEqual(before);
-    expect(readFileSync(data.lockfile, 'utf8')).toBe(state);
+    const status = await managerOf(application).selectVersion('sample', '1.1.0');
+    return { application, status };
+  };
+  const answer = {
+    restartRequired: false,
+    plugins: [
+      {
+        state: 'version-pending',
+        desiredVersion: '1.1.0',
+        previousVersion: '1.0.0',
+        active: { version: '1.0.0' },
+      },
+    ],
   };
 
-  it('stops the start, and is rolled back by whoever opens the store without running it', async () => {
-    await failing();
-    // What a safe mode does.
-    const { manager, store } = await data.open({ active: [] });
-    await expect(manager.status()).resolves.toMatchObject({
-      plugins: [{ state: 'activation-pending', previousVersion: '1.0.0', active: null }],
+  it.each([
+    ['throws', BROKEN, 'IMPORT_FAILED'],
+    ['exits', 'process.exit(0);', 'IMPORT_FAILED'],
+  ])('leaves the version before in service if it %s', async (_name, extra, failure) => {
+    const { application, status } = await failing(extra);
+    expect(status).toMatchObject({ ...answer, plugins: [{ ...answer.plugins[0], failure }] });
+    expect(names(await search(application))).toEqual(['Reel 1.0.0']);
+    expect(JSON.stringify(status)).not.toContain('secret-value');
+    expect(application.sources()).toMatchObject([{ providerId: 'sample' }]);
+
+    await expect(managerOf(application).rollback('sample', '1.0.0')).resolves.toMatchObject({
+      plugins: [{ state: 'active', failure: null }],
     });
-    await manager.rollback('sample', '1.0.0');
-    await store.close();
-    expect(names(await search(await start()))).toEqual(['Reel 1.0.0']);
+    // The process of the first version has served all the time.
+    expect(executed().filter((version) => version === '1.0.0')).toHaveLength(1);
+  });
+
+  it('does not stop a start, which starts no other version instead', async () => {
+    await failing();
+    const before = data.files();
+    const state = readFileSync(data.lockfile, 'utf8');
+    const application = await restart();
+    await expect(managerOf(application).status()).resolves.toMatchObject({
+      restartRequired: false,
+      plugins: [{ state: 'failed', failure: 'IMPORT_FAILED', active: null }],
+    });
+    // A search does not hide that something is missing.
+    await expect(search(application)).resolves.toMatchObject({
+      items: [],
+      partial: true,
+      providers: [{ status: 'failed', error: { code: 'PROVIDER_STOPPED' } }],
+    });
+    expect(data.files()).toEqual(before);
+    expect(readFileSync(data.lockfile, 'utf8')).toBe(state);
+
+    // The operator can act without another start.
+    await managerOf(application).rollback('sample', '1.0.0');
+    expect(names(await search(application))).toEqual(['Reel 1.0.0']);
   });
 
   it.each([
@@ -263,6 +347,7 @@ describe('an update that cannot be activated', () => {
     ['disabling it', { enabled: false }, []],
   ])('can be repaired by %s in the lockfile, as documented', async (_name, change, expected) => {
     await failing();
+    await started.pop()?.stop();
     const { plugins, ...rest } = JSON.parse(readFileSync(data.lockfile, 'utf8')) as {
       plugins: object[];
     };

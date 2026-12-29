@@ -4,6 +4,7 @@ import type {
   ManagedPlugin,
   PluginLifecycleState,
   PluginDigests,
+  PluginFailureCode,
   PluginProvenance,
 } from '../../domain/managed-plugin.js';
 import type { InspectedPackage } from './inspect-package.js';
@@ -30,7 +31,7 @@ export interface VersionStatus extends InstalledVersion {
   readonly compatible: boolean;
 }
 
-/** What this process does with a plugin whose code it has loaded. */
+/** What becomes of a plugin in this server. */
 export interface PluginService {
   readonly state: PluginLifecycleState;
   /** Calls that are being waited for. */
@@ -38,34 +39,35 @@ export interface PluginService {
 }
 
 export interface RemovedPluginStatus extends ActivePlugin, PluginService {
-  readonly state: 'draining' | 'stopped';
+  readonly state: 'draining';
 }
 
 export interface ManagedPluginStatus extends ManagedPlugin, PluginService {
   readonly versions: readonly VersionStatus[];
-  /** What this process runs; `null` if nothing. */
+  /** The version that serves; `null` if none. */
   readonly active: ActivePlugin | null;
-  /** Whether a restart would change what runs or serves. */
+  /** Why the desired version does not serve; `null` if it does, or if it is being started. */
+  readonly failure: PluginFailureCode | null;
+  /** Whether something else is desired than what serves. */
   readonly pendingActivation: boolean;
 }
 
 export interface PluginManagementStatus {
   /** Ordered by ID. */
   readonly plugins: readonly ManagedPluginStatus[];
-  /** Removed from the store, but loaded until the next start. */
+  /** Removed from the store, but finishing calls. */
   readonly removed: readonly RemovedPluginStatus[];
-  /** Whether the desired state differs from what runs or serves. */
+  /** Whether only a restart can put the desired state into effect. */
   readonly restartRequired: boolean;
 }
 
 /**
  * Manages installed plugins. Every operation makes one change to the **desired** state, completely or
- * not at all, and one after the other. No code is loaded or unloaded before the next start.
+ * not at all, and one after the other. Then it puts the change into effect in the running server.
  *
- * The only effect on what runs: once a change that leaves a running plugin disabled or removed has been
- * stored, that plugin takes no new calls until the next start, even if it is enabled again. Operations do
- * not wait for the calls it is still finishing; `status` shows them. Repeating an operation is safe. See
- * ADR 022.
+ * An operation waits until a version that it needs has been started, which takes a bounded time. If that fails, the
+ * change stays stored, the operation resolves nevertheless, and `failure` says why; a version that served before goes on. It
+ * does not wait for the calls of what leaves service; `status` shows them. Repeating an operation is safe. See ADR 035.
  *
  * Knows neither HTTP nor the command line, nor where packages come from. It does not check who is
  * calling: adapters have to authenticate the operator. Rejects with `PluginManagementError`.
@@ -80,13 +82,13 @@ export interface PluginManager {
    * replaces files that have been damaged.
    */
   install(request: InstallRequest): Promise<PluginManagementStatus>;
-  /** Verifies the desired version and lets it run after the next start. */
+  /** Verifies the desired version and puts it into service. Repeating it tries again after a failure. */
   enable(id: string): Promise<PluginManagementStatus>;
   /** Needs neither intact files nor a compatible version, so that every plugin can be disabled. */
   disable(id: string): Promise<PluginManagementStatus>;
   /**
    * Verifies an installed version and makes it the desired one: an update, or a step back to any
-   * version. Remembers the one before. What runs goes on serving until the next start. With an
+   * version. Remembers the one before. What runs goes on serving until the new version does. With an
    * `approval` that names digests, only the version with that content is accepted.
    */
   selectVersion(
@@ -101,7 +103,7 @@ export interface PluginManager {
   rollback(id: string, version: string): Promise<PluginManagementStatus>;
   /** Removes a version that is neither desired, previous nor running. */
   removeVersion(id: string, version: string): Promise<PluginManagementStatus>;
-  /** Removes a plugin with all its versions. The files of one that runs stay until the next start. */
+  /** Removes a plugin with all its versions, also one that runs. */
   remove(id: string): Promise<PluginManagementStatus>;
   /** Refuses further changes, waits for the current one and gives up the store. */
   close(): Promise<void>;

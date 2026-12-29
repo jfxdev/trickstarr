@@ -10,7 +10,6 @@ import {
   type PluginState,
   type PluginStoreMode,
 } from '../../domain/managed-plugin.js';
-import type { ProviderStatus } from '../execution/provider-executor.js';
 import type { ContentHasher } from '../ports.js';
 import { inspectPackage } from './inspect-package.js';
 import type {
@@ -20,10 +19,10 @@ import type {
   RemovedPluginStatus,
   TrustApproval,
 } from './plugin-manager.js';
+import type { PluginRunner, PluginServiceView } from './plugin-runner.js';
 import type { PluginStore } from './plugin-store.js';
 import type { PluginStoreLimits } from './settings.js';
 import {
-  activationOf,
   addVersion,
   findPlugin,
   findVersion,
@@ -34,22 +33,12 @@ import {
   selectVersion,
 } from './state.js';
 
-/** What the manager may do with running plugins. Nobody else gets it, so nobody else can stop one. */
-export interface PluginRuntime {
-  /** Every provider this process has loaded. */
-  providers(): readonly ProviderStatus[];
-  /**
-   * Refuses new calls to a provider at once and until the next start, also those that wait for a slot.
-   * Lets running ones finish for a bounded time, then ends them. Resolves after the last one.
-   */
-  drain(providerId: string): Promise<void>;
-}
-
 export interface PluginManagerOptions {
   readonly store: PluginStore;
-  /** What this process runs. Nobody else can run something from the store, because it has one owner. */
-  readonly active: readonly ActivePlugin[];
-  readonly runtime: PluginRuntime;
+  /** Puts what is stored into effect. Absent in safe mode, where nothing runs. */
+  readonly runner: PluginRunner | undefined;
+  /** What can be checked before a plugin is started. Rejects with `PluginManagementError`. */
+  readonly check?: (plugin: ActivePlugin) => Promise<void>;
   readonly limits: PluginStoreLimits;
   readonly hasher: ContentHasher;
   readonly clock: Clock;
@@ -68,26 +57,11 @@ function checkApproval(approval: TrustApproval, actual: PluginDigests, id: strin
   }
 }
 
-type Service = Pick<ProviderStatus, 'lifecycle' | 'active'>;
-
-/** `wants` is what is to run after the next start, `runs` what this process has loaded. */
-function stateOf(
-  wants: ActivePlugin | undefined,
-  runs: ActivePlugin | undefined,
-  { lifecycle }: Service,
-): PluginLifecycleState {
-  if (runs === undefined) return wants === undefined ? 'disabled' : 'activation-pending';
-  if (wants === undefined) return lifecycle === 'stopped' ? 'stopped' : 'draining';
-  if (lifecycle === 'draining') return 'draining';
-  if (lifecycle !== 'ready') return 'activation-pending';
-  return sameContent(runs, wants) ? 'active' : 'version-pending';
-}
-
 export function createPluginManager(options: PluginManagerOptions): PluginManager {
   const {
     store,
-    active,
-    runtime,
+    runner,
+    check,
     limits,
     hasher,
     clock,
@@ -95,55 +69,56 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     sdkVersion = SDK_VERSION,
     mode = 'managed',
   } = options;
-  const running = new Map(active.map((plugin) => [plugin.id, plugin]));
 
-  /** The installed version whose content this process runs. Its name alone could be reused. */
+  /** The installed version whose content serves. Its name alone could be reused. */
   const runningVersion = ({ id, versions }: ManagedPlugin): string | undefined => {
-    const runs = running.get(id);
-    return runs && versions.find((version) => sameContent(version, runs))?.version;
+    const runs = runner?.view(id).active;
+    return runs ? versions.find((version) => sameContent(version, runs))?.version : undefined;
   };
 
-  const serviceOf = (id: string): Service =>
-    runtime.providers().find(({ manifest }) => manifest.id === id) ?? {
-      lifecycle: 'stopped',
-      active: 0,
+  const viewOf = ({ id, enabled }: ManagedPlugin): PluginServiceView =>
+    runner?.view(id) ?? {
+      state: enabled ? 'activation-pending' : 'disabled',
+      active: null,
+      failure: null,
+      activeCalls: 0,
     };
 
   const describe = (state: PluginState): PluginManagementStatus => {
-    const wanted = new Map(activationOf(state).map((plugin) => [plugin.id, plugin]));
     const plugins = state.plugins.map((plugin): ManagedPluginStatus => {
-      const runs = running.get(plugin.id);
-      const service = serviceOf(plugin.id);
-      const lifecycle = stateOf(wanted.get(plugin.id), runs, service);
+      const view = viewOf(plugin);
       return Object.freeze({
         ...plugin,
+        ...view,
         versions: plugin.versions.map((version) => ({
           ...version,
           compatible: isSdkCompatible(version.sdk, sdkVersion),
         })),
-        state: lifecycle,
-        active: runs ?? null,
-        activeCalls: service.active,
-        pendingActivation: lifecycle !== 'active' && lifecycle !== 'disabled',
+        pendingActivation: view.state !== 'active' && view.state !== 'disabled',
       });
     });
-    const removed = [...running.values()]
+    const removed = (runner?.leaving() ?? [])
       .filter(({ id }) => !state.plugins.some((plugin) => plugin.id === id))
       .map((plugin): RemovedPluginStatus => {
-        const { lifecycle, active: activeCalls } = serviceOf(plugin.id);
-        const stopped = lifecycle === 'stopped';
-        return Object.freeze({ ...plugin, state: stopped ? 'stopped' : 'draining', activeCalls });
+        const { activeCalls } = (runner as PluginRunner).view(plugin.id);
+        return Object.freeze({ ...plugin, state: 'draining', activeCalls });
       });
+    // Where no command can do it.
+    const stuck: readonly PluginLifecycleState[] =
+      runner === undefined ? ['activation-pending'] : mode === 'declarative' ? ['failed'] : [];
     return Object.freeze({
       plugins,
       removed,
-      restartRequired:
-        removed.length > 0 || plugins.some(({ pendingActivation }) => pendingActivation),
+      restartRequired: plugins.some(({ state: found }) => stuck.includes(found)),
     });
   };
 
   /** A version may only become the one to run if its files are intact and it fits this server. */
-  const assertUsable = async (id: string, version: InstalledVersion): Promise<void> => {
+  const assertUsable = async (
+    id: string,
+    version: InstalledVersion,
+    { runs }: { readonly runs: boolean },
+  ): Promise<void> => {
     if (!isSdkCompatible(version.sdk, sdkVersion)) {
       throw new PluginManagementError(
         'SDK_INCOMPATIBLE',
@@ -152,21 +127,10 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       );
     }
     await store.verify(id, version);
-  };
-
-  /**
-   * Takes out of service what runs but is not wanted any more, before anybody can call it again. Every
-   * committed state that is seen goes through here, so that a change whose outcome was unknown takes effect
-   * as soon as it is known. Doing it twice is harmless.
-   */
-  const retire = (state: PluginState): void => {
-    const wanted = new Set(activationOf(state).map(({ id }) => id));
-    for (const { id, version } of active) {
-      if (wanted.has(id) || serviceOf(id).lifecycle !== 'ready') continue;
-      void runtime.drain(id).then(() => {
-        logger.info('plugin stopped', { pluginId: id, version });
-      });
-    }
+    // The configuration of a plugin that stays off may still be missing.
+    if (!runs) return;
+    const { manifestSha256, artifactSha256 } = version;
+    await check?.({ id, version: version.version, manifestSha256, artifactSha256 });
   };
 
   const assertManaged = (): void => {
@@ -178,25 +142,40 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     }
   };
 
-  /** Everything that changes the state goes through here. */
+  /**
+   * Reads the state and puts it into effect, in case a change whose outcome was unknown has been made after all. Doing
+   * that twice is harmless, but a state must not follow a newer one.
+   */
+  const follow = async (): Promise<PluginState> => {
+    for (;;) {
+      const before = runner?.revision();
+      const state = await store.read();
+      if (runner?.revision() !== before) continue;
+      runner?.apply(state);
+      return state;
+    }
+  };
+
+  /** Everything that changes the state goes through here. `retry` names a plugin that is to be started even if it has failed. */
   const update = async (
-    ...[edit]: Parameters<PluginStore['update']>
+    edit: Parameters<PluginStore['update']>[0],
+    retry?: string,
   ): ReturnType<PluginStore['update']> => {
     assertManaged();
     try {
       const state = await store.update((current, generation) => {
         // In the order of the changes: if the one before has failed but was stored, no later read may
         // show it any more.
-        retire(current);
+        runner?.apply(current);
         return edit(current, generation);
       });
-      retire(state);
+      runner?.apply(state, retry);
       return state;
     } catch (error) {
       // The only failure after which the change may have been made nevertheless. If this cannot be read
       // either, the next status or change finds out.
       if (error instanceof PluginManagementError && error.reason === 'STORE_UNAVAILABLE') {
-        await store.read().then(retire, () => undefined);
+        await follow().catch(() => undefined);
       }
       throw error;
     }
@@ -206,22 +185,26 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     id: string,
     action: string,
     edit: (plugin: ManagedPlugin) => ManagedPlugin | undefined | Promise<ManagedPlugin | undefined>,
+    { retry = false } = {},
   ): Promise<PluginManagementStatus> => {
     let changed = false as boolean;
-    const state = await update(async (current) => {
-      const edited = await edit(findPlugin(current, id));
-      changed = edited !== undefined;
-      return edited === undefined ? undefined : { state: replacePlugin(current, edited) };
-    });
+    const state = await update(
+      async (current) => {
+        const edited = await edit(findPlugin(current, id));
+        changed = edited !== undefined;
+        return edited === undefined ? undefined : { state: replacePlugin(current, edited) };
+      },
+      retry ? id : undefined,
+    );
     if (changed) logger.info(action, { pluginId: id });
+    // Its start takes a bounded time. If it fails, the change stays, and the status says so (ADR 035).
+    await runner?.settled(id);
     return describe(state);
   };
 
   return Object.freeze<PluginManager>({
     async status() {
-      const state = await store.read();
-      retire(state);
-      return describe(state);
+      return describe(await follow());
     },
 
     inspect: (files) => inspectPackage(files, hasher, sdkVersion),
@@ -280,10 +263,15 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     },
 
     enable: (id) =>
-      change(id, 'plugin enabled', async (plugin) => {
-        await assertUsable(id, findVersion(plugin, plugin.desiredVersion));
-        return plugin.enabled ? undefined : { ...plugin, enabled: true };
-      }),
+      change(
+        id,
+        'plugin enabled',
+        async (plugin) => {
+          await assertUsable(id, findVersion(plugin, plugin.desiredVersion), { runs: true });
+          return plugin.enabled ? undefined : { ...plugin, enabled: true };
+        },
+        { retry: true },
+      ),
 
     disable: (id) =>
       change(id, 'plugin disabled', (plugin) =>
@@ -291,21 +279,31 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       ),
 
     selectVersion: (id, version, approval) =>
-      change(id, 'plugin version selected', async (plugin) => {
-        const installed = findVersion(plugin, version);
-        if (approval !== undefined) checkApproval(approval, installed, id);
-        await assertUsable(id, installed);
-        return plugin.desiredVersion === version
-          ? undefined
-          : selectVersion(plugin, version, runningVersion(plugin));
-      }),
+      change(
+        id,
+        'plugin version selected',
+        async (plugin) => {
+          const installed = findVersion(plugin, version);
+          if (approval !== undefined) checkApproval(approval, installed, id);
+          await assertUsable(id, installed, { runs: plugin.enabled });
+          return plugin.desiredVersion === version
+            ? undefined
+            : selectVersion(plugin, version, runningVersion(plugin));
+        },
+        { retry: true },
+      ),
 
     rollback: (id, version) =>
-      change(id, 'plugin rolled back', async (plugin) => {
-        const edited = rollBack(plugin, version);
-        await assertUsable(id, findVersion(plugin, version));
-        return edited;
-      }),
+      change(
+        id,
+        'plugin rolled back',
+        async (plugin) => {
+          const edited = rollBack(plugin, version);
+          await assertUsable(id, findVersion(plugin, version), { runs: plugin.enabled });
+          return edited;
+        },
+        { retry: true },
+      ),
 
     removeVersion: (id, version) =>
       change(id, 'plugin version removed', (plugin) => {
@@ -326,6 +324,9 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       return describe(state);
     },
 
-    close: () => store.close(),
+    close: async () => {
+      await store.close();
+      await runner?.close();
+    },
   });
 }
