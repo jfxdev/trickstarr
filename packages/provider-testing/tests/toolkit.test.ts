@@ -242,6 +242,13 @@ describe('fixture scraper interactive sessions', () => {
     await expect(noCap.interact?.(sessionRequest)).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
     });
+    // As in the server, the transport is judged before the destinations.
+    await expect(
+      noCap.interact?.({
+        ...sessionRequest,
+        steps: [{ click: '#next', destination: { host: 'evil.example' } }],
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     const withCap = createFixtureScraper({ manifest: sessionManifest });
     await expect(
       withCap.interact?.({

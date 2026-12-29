@@ -143,6 +143,9 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
     if (!parsed.success || !manifest.allowedHosts.includes(request.host)) {
       throw new ProviderError('ACCESS_DENIED', `request to "${request.host}" is not allowed`);
     }
+    if (!manifest.capabilities.transports.includes(transport)) {
+      throw new ProviderError('UNSUPPORTED_CAPABILITY', `transport "${transport}" is not declared`);
+    }
     if (
       transport === 'browser-session' &&
       (parsed.data as InteractiveRequest).steps.some(
@@ -150,9 +153,6 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
       )
     ) {
       throw new ProviderError('ACCESS_DENIED', 'a session destination is not a declared host');
-    }
-    if (!manifest.capabilities.transports.includes(transport)) {
-      throw new ProviderError('UNSUPPORTED_CAPABILITY', `transport "${transport}" is not declared`);
     }
     const sent = parsed.data as ScraperRequest;
     const method = sent.method ?? 'GET';
