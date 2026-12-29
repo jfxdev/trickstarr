@@ -24,7 +24,12 @@ groups:
         expr: trickstarr_provider_calls_running{state="abandoned"} > 0
         for: 10m
         annotations:
-          summary: '{{ $labels.provider }} ignores cancellation. Restart, and report it'
+          summary: '{{ $labels.provider }} ignores cancellation. Report it'
+      - alert: TrickstarrPluginDown
+        expr: trickstarr_plugin_process_up == 0
+        for: 5m
+        annotations:
+          summary: 'The plugin {{ $labels.plugin }} does not run'
       - alert: TrickstarrOverloaded
         expr: increase(trickstarr_queue_refused_total[15m]) > 0 or increase(trickstarr_searches_refused_total{reason="overloaded"}[15m]) > 0
         annotations: { summary: More searches than the sources can serve }

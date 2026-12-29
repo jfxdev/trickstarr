@@ -10,11 +10,12 @@ import {
 } from '@trickstarr/sdk';
 import { AppError } from '../domain/errors.js';
 import type { ExecutableProvider, ExecutableProviders } from './execution/executable-providers.js';
-import type {
-  ConfigValidator,
-  ProviderCandidate,
-  ProviderDescription,
-  ProviderLoader,
+import {
+  PluginLoadError,
+  type ConfigValidator,
+  type ProviderCandidate,
+  type ProviderDescription,
+  type ProviderLoader,
 } from './ports.js';
 
 export interface ProviderSettings {
@@ -29,6 +30,8 @@ export interface EnabledProvider {
   readonly manifest: ProviderManifest;
   /** May hold a credential of the operator. Do not publish or log it. */
   readonly config: JsonObject;
+  /** Set for plugins. Names their exact content. */
+  readonly implementation?: string;
 }
 
 export interface DisabledProvider {
@@ -40,7 +43,7 @@ export interface DisabledProvider {
 export type RegisteredProvider = EnabledProvider | DisabledProvider;
 
 export interface ProviderRegistry {
-  /** In registration order. */
+  /** In registration order. An immutable snapshot of what can change (ADR 035). */
   list(): readonly RegisteredProvider[];
 }
 
@@ -49,6 +52,8 @@ export interface ProviderRegistration {
   readonly registry: ProviderRegistry;
   /** For the executor only. */
   readonly executables: ExecutableProviders;
+  /** Ends the processes that this has started. For a server that does not come to run. */
+  close(): Promise<void>;
 }
 
 export interface RegistryOptions {
@@ -58,6 +63,9 @@ export interface RegistryOptions {
   readonly logger: Logger;
   readonly sdkVersion?: string;
 }
+
+/** Processes that start at once. */
+const MAX_STARTS = 4;
 
 interface Admitted<T> {
   readonly candidate: T;
@@ -134,51 +142,171 @@ function isProvider(value: unknown): value is Provider {
   );
 }
 
+const wrong = (id: string, reason: string) =>
+  new PluginLoadError('PLUGIN_INVALID', `${id}: ${reason}`);
+
+/** Starts the code of a provider that has been admitted. Rejects with `PluginLoadError`, whose reason is for the operator. */
 async function instantiate(
   { candidate, manifest }: Admitted<ProviderCandidate>,
   config: JsonObject,
+  signal?: AbortSignal,
 ): Promise<ExecutableProvider> {
-  let loaded: unknown;
+  const { id } = manifest;
+  const { implementation, process } = candidate;
+  const stop = (): void => {
+    void process?.close();
+  };
   try {
-    loaded = await candidate.load();
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', stop, { once: true });
+    let loaded: unknown;
+    try {
+      loaded = await candidate.load();
+    } catch (error) {
+      throw error instanceof PluginLoadError
+        ? new PluginLoadError(
+            error.code,
+            `${id}: failed to load (${error.code === 'IMPORT_FAILED' ? error.reason : error.code})`,
+          )
+        : new PluginLoadError('IMPORT_FAILED', `${id}: failed to load (${(error as Error).name})`);
+    }
+    if (!isProvider(loaded)) throw wrong(id, 'does not implement search, resolve and health');
+    const actual = providerManifestSchema.safeParse(loaded.manifest);
+    if (!actual.success || !isDeepStrictEqual(actual.data, manifest)) {
+      throw wrong(id, 'loaded manifest differs from the declared manifest');
+    }
+    return Object.freeze({
+      manifest,
+      provider: loaded,
+      config,
+      ...(implementation === undefined ? {} : { implementation }),
+      ...(process === undefined ? {} : { process }),
+    });
   } catch (error) {
-    return reject([`${manifest.id}: failed to load (${(error as Error).name})`]);
+    await process?.close();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', stop);
   }
-  if (!isProvider(loaded)) {
-    return reject([`${manifest.id}: does not implement search, resolve and health`]);
-  }
-  const actual = providerManifestSchema.safeParse(loaded.manifest);
-  if (!actual.success || !isDeepStrictEqual(actual.data, manifest)) {
-    return reject([`${manifest.id}: loaded manifest differs from the declared manifest`]);
-  }
-  return Object.freeze({ manifest, provider: loaded, config });
 }
 
-/** Checks every provider, loads the enabled ones, and keeps their code apart from their description. */
+function describe({
+  candidate,
+  manifest,
+  config,
+}: Admitted<ProviderCandidate>): RegisteredProvider {
+  if (config === undefined) return Object.freeze({ enabled: false, manifest });
+  const { implementation } = candidate;
+  return Object.freeze({
+    enabled: true,
+    manifest,
+    config,
+    ...(implementation === undefined ? {} : { implementation }),
+  });
+}
+
+function warnOfDeprecation({ id, deprecation }: ProviderManifest, logger: Logger): void {
+  if (deprecation === undefined) return;
+  logger.warn('provider is deprecated', {
+    providerId: id,
+    since: deprecation.since,
+    replacementId: deprecation.replacementId ?? null,
+  });
+}
+
+/** Runs the work for every item, `limit` at a time, and settles when all of it has. */
+async function settleAll<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = [];
+  const queue = items.entries();
+  const worker = async () => {
+    for (const [index, item] of queue) [results[index]] = await Promise.allSettled([work(item)]);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/**
+ * Checks every provider, loads the enabled ones, and keeps their code apart from their description. All or none: if one
+ * cannot be started, the others are ended before this rejects.
+ */
 export async function registerProviders(options: RegistryOptions): Promise<ProviderRegistration> {
   const admitted = admit(await options.loader.discover(), options);
-  const descriptions: RegisteredProvider[] = [];
+  const starting = admitted.flatMap((item) =>
+    item.config === undefined ? [] : [{ item, config: item.config }],
+  );
+  const started = await settleAll(starting, MAX_STARTS, ({ item, config }) =>
+    instantiate(item, config),
+  );
   const executables = new Map<string, ExecutableProvider>();
-  for (const item of admitted) {
-    const { manifest, config } = item;
-    const { id, deprecation } = manifest;
-    if (config === undefined) {
-      descriptions.push(Object.freeze({ enabled: false, manifest }));
-      continue;
-    }
-    executables.set(id, await instantiate(item, config));
-    descriptions.push(Object.freeze({ enabled: true, manifest, config }));
-    if (deprecation !== undefined) {
-      options.logger.warn('provider is deprecated', {
-        providerId: id,
-        since: deprecation.since,
-        replacementId: deprecation.replacementId ?? null,
-      });
+  const failures: unknown[] = [];
+  for (const [index, result] of started.entries()) {
+    const { manifest } = (starting[index] as (typeof starting)[number]).item;
+    if (result.status === 'fulfilled') {
+      executables.set(manifest.id, result.value);
+      warnOfDeprecation(manifest, options.logger);
+    } else {
+      failures.push(result.reason);
     }
   }
-  const all = Object.freeze(descriptions);
+  const close = async (): Promise<void> => {
+    await Promise.all([...executables.values()].map(async ({ process }) => process?.close()));
+  };
+  if (failures.length > 0) {
+    await close();
+    reject(
+      failures.map((error) => {
+        if (error instanceof PluginLoadError) return error.reason;
+        throw error;
+      }),
+    );
+  }
+  const all = Object.freeze(admitted.map(describe));
   return Object.freeze({
     registry: Object.freeze({ list: () => all }),
     executables: Object.freeze({ get: (id: string) => executables.get(id) }),
+    close,
+  });
+}
+
+/** Checks one more provider like a start does, and starts its code. For a server that runs already. */
+export async function registerProvider(
+  options: RegistryOptions & { readonly signal?: AbortSignal },
+): Promise<{ readonly described: RegisteredProvider; readonly executable: ExecutableProvider }> {
+  const [item, ...others] = admit(await options.loader.discover(), options);
+  if (item?.config === undefined || others.length > 0) {
+    throw new Error('Exactly one enabled provider is expected');
+  }
+  const executable = await instantiate(item, item.config, options.signal);
+  warnOfDeprecation(item.manifest, options.logger);
+  return { described: describe(item), executable };
+}
+
+/** A registry that can change. Every change replaces the list, so that a list that somebody holds stays as it is. */
+export interface LiveRegistry extends ProviderRegistry {
+  /** Takes the place of the one with the same ID, or goes last. */
+  put(provider: RegisteredProvider): void;
+  remove(id: string): void;
+}
+
+export function createLiveRegistry(initial: readonly RegisteredProvider[]): LiveRegistry {
+  let all = initial;
+  return Object.freeze<LiveRegistry>({
+    list: () => all,
+    put: (provider) => {
+      const { id } = provider.manifest;
+      const known = all.some(({ manifest }) => manifest.id === id);
+      all = Object.freeze(
+        known
+          ? all.map((entry) => (entry.manifest.id === id ? provider : entry))
+          : [...all, provider],
+      );
+    },
+    remove: (id) => {
+      all = Object.freeze(all.filter(({ manifest }) => manifest.id !== id));
+    },
   });
 }

@@ -14,9 +14,10 @@ import {
 import { DRAIN_GRACE_MS } from './application/execution/provider-executor.js';
 import { createRefusalLog, noticeRefusals } from './application/execution/refusals.js';
 import type { SourceStatus } from './application/network/governor.js';
-import type { ProviderLoader, ScraperFactory } from './application/ports.js';
+import { PluginLoadError, type ProviderLoader, type ScraperFactory } from './application/ports.js';
 import type { PluginAcquisition } from './application/plugins/acquisition/plugin-acquisition.js';
 import type { PluginManager } from './application/plugins/plugin-manager.js';
+import { createPluginRunner, type StartedPlugin } from './application/plugins/plugin-runner.js';
 import { createMetricsRecorder } from './application/metrics/recorder.js';
 import { createServiceMetrics } from './application/metrics/service-metrics.js';
 import { createProviderCalls, type ProviderCalls } from './application/provider-calls.js';
@@ -26,11 +27,18 @@ import {
 } from './application/provider-diagnostics.js';
 import type { ContextDependencies } from './application/provider-context.js';
 import type { ProviderHealthService } from './application/provider-health.js';
-import { registerProviders, type ProviderRegistry } from './application/provider-registry.js';
+import {
+  createLiveRegistry,
+  registerProvider,
+  registerProviders,
+  type ProviderRegistration,
+  type ProviderRegistry,
+} from './application/provider-registry.js';
 import type { ArtifactResolutionService } from './application/resolution/resolution-service.js';
 import type { SearchService } from './application/search/search-service.js';
 import { createMemoryStore } from './infrastructure/cache/memory-store.js';
 import { AppError } from './domain/errors.js';
+import { PluginError, type PluginPin } from './domain/plugin.js';
 import { ajvConfigValidator } from './infrastructure/config-validator.js';
 import { loadSettings, type Settings } from './infrastructure/config.js';
 import { createCorrelation, type Correlation } from './infrastructure/correlation.js';
@@ -108,7 +116,8 @@ interface Foundation {
   readonly clock: Clock;
   readonly root: ReturnType<typeof createRootLogger>;
   readonly correlation: Correlation;
-  readonly startup: PluginStartup<Awaited<ReturnType<typeof registerProviders>>>;
+  readonly startup: PluginStartup<ProviderRegistration>;
+  readonly registration: ProviderRegistration;
 }
 
 export async function createApplication(options: ApplicationOptions): Promise<Application> {
@@ -133,44 +142,77 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
     logger,
     network: options.network,
     registries,
-    register: (source, settings) =>
+    register: (source, settings, locate) =>
       registerProviders({
-        loader: directoryProviderLoader(source),
+        loader: directoryProviderLoader(source, { logger, locate }),
         settings,
         validator: ajvConfigValidator,
         logger,
       }),
   });
+  let registration: ProviderRegistration | undefined;
   try {
+    registration =
+      startup.registration ??
+      (await registerProviders({
+        loader:
+          (configured.safeMode ? undefined : options.loader) ??
+          directoryProviderLoader(startup.source, {
+            logger,
+            ...(startup.find === undefined ? {} : { locate: startup.find }),
+          }),
+        settings: startup.providers,
+        validator: ajvConfigValidator,
+        logger,
+      }));
     const foundation = { secrets, configured, registries, clock, root, correlation, startup };
-    return await assemble(options, foundation);
+    return await assemble(options, { ...foundation, registration });
   } catch (error) {
     // Nobody gets an application to stop, and the next attempt needs the store.
+    await registration?.close();
     await startup.close();
     throw error;
   }
 }
 
+/** What has been started together with the server. */
+function initialPlugins(
+  pins: readonly PluginPin[],
+  { registry, executables }: ProviderRegistration,
+): StartedPlugin[] {
+  const running: StartedPlugin[] = [];
+  for (const { enabled, manifest } of registry.list()) {
+    const { id, version } = manifest;
+    const pin = pins.find((entry) => entry.id === id);
+    if (!enabled || pin === undefined) continue;
+    const { manifestSha256, artifactSha256 } = pin;
+    const plugin = Object.freeze({ id, version, manifestSha256, artifactSha256 });
+    const process = executables.get(id)?.process;
+    // The executor has it already.
+    if (process !== undefined) running.push({ plugin, process, publish: () => Promise.resolve() });
+  }
+  return running;
+}
+
+/** What a start would have refused, as the reason why a plugin does not run. */
+function asLoadError(error: unknown): never {
+  if (error instanceof PluginError) {
+    throw new PluginLoadError('FILES_INVALID', error.message);
+  }
+  if (error instanceof AppError) throw new PluginLoadError('CONFIG_INVALID', error.message);
+  throw error;
+}
+
 async function assemble(
   options: ApplicationOptions,
-  { secrets, configured, registries, clock, root, correlation, startup }: Foundation,
+  { secrets, configured, registries, clock, root, correlation, startup, registration }: Foundation,
 ): Promise<Application> {
   const { env } = options;
   const scopedLogger = (providerId?: string) =>
     createScopedLogger(root, providerId, correlation.current);
   const metrics = createMetricsRecorder();
-  const registration =
-    startup.registration ??
-    (await registerProviders({
-      loader:
-        (configured.safeMode ? undefined : options.loader) ??
-        directoryProviderLoader(startup.source),
-      settings: startup.providers,
-      validator: ajvConfigValidator,
-      logger: scopedLogger(),
-    }));
   const settings: Settings = { ...configured, providers: startup.providers };
-  const { registry } = registration;
+  const registry = createLiveRegistry(registration.registry.list());
   const network =
     options.scrapers === undefined
       ? createNetworkRuntime({
@@ -219,10 +261,51 @@ async function assemble(
     refusals,
     limits: settings.search,
   });
-  const plugins = startup.manage({
-    providers: () => executor.providers(),
-    drain: (id) => executor.drain(id, DRAIN_GRACE_MS),
+  const runner = createPluginRunner({
+    logger: scopedLogger(),
+    initial: initialPlugins(startup.source.allow, registration),
+    runtime: {
+      start: async (plugin, signal) => {
+        if (startup.locate === undefined) throw new Error('Nothing is started later in this mode');
+        const { source, providers } = await startup.locate(plugin).catch(() => {
+          throw new PluginLoadError('FILES_INVALID', 'its files cannot be read');
+        });
+        const { described, executable } = await registerProvider({
+          loader: directoryProviderLoader(source, {
+            logger: scopedLogger(),
+            ...(startup.find === undefined ? {} : { locate: startup.find }),
+          }),
+          settings: providers,
+          validator: ajvConfigValidator,
+          logger: scopedLogger(),
+          signal,
+        }).catch(asLoadError);
+        const { process } = executable;
+        if (process === undefined) throw new Error('A plugin runs in a process of its own');
+        return {
+          plugin,
+          process,
+          publish: () => {
+            // Both in one step, so that a search sees either the old set or the new one.
+            registry.put(described);
+            return executor.activate({ ...described, executable }, DRAIN_GRACE_MS);
+          },
+        };
+      },
+      retire: (id) => {
+        registry.remove(id);
+        return executor.retire(id, DRAIN_GRACE_MS);
+      },
+      suspend: (id) => {
+        void executor.drain(id, 0);
+      },
+      activeCalls: (id) =>
+        [...executor.providers(), ...executor.leaving()]
+          .filter(({ manifest }) => manifest.id === id)
+          .reduce((sum, { active }) => sum + active, 0),
+    },
   });
+  const plugins = startup.manage(runner);
   const acquisition =
     plugins === undefined || settings.pluginStore.mode !== 'managed'
       ? undefined
@@ -234,13 +317,12 @@ async function assemble(
           logger: scopedLogger(),
         });
 
-  const pins = new Map(startup.source.allow.map((pin) => [pin.id, pin]));
   const searching = createSearchRuntime({
     calls,
-    pins,
     instrumentation,
     registry,
     settings,
+    priorities: configured.providers,
     secrets,
     clock,
     logger: scopedLogger(),
@@ -288,6 +370,7 @@ async function assemble(
           ...(network === undefined ? {} : { sources: network.load() }),
         }),
         caches: () => ({ ...searching.usage(), providers: providerStore.stats() }),
+        plugins: () => runner.processes(),
         process: processStats,
       }),
       record: metrics.record,
@@ -363,6 +446,8 @@ async function assemble(
       // Last, because an acquisition that is complete still has to reach the store, and because then
       // the next server may own it and remove what this one has run.
       results.push(...(await Promise.allSettled([plugins?.close()])));
+      // In manual mode nobody else does it.
+      results.push(...(await Promise.allSettled([runner.close()])));
       for (const result of results) {
         if (result.status === 'rejected') throw result.reason;
       }

@@ -4,6 +4,7 @@ import { createResponseCache, type Encoded, type Loaded } from '../cache/respons
 import { looksSensitive } from '../cache/sensitive.js';
 import type { CacheSettings } from '../cache/settings.js';
 import { failure } from '../execution/failure.js';
+import type { ExecutionErrorCode } from '../execution/provider-executor.js';
 import type { Instrumentation } from '../instrumentation.js';
 import type { TokenSealer } from '../ports.js';
 import { cacheOutcome, type ProviderCalls } from '../provider-calls.js';
@@ -13,6 +14,10 @@ import { isShareable } from './shareable.js';
 
 /** Raised when normalization changes, so that pages cached by an older server are not used. */
 const FORMAT = 1;
+
+/** For a provider that was in service when the search began, these say that it has left meanwhile. */
+const GONE: ReadonlySet<ExecutionErrorCode> = new Set(['UNKNOWN_PROVIDER', 'VERSION_MISMATCH']);
+const STOPPED = { ok: false, error: failure('PROVIDER_STOPPED') } as const;
 
 export interface PageLoaderOptions {
   readonly calls: ProviderCalls;
@@ -59,15 +64,16 @@ export function createPageLoader(options: PageLoaderOptions): PageLoader {
   });
 
   return {
-    load: async ({ manifest, scope, query: first }, cursor, signal) => {
-      const { id, version, cachePolicy } = manifest;
+    load: async ({ manifest, provider, scope, query: first }, cursor, signal) => {
+      const { id, version } = provider;
+      const { cachePolicy } = manifest;
       const query = Object.freeze({ ...first, cursor: cursor === null ? null : toCursor(cursor) });
       // The query is hashed, because keys may end up in the logs of a shared store.
       const fingerprint = sealer.digest(JSON.stringify([scope, canonicalQuery(query)]));
-      const refusals = calls.refusals(manifest);
+      const refusals = calls.refusals(provider);
       const loaded = await cache.load({
         // With the count, so that nothing from before a refusal is found again, wherever it is stored.
-        key: `search:${String(FORMAT)}:${id}:${version}:${calls.era(manifest)}:${fingerprint}`,
+        key: `search:${String(FORMAT)}:${id}:${version}:${calls.era(provider)}:${fingerprint}`,
         signal,
         lifetime: ({ page }) => {
           const empty = page.items.length === 0;
@@ -80,10 +86,10 @@ export function createPageLoader(options: PageLoaderOptions): PageLoader {
             staleMs: empty ? 0 : settings.staleIfErrorSeconds * 1000,
           };
         },
-        withdrawn: () => calls.refusals(manifest) !== refusals,
+        withdrawn: () => calls.refusals(provider) !== refusals,
         fetch: async (shared) => {
-          const result = await calls.search(manifest, query, shared);
-          if (!result.ok) return result;
+          const result = await calls.search(provider, query, shared);
+          if (!result.ok) return GONE.has(result.error.code) ? STOPPED : result;
           const value = normalizePage(result.value);
           return value === undefined
             ? { ok: false, error: failure('INVALID_OUTPUT') }

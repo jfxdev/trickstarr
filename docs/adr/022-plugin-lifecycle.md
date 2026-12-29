@@ -3,6 +3,10 @@
 Status: accepted (issue #14). Builds on the plugin store (ADR 016) and on provider execution (ADR 013), and adds no
 storage, lock or scheduler of its own.
 
+**Superseded in part by [ADR 035](035-plugin-processes.md):** changes take effect without a restart, a disabled plugin can return, there are other
+states (`failed` instead of `stopped`), and a change that fails leaves the running server as it was. Still valid: an enabled plugin that does not start
+stops the start of the server, desired state is stored and active state derived, a rollback goes one step back and only on request, and the rules for approval, references and cursors.
+
 ## Context
 
 The store remembers which version of a plugin is desired, and a start puts that into effect. Missing were a way back

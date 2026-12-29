@@ -14,7 +14,7 @@ class PluginImportError extends Error {
  * not self-contained fails before any of it runs. **This is not a sandbox.**
  */
 export async function importArtifact(
-  { id, artifact }: Omit<VerifiedPlugin, 'manifestFile'>,
+  { id, artifact }: Pick<VerifiedPlugin, 'id'> & { readonly artifact: Uint8Array },
   timeoutMs = IMPORT_TIMEOUT_MS,
 ): Promise<unknown> {
   // Names the module in stack traces, which would otherwise repeat the whole bundle.

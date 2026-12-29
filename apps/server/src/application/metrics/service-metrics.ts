@@ -3,7 +3,7 @@ import type { ProviderStatus } from '../execution/provider-executor.js';
 import type { SourceStatus } from '../network/governor.js';
 import type { SchedulerLoad } from '../network/scheduler.js';
 import { BREAKER_STATES } from '../network/source-state.js';
-import type { ProcessStats } from '../ports.js';
+import type { PluginProcessStatus, ProcessStats } from '../ports.js';
 import { gauge, total, type MetricFamily, type Sample } from './families.js';
 import type { MetricsRecorder } from './recorder.js';
 
@@ -24,6 +24,8 @@ export interface ServiceMetricsOptions {
   readonly queues: () => Readonly<Record<string, SchedulerLoad>>;
   /** Memory caches by name. */
   readonly caches: () => Readonly<Record<string, CacheUsage>>;
+  /** One entry for each plugin that is on. */
+  readonly plugins?: () => readonly (PluginProcessStatus & { readonly id: string })[];
   readonly process: ProcessStats;
 }
 
@@ -44,6 +46,7 @@ const states = (provider: string, label: string, all: readonly string[], current
 /** Adds the present state to what has been counted. */
 export function createServiceMetrics(options: ServiceMetricsOptions): ServiceMetrics {
   const { recorder, version, isReady, providers, sources, queues, caches } = options;
+  const { plugins = () => [] } = options;
 
   function present(): readonly MetricFamily[] {
     const queued = Object.entries(queues());
@@ -52,6 +55,10 @@ export function createServiceMetrics(options: ServiceMetricsOptions): ServiceMet
     );
     const cached = Object.entries(caches()).map(([cache, usage]) => ({ labels: { cache }, usage }));
     const listed = sources();
+    const processes = plugins().map(({ id: plugin, ...status }) => ({
+      labels: { plugin },
+      ...status,
+    }));
     return [
       gauge('trickstarr_build_info', 'Version of the server', [{ labels: { version }, value: 1 }]),
       gauge('trickstarr_ready', 'Whether the service accepts work', one(isReady() ? 1 : 0)),
@@ -62,6 +69,23 @@ export function createServiceMetrics(options: ServiceMetricsOptions): ServiceMet
           { labels: { provider, state: 'active' }, value: active },
           { labels: { provider, state: 'abandoned' }, value: abandoned },
         ]),
+      ),
+      gauge(
+        'trickstarr_plugin_process_up',
+        'Whether the process of an enabled plugin runs',
+        processes.map(({ labels, up }) => ({ labels, value: up ? 1 : 0 })),
+      ),
+      total(
+        'trickstarr_plugin_process_restarts_total',
+        'Processes started again after a failure, since the plugin went into service',
+        processes.map(({ labels, restarts }) => ({ labels, value: restarts })),
+      ),
+      gauge(
+        'trickstarr_plugin_process_resident_memory_bytes',
+        'Resident memory of the process of a plugin',
+        processes.flatMap(({ labels, residentBytes }) =>
+          residentBytes === null ? [] : [{ labels, value: residentBytes }],
+        ),
       ),
       gauge(
         'trickstarr_source_health',
@@ -132,12 +156,14 @@ export function createServiceMetrics(options: ServiceMetricsOptions): ServiceMet
   function ofProcess(): readonly MetricFamily[] {
     const { cpuSeconds, residentBytes, heapUsedBytes, startedAt } = options.process.read();
     return [
-      total('process_cpu_seconds_total', 'CPU time of the server without the browser', [
-        ...one(cpuSeconds),
-      ]),
+      total(
+        'process_cpu_seconds_total',
+        'CPU time of the server without the browser and the plugins',
+        [...one(cpuSeconds)],
+      ),
       gauge(
         'process_resident_memory_bytes',
-        'Resident memory of the server without the browser',
+        'Resident memory of the server without the browser and the plugins',
         one(residentBytes),
       ),
       gauge('process_start_time_seconds', 'When the process started', one(startedAt / 1000)),

@@ -5,6 +5,7 @@ import type {
   ScopedCache,
   ScopedScraper,
 } from '@trickstarr/sdk';
+import type { PluginFailureCode } from '../domain/managed-plugin.js';
 
 /** Describes a provider without importing its code. */
 export interface ProviderDescription {
@@ -14,9 +15,43 @@ export interface ProviderDescription {
   readonly manifest: unknown;
 }
 
+/** The process that runs the code of a plugin (ADR 035). */
+export interface PluginProcess {
+  /** Settles if it has ended and will not be started again, unless `close` was the reason. */
+  readonly failed: Promise<PluginFailureCode>;
+  status(): PluginProcessStatus;
+  /** Ends it at once. It cannot be used any more. */
+  close(): Promise<void>;
+}
+
+export interface PluginProcessStatus {
+  /** Not while it is being started again. */
+  readonly up: boolean;
+  /** How often it has been started again. */
+  readonly restarts: number;
+  /** `null` where that is not known. */
+  readonly residentBytes: number | null;
+}
+
+/** Why the code of a plugin could not be loaded. */
+export class PluginLoadError extends Error {
+  override readonly name = 'PluginLoadError';
+  constructor(
+    readonly code: PluginFailureCode,
+    /** A class of errors, an exit code or a signal. Nothing that a plugin could choose freely. */
+    readonly reason: string,
+  ) {
+    super(reason);
+  }
+}
+
 /** A provider that has been found but not yet executed. */
 export interface ProviderCandidate extends ProviderDescription {
   load(): Promise<unknown>;
+  /** Set if it runs in a process of its own, which starts with `load`. */
+  readonly process?: PluginProcess;
+  /** Names the exact content of a verified plugin. */
+  readonly implementation?: string;
 }
 
 export interface ProviderLoader {
@@ -39,7 +74,8 @@ export interface ScraperFactory {
 }
 
 export interface CacheFactory {
-  create(manifest: ProviderManifest): ScopedCache;
+  /** What one content of a plugin has kept, another one of the same version never sees. */
+  create(manifest: ProviderManifest, implementation?: string): ScopedCache;
 }
 
 export type ProviderLoggerFactory = (providerId: string) => Logger;

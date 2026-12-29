@@ -3,7 +3,7 @@
 A provider connects Trickstarr to exactly one source. Real providers are separate projects with their
 own license and maintainers; this repository contains only synthetic examples.
 
-**A plugin runs inside the server process and is not sandboxed.** It can read the server's memory,
+**A plugin is not sandboxed.** It runs in a process of its own, but with the rights of the server: it can find the server's
 environment and secrets, and can bypass the SDK. Verification proves that a plugin is the one you
 chose, not that it is safe. Only use sources you are authorized to access.
 
@@ -74,8 +74,12 @@ The [SDK reference](../packages/sdk/README.md) describes the manifest, data and 
   What is malformed, or does not have the info hash you declared, is refused. See
   [Resolving releases](resolution.md).
 - Report changed markup as `PARSE_FAILED`, so that it is not mistaken for a network failure.
-- Do no work at import time. A top-level `await` that takes longer than 10 seconds stops startup, and
-  a synchronous loop blocks it for good.
+- Do no work at import time. The plugin has ten seconds from the start of its process until it is ready.
+- Handle every promise. A rejection that nobody catches ends the process, and with it all calls that are running. So does more than
+  128 MB of heap, or a loop that does not yield for ten seconds. The server starts it again [a few times](plugin-management.md#when-a-plugin-does-not-run).
+- Keep nothing important in variables. They are gone when the process is started again.
+- Use `context.logger`. What you print to the console is dropped. The environment is empty, and the working directory is `/`.
+- Return plain data: what cannot be written as JSON is refused. Bytes are allowed where the SDK has them.
 
 ## Test
 
@@ -149,7 +153,7 @@ This is the manual way. [Managing plugins](plugin-management.md) describes the p
      external: { enabled: true, config: {} }
    ```
 
-3. Restart. Plugins are only loaded at startup.
+3. Restart. In this mode, plugins are only read at startup. [Managed mode](plugin-management.md#turn-on-managed-mode) needs no restart.
 
 Mount the directory read-only; the server never writes to it. Symbolic links below it are refused.
 Plugins that are not listed are ignored.
@@ -176,7 +180,7 @@ A listed plugin that cannot be verified stops the server, even if it is disabled
 | `ID_MISMATCH`        | The manifest declares another ID                                        |
 
 These are reported as `PLUGINS_INVALID`. `PROVIDERS_INVALID` means that the files are genuine but the
-manifest, SDK range, configuration or the module itself is not acceptable.
+manifest, SDK range, configuration or the module itself is not acceptable: it throws, ends its process, is no provider or is not ready within ten seconds.
 
 ## Deprecate
 

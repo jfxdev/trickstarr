@@ -57,7 +57,7 @@ state and any reconciliation error. Deploy changes through the configuration fil
    | ------------------------------ | -------------------------------------------------------------------------------------- |
    | **Integrity verified**         | The archive has the digest that the source publishes or you entered. It may be harmful |
    | **Publisher not verified**     | Nobody has established who made it. Trickstarr cannot do this, so it is always there   |
-   | **Operator approval required** | The decision is yours. The plugin runs as trusted code inside the Trickstarr process   |
+   | **Operator approval required** | The decision is yours. The plugin runs as trusted code with the rights of Trickstarr   |
 
 3. **Installed.** A new plugin is disabled until you enable it. Another version of an installed plugin is not used until
    you choose it.
@@ -65,21 +65,22 @@ state and any reconciliation error. Deploy changes through the configuration fil
 An uploaded file stays in the browser until it is installed or the dialog is closed, and is sent twice: for the preview
 and for the installation.
 
-**Loaded and chosen are different things.** The list shows `1.0.0 → 1.1.0` if 1.0.0 runs and 1.1.0 starts with the next
-restart.
+**Changes take effect at once,** without a restart. The list shows `1.0.0 → 1.1.0` while 1.0.0 still serves and 1.1.0 is starting, or if 1.1.0 could
+not be started.
 
-| State                      | Meaning                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------- |
-| **Running**                | The chosen version is in service                                                |
-| **Starts with a restart**  | It is enabled, but unavailable until then                                       |
-| **Changes with a restart** | The loaded version stays in service until then                                  |
-| **Draining**               | It takes no new calls and finishes those it has begun. This takes a few seconds |
-| **Stopped, still loaded**  | It is unavailable. Its code stays in the process until the restart              |
-| **Disabled**               | It is not loaded                                                                |
+| State                     | Meaning                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Running**               | The chosen version is in service                                                     |
+| **Starting**              | It is enabled, but not in service yet, or is being started again after a crash       |
+| **Other version running** | The chosen version is being started or could not be. The one before stays in service |
+| **Draining**              | It takes no new calls and finishes those it has begun. This takes a few seconds      |
+| **Failed**                | It is enabled, but out of service                                                    |
+| **Disabled**              | It does not run                                                                      |
 
-- **Restart required** stays until you restart the container or service. Trickstarr cannot do that itself, so there is no
-  button for it.
-- Disabling and removing take effect at once. Enabling again does not undo this before a restart.
+- If a plugin does not run, its details [say why](plugin-management.md#when-a-plugin-does-not-run), and **Try again** starts it once more.
+  Repair it, roll back or disable it before you restart Trickstarr, which does not start while an enabled plugin fails.
+- **Restart required** only appears in safe mode, and in declarative mode after a plugin has failed. Trickstarr cannot restart itself, so there is
+  no button for it.
 - Rolling back goes to the previous version only, once.
 - The hosts, categories and maintainers of a plugin are shown before you install it. For an installed plugin the server
   does not report them.

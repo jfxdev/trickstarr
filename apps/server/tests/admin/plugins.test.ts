@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_KEY, PASSWORD } from '../../../../tests/support/env.js';
 import type {
   PluginDto,
@@ -47,7 +47,6 @@ const only = ({ plugins }: PluginsResponseDto): PluginDto => {
 
 describe.each<Access>(['password', 'session'])('an operator with a %s', (access) => {
   it('previews, approves, installs, enables, updates, rolls back and removes a plugin', async () => {
-    // Node.js runs a module only once per content, so each run has its own.
     publishNpm(network, pluginArchive({}, access));
     const first = await start(online(), access);
     expect(await first.state()).toEqual({
@@ -83,51 +82,59 @@ describe.each<Access>(['password', 'session'])('an operator with a %s', (access)
     const enabled = await first.send('POST', '/plugins/sample/enable');
     expect(enabled.statusCode).toBe(200);
     expect(enabled.json()).toMatchObject({
-      restartRequired: true,
-      plugins: [{ state: 'activation-pending', enabled: true, pendingActivation: true }],
+      restartRequired: false,
+      plugins: [{ state: 'active', activeVersion: '1.0.0', failure: null }],
     });
-    expect(executed()).toEqual([]);
-
-    const second = await restart(online(), access);
     expect(executed()).toEqual(['sample@1.0.0']);
-    expect(only(await second.state())).toMatchObject({ state: 'active', activeVersion: '1.0.0' });
 
-    const { state } = await second.install(pluginArchive({ version: '1.1.0' }, access));
+    const { state } = await first.install(pluginArchive({ version: '1.1.0' }, access));
     expect(only(state)).toMatchObject({ state: 'active', desiredVersion: '1.0.0' });
-    const updated = await second.send('POST', '/plugins/sample/update', {
+    const updated = await first.send('POST', '/plugins/sample/update', {
       version: '1.1.0',
       approval: approvalOf(only(state), '1.1.0'),
     });
     expect(updated.json()).toMatchObject({
-      restartRequired: true,
-      plugins: [{ state: 'version-pending', desiredVersion: '1.1.0', previousVersion: '1.0.0' }],
+      restartRequired: false,
+      plugins: [{ state: 'active', activeVersion: '1.1.0', previousVersion: '1.0.0' }],
     });
-
-    const third = await restart(online(), access);
     expect(executed()).toEqual(['sample@1.0.0', 'sample@1.1.0']);
-    const back = await third.send('POST', '/plugins/sample/rollback', { version: '1.0.0' });
+
+    const back = await first.send('POST', '/plugins/sample/rollback', { version: '1.0.0' });
     expect(back.statusCode).toBe(200);
     expect(back.json()).toMatchObject({
-      restartRequired: true,
-      plugins: [{ desiredVersion: '1.0.0', previousVersion: null, activeVersion: '1.1.0' }],
+      restartRequired: false,
+      plugins: [{ state: 'active', activeVersion: '1.0.0', previousVersion: null }],
     });
-
-    const fourth = await restart(online(), access);
-    const pruned = await fourth.send('DELETE', '/plugins/sample/versions/1.1.0');
+    const pruned = await first.send('DELETE', '/plugins/sample/versions/1.1.0');
     expect(only(pruned.json()).versions.map(({ version }) => version)).toEqual(['1.0.0']);
 
-    const disabled = await fourth.send('POST', '/plugins/sample/disable');
-    expect(disabled.json()).toMatchObject({ restartRequired: true, plugins: [{ enabled: false }] });
-    const removed = await fourth.send('DELETE', '/plugins/sample');
-    expect(removed.json()).toMatchObject({
-      restartRequired: true,
-      plugins: [],
-      removed: [{ id: 'sample', version: '1.0.0', state: 'stopped', activeCalls: 0 }],
-    });
-    expect(await (await restart(online(), access)).state()).toMatchObject({
+    // It is the same after a restart.
+    const second = await restart(online(), access);
+    expect(only(await second.state())).toMatchObject({ state: 'active', activeVersion: '1.0.0' });
+    const disabled = await second.send('POST', '/plugins/sample/disable');
+    expect(disabled.json()).toMatchObject({
       restartRequired: false,
-      removed: [],
+      plugins: [{ enabled: false }],
     });
+    const removed = await second.send('DELETE', '/plugins/sample');
+    expect(removed.json()).toMatchObject({ restartRequired: false, plugins: [] });
+    // The command does not wait for the process to end.
+    await vi.waitFor(async () => {
+      expect(await second.state()).toMatchObject({ plugins: [], removed: [] });
+    });
+  });
+
+  it('is told why a plugin could not be started, and nothing of what it has said', async () => {
+    const { install, send, state } = await start({}, access);
+    await install(pluginArchive({}, '\nthrow new TypeError("secret-value");'));
+    const response = await send('POST', '/plugins/sample/enable');
+    // The wish is stored, so the command has succeeded.
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      restartRequired: false,
+      plugins: [{ enabled: true, state: 'failed', failure: 'IMPORT_FAILED', activeVersion: null }],
+    });
+    expect(JSON.stringify(await state())).not.toContain('secret-value');
   });
 
   it('gets one plugin with its origin and what is known about it', async () => {

@@ -101,7 +101,7 @@ Then open your HTTPS address, and sign in with `TRICKSTARR_PASSWORD`.
 1. Start Trickstarr and sign in.
 2. Under **Plugins**, install a provider you trust, from npm, a GitHub release or a file. None is bundled.
 3. Review what it wants to reach, compare its digest with the one its author published, and approve it.
-4. Enable it, and restart with `docker compose restart` when the page asks for it.
+4. Enable it. It is in service at once, without a restart.
 5. Search under **Discover**, or connect an application.
 
 ## Integrations
@@ -132,6 +132,6 @@ Trickstarr is [MIT licensed](LICENSE). The container image also contains softwar
 MPL and [more](docs/licensing.md). Everybody can download its
 [source code](docs/licensing.md#get-the-source-code).
 
-**Plugins are trusted code and are not sandboxed.** They run inside the server and can read its secrets, so install only
+**Plugins are trusted code and are not sandboxed.** They run with the rights of the server and can read its secrets, so install only
 those whose author you trust. To report a vulnerability, follow the
 [security policy](SECURITY.md).

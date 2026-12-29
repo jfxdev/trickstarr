@@ -22,12 +22,19 @@ export default defineConfig({
       {
         resolve: {
           // Tests run against sources, so coverage is attributed to them.
-          alias: {
-            '@trickstarr/sdk': source('packages/sdk/src/index.ts'),
-            '@trickstarr/provider-testing': source('packages/provider-testing/src/index.ts'),
-            '@trickstarr/provider-mock': source('providers/mock/src/index.ts'),
-            '@trickstarr/server': source('apps/server/src/index.ts'),
-          },
+          alias: [
+            ...Object.entries({
+              '@trickstarr/sdk': source('packages/sdk/src/index.ts'),
+              '@trickstarr/provider-testing': source('packages/provider-testing/src/index.ts'),
+              '@trickstarr/provider-mock': source('providers/mock/src/index.ts'),
+              '@trickstarr/server': source('apps/server/src/index.ts'),
+            }).map(([find, replacement]) => ({ find, replacement })),
+            // The process of a plugin runs without Vitest, so it needs compiled code.
+            {
+              find: /^\.\/child-entry\.js$/,
+              replacement: source('tests/support/child-entry.ts'),
+            },
+          ],
         },
         test: {
           name: 'node',
@@ -35,6 +42,7 @@ export default defineConfig({
           include: ['{apps,packages,providers}/*/tests/**/*.test.ts', 'tests/**/*.test.ts'],
           exclude: ['apps/web/tests/components/**'],
           testTimeout: 15_000,
+          globalSetup: './tests/support/plugin-process-bundle.ts',
         },
       },
       './apps/web/vitest.config.ts',

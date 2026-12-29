@@ -129,9 +129,9 @@ export function createSearchService(options: SearchServiceOptions): SearchServic
         continue;
       }
       const next = source.peek();
-      const { manifest } = source.participant;
+      const { manifest, provider } = source.participant;
       if (next !== undefined && matches(next.candidate, query, manifest)) {
-        const outcome = collector.add(manifest, next);
+        const outcome = collector.add(provider, next);
         // What does not fit is the first release of the next response.
         if (outcome === 'full') return;
         if (outcome === 'added') source.releases += 1;

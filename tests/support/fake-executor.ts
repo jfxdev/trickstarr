@@ -10,8 +10,9 @@ import {
 } from '@trickstarr/sdk';
 import {
   createExecutor,
+  type ExecutorEntry,
+  type LiveExecutor,
   type ProviderCall,
-  type ProviderExecutor,
   type ProviderRequest,
 } from '@trickstarr/server';
 import { sampleManifest } from './sample-provider.js';
@@ -25,6 +26,8 @@ export interface FakeProvider {
   readonly manifest?: Partial<ProviderManifestInput>;
   /** `true` unless set. */
   readonly enabled?: boolean;
+  /** Names its content, as for a plugin. */
+  readonly implementation?: string;
   /** An empty page unless set. */
   readonly search?: (query: SearchQuery, call: ProviderCall) => unknown;
   /** `NOT_FOUND` unless set. */
@@ -33,7 +36,12 @@ export interface FakeProvider {
   readonly health?: (call: ProviderCall) => unknown;
 }
 
-export interface FakeExecutor extends ProviderExecutor {
+/** How a provider gets into a fake executor that runs already. */
+export interface FakeEntry extends ExecutorEntry {
+  readonly fake: FakeProvider;
+}
+
+export interface FakeExecutor extends LiveExecutor<FakeEntry> {
   /** Every call that reached a provider, in order. */
   readonly calls: readonly { readonly id: string; readonly request: ProviderRequest }[];
   readonly logger: FakeLogger;
@@ -41,6 +49,13 @@ export interface FakeExecutor extends ProviderExecutor {
 
 export const fakeManifest = ({ manifest }: FakeProvider): ProviderManifest =>
   sampleManifest(manifest);
+
+export const fakeEntry = (fake: FakeProvider): FakeEntry => ({
+  manifest: fakeManifest(fake),
+  enabled: fake.enabled ?? true,
+  ...(fake.implementation === undefined ? {} : { implementation: fake.implementation }),
+  fake,
+});
 
 /** Runs one call of a fake provider, without validating what comes out. */
 export function answer(provider: FakeProvider, call: ProviderCall): unknown {
@@ -67,18 +82,13 @@ export function answer(provider: FakeProvider, call: ProviderCall): unknown {
 export function createFakeExecutor(...providers: readonly FakeProvider[]): FakeExecutor {
   const logger = createFakeLogger();
   const calls: { id: string; request: ProviderRequest }[] = [];
-  const byId = new Map(providers.map((provider) => [fakeManifest(provider).id, provider]));
   const executor = createExecutor({
-    providers: providers.map((provider) => ({
-      manifest: fakeManifest(provider),
-      enabled: provider.enabled ?? true,
-    })),
+    providers: providers.map(fakeEntry),
     clock: { now: () => Date.now() },
     logger: () => logger,
     invoke: (call) => {
-      const { id } = call.manifest;
-      calls.push({ id, request: call.request });
-      return answer(byId.get(id) ?? {}, call);
+      calls.push({ id: call.manifest.id, request: call.request });
+      return answer(call.entry.fake, call);
     },
   });
   return { ...executor, calls, logger };

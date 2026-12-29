@@ -8,6 +8,10 @@ export interface PluginDigests {
   readonly artifactSha256: string;
 }
 
+/** One text that names the content of a plugin. */
+export const implementationOf = ({ manifestSha256, artifactSha256 }: PluginDigests): string =>
+  `${manifestSha256}:${artifactSha256}`;
+
 /**
  * Where an installed version came from. A record for the operator, never used to fetch anything.
  * It names a source without a URL, so there is no place for a credential or a signed link.
@@ -87,7 +91,7 @@ export interface InstalledVersion extends PluginDigests {
 export interface ManagedPlugin {
   /** Provider ID, as the manifest declares it. */
   readonly id: string;
-  /** Whether the desired version is to run after the next start. */
+  /** Whether the desired version is to run. */
   readonly enabled: boolean;
   readonly desiredVersion: string;
   /** The version to go back to: verified earlier, and still in the store. */
@@ -100,29 +104,54 @@ export interface PluginState {
   readonly plugins: readonly ManagedPlugin[];
 }
 
-/** A version whose code a process has loaded. */
+/** A version whose code runs. */
 export interface ActivePlugin extends PluginDigests {
   readonly id: string;
   readonly version: string;
 }
 
+/** Why a plugin does not run although it should. Says nothing that comes from the plugin. */
+export const PLUGIN_FAILURE_CODES = [
+  /** Its files are gone, or are not the ones that were approved. */
+  'FILES_INVALID',
+  /** The configuration that the server has read does not fit its manifest. */
+  'CONFIG_INVALID',
+  /** The operating system did not start a process. */
+  'PROCESS_FAILED',
+  /** It threw while it was loaded, or its process ended meanwhile. */
+  'IMPORT_FAILED',
+  /** It was not ready in time. */
+  'START_TIMEOUT',
+  /** It is no provider, or its code declares another manifest than its file. */
+  'PLUGIN_INVALID',
+  /** Its process has ended by itself. */
+  'CRASHED',
+  /** It used more memory than it may, or was killed, which is what the kernel does then. */
+  'OUT_OF_MEMORY',
+  /** It did not answer, as in a loop that never yields. */
+  'UNRESPONSIVE',
+  /** It sent something that is not allowed, or too much. */
+  'PROTOCOL_VIOLATION',
+] as const;
+export type PluginFailureCode = (typeof PLUGIN_FAILURE_CODES)[number];
+
 /**
  * What the operator wants of a plugin and what this process does with it, in one word. Derived from
- * both whenever it is asked for, and never stored. ADR 022 has the transitions.
+ * both whenever it is asked for, and never stored. See ADR 035.
  */
 export type PluginLifecycleState =
-  /** Nothing runs, and nothing will after the next start. */
+  /** Off, and nothing runs. */
   | 'disabled'
-  /** Nothing serves, but the desired version will after the next start. */
+  /** Nothing serves yet: it is being started, or started again after a failure, or will run after safe mode. */
   | 'activation-pending'
   /** The desired version runs and serves. */
   | 'active'
-  /** Another version than the desired one runs, and serves until the next start. */
+  /** Another version than the desired one serves, because that is being started or could not be. */
   | 'version-pending'
-  /** Takes no new calls. Those that were running are being finished. */
+  /** Off, but finishing the calls that were running. */
   | 'draining'
-  /** Takes no calls any more. Its code stays loaded until the next start. */
-  | 'stopped';
+  /** Nothing serves, and nothing is tried any more without a command. */
+  | 'failed';
 
 export type PluginManagementReason =
   | 'PLUGINS_DECLARATIVE'

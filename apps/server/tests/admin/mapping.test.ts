@@ -42,7 +42,7 @@ const local = { type: 'local' } as const;
 const version = {
   ...extra,
   generation: 7,
-  sdk: '^0.2.0',
+  sdk: '^0.3.0',
   compatible: true,
   manifestSha256: 'm',
   artifactSha256: 'a',
@@ -63,6 +63,7 @@ const status = {
       desiredVersion: '2.0.0',
       previousVersion: '1.0.0',
       active: { ...extra, id: 'one', version: '1.0.0' },
+      failure: 'IMPORT_FAILED',
       activeCalls: 1,
       pendingActivation: true,
       versions: [
@@ -94,7 +95,7 @@ const report = (
         ...extra,
         id: 'one',
         version: '1.0.0',
-        sdk: '^0.2.0',
+        sdk: '^0.3.0',
         categories: ['movie'],
         capabilities: { ...extra, transports: ['http'], httpMethods: ['GET'] },
         allowedHosts: ['a.example'],
@@ -118,6 +119,7 @@ describe('what leaves the server', () => {
           desiredVersion: '2.0.0',
           previousVersion: '1.0.0',
           activeVersion: '1.0.0',
+          failure: 'IMPORT_FAILED',
           activeCalls: 1,
           pendingActivation: true,
           versions: [
@@ -148,7 +150,7 @@ describe('what leaves the server', () => {
             },
           ].map((entry, index) => ({
             version: `${String(index + 1)}.0.0`,
-            sdk: '^0.2.0',
+            sdk: '^0.3.0',
             compatible: true,
             manifestSha256: 'm',
             artifactSha256: 'a',
@@ -180,7 +182,7 @@ describe('what leaves the server', () => {
       plugin: {
         id: 'one',
         version: '1.0.0',
-        sdk: '^0.2.0',
+        sdk: '^0.3.0',
         categories: ['movie'],
         transports: ['http'],
         httpMethods: ['GET'],

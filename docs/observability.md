@@ -47,54 +47,58 @@ Labels name providers, routes and fixed values. No metric has a query, a title, 
 counts begin at zero when the server starts. Counts and histograms with labels appear with the
 first event. Gauges, and the totals of queues and caches, are there from the start.
 
-| Metric                                                                   | Labels                             | Meaning                                                                                |
-| ------------------------------------------------------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------- |
-| `trickstarr_build_info`, `trickstarr_ready`                              | `version`; none                    | Version; 1 while the service accepts work                                              |
-| `trickstarr_http_requests_total`                                         | `method`, `route`, `status`        | Answered requests                                                                      |
-| `trickstarr_http_request_duration_seconds`                               | `route`                            | Histogram                                                                              |
-| `trickstarr_http_requests_refused_total`                                 | `reason`                           | `rate` (429) or `overload` (503): the [limits of the API](api.md#limits)               |
-| `trickstarr_wrong_credentials_total`                                     | `credential`                       | `api-key` or `password`                                                                |
-| `trickstarr_searches_total`                                              | `page`, `outcome`                  | Pages by `complete`, `partial`, `failed` or `cancelled`                                |
-| `trickstarr_search_duration_seconds`                                     |                                    | Histogram, for one page over all providers                                             |
-| `trickstarr_search_results_total`, `trickstarr_search_duplicates_total`  |                                    | Releases returned; releases merged into another one                                    |
-| `trickstarr_searches_refused_total`                                      | `reason`                           | `overloaded`, `closing`, `invalid-request`, `invalid-cursor`                           |
-| `trickstarr_ranking_duration_seconds`                                    | `category`                         | Histogram                                                                              |
-| `trickstarr_provider_calls_total`                                        | `provider`, `operation`, `outcome` | `ok` or an error code, such as `CANCELLED`. A call to `search` is one page             |
-| `trickstarr_provider_call_duration_seconds`                              | `provider`, `operation`            | Histogram, including the wait for a slot                                               |
-| `trickstarr_provider_calls_running`                                      | `provider`, `state`                | `active`, or `abandoned`: given up, but the code of the provider has not returned      |
-| `trickstarr_provider_truncated_total`                                    | `provider`, `reason`               | More pages were left: `repeated-cursor`, `depth-limit`, `result-limit`                 |
-| `trickstarr_cache_requests_total`                                        | `provider`, `operation`, `outcome` | `hit`, `miss`, `stale`, or `coalesced`: shared the call of another request             |
-| `trickstarr_cache_entries`, `trickstarr_cache_bytes`                     | `cache`                            | `search`, `releases` (known metadata) and `providers` (their own cache)                |
-| `trickstarr_cache_evictions_total`                                       | `cache`                            | Values dropped to make room                                                            |
-| `trickstarr_shared_cache_unavailable_total`                              |                                    | Commands to Redis that failed or were not tried                                        |
-| `trickstarr_resolutions_total`                                           | `outcome`                          | `verified`, `declared` or an error code                                                |
-| `trickstarr_resolutions_coalesced_total`                                 |                                    | Shared the call of an identical one                                                    |
-| `trickstarr_resolution_duration_seconds`                                 |                                    | Histogram                                                                              |
-| `trickstarr_source_calls_total`                                          | `provider`, `outcome`              | `success`, `failure`, `rate-limited` (429), `challenge`, `denied`, `neutral`           |
-| `trickstarr_source_calls_refused_total`                                  | `provider`, `reason`               | Held back here: `suspended`, or `rate-limit` if it left no time                        |
-| `trickstarr_source_retries_total`                                        | `provider`                         | Requests sent again after a passing failure                                            |
-| `trickstarr_source_health`                                               | `provider`, `health`               | The present state is 1, the others are 0                                               |
-| `trickstarr_source_breaker`                                              | `provider`, `state`                | The same for `closed`, `open`, `half-open`                                             |
-| `trickstarr_source_cooldown_seconds`                                     | `provider`                         | Until a suspended source is tried again                                                |
-| `trickstarr_wait_seconds`                                                | `for`                              | Histogram: `provider-slot`, `source-slot`, `rate-limit`                                |
-| `trickstarr_queue_length`, `trickstarr_queue_limit`                      | `queue`                            | `providers` (calls of providers) and `sources` (network)                               |
-| `trickstarr_queue_refused_total`                                         | `queue`                            | Refused because the queue was full                                                     |
-| `trickstarr_slots_used`, `trickstarr_slots_limit`                        | `queue`, `slot`                    | `call`; `http` and `browser`                                                           |
-| `process_cpu_seconds_total`, `process_resident_memory_bytes`, and others |                                    | The server process **without the browser**. For both, use the metrics of the container |
+| Metric                                                                   | Labels                             | Meaning                                                                                               |
+| ------------------------------------------------------------------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `trickstarr_build_info`, `trickstarr_ready`                              | `version`; none                    | Version; 1 while the service accepts work                                                             |
+| `trickstarr_http_requests_total`                                         | `method`, `route`, `status`        | Answered requests                                                                                     |
+| `trickstarr_http_request_duration_seconds`                               | `route`                            | Histogram                                                                                             |
+| `trickstarr_http_requests_refused_total`                                 | `reason`                           | `rate` (429) or `overload` (503): the [limits of the API](api.md#limits)                              |
+| `trickstarr_wrong_credentials_total`                                     | `credential`                       | `api-key` or `password`                                                                               |
+| `trickstarr_searches_total`                                              | `page`, `outcome`                  | Pages by `complete`, `partial`, `failed` or `cancelled`                                               |
+| `trickstarr_search_duration_seconds`                                     |                                    | Histogram, for one page over all providers                                                            |
+| `trickstarr_search_results_total`, `trickstarr_search_duplicates_total`  |                                    | Releases returned; releases merged into another one                                                   |
+| `trickstarr_searches_refused_total`                                      | `reason`                           | `overloaded`, `closing`, `invalid-request`, `invalid-cursor`                                          |
+| `trickstarr_ranking_duration_seconds`                                    | `category`                         | Histogram                                                                                             |
+| `trickstarr_provider_calls_total`                                        | `provider`, `operation`, `outcome` | `ok` or an error code, such as `CANCELLED`. A call to `search` is one page                            |
+| `trickstarr_provider_call_duration_seconds`                              | `provider`, `operation`            | Histogram, including the wait for a slot                                                              |
+| `trickstarr_provider_calls_running`                                      | `provider`, `state`                | `active`, or `abandoned`: given up, but the code of the provider has not returned                     |
+| `trickstarr_plugin_process_up`                                           | `plugin`                           | 1 while the process of an enabled plugin runs                                                         |
+| `trickstarr_plugin_process_restarts_total`                               | `plugin`                           | Processes started again after a failure, since the plugin went into service                           |
+| `trickstarr_plugin_process_resident_memory_bytes`                        | `plugin`                           | Memory of that process. About a third is its own, the rest is shared with the others                  |
+| `trickstarr_provider_truncated_total`                                    | `provider`, `reason`               | More pages were left: `repeated-cursor`, `depth-limit`, `result-limit`                                |
+| `trickstarr_cache_requests_total`                                        | `provider`, `operation`, `outcome` | `hit`, `miss`, `stale`, or `coalesced`: shared the call of another request                            |
+| `trickstarr_cache_entries`, `trickstarr_cache_bytes`                     | `cache`                            | `search`, `releases` (known metadata) and `providers` (their own cache)                               |
+| `trickstarr_cache_evictions_total`                                       | `cache`                            | Values dropped to make room                                                                           |
+| `trickstarr_shared_cache_unavailable_total`                              |                                    | Commands to Redis that failed or were not tried                                                       |
+| `trickstarr_resolutions_total`                                           | `outcome`                          | `verified`, `declared` or an error code                                                               |
+| `trickstarr_resolutions_coalesced_total`                                 |                                    | Shared the call of an identical one                                                                   |
+| `trickstarr_resolution_duration_seconds`                                 |                                    | Histogram                                                                                             |
+| `trickstarr_source_calls_total`                                          | `provider`, `outcome`              | `success`, `failure`, `rate-limited` (429), `challenge`, `denied`, `neutral`                          |
+| `trickstarr_source_calls_refused_total`                                  | `provider`, `reason`               | Held back here: `suspended`, or `rate-limit` if it left no time                                       |
+| `trickstarr_source_retries_total`                                        | `provider`                         | Requests sent again after a passing failure                                                           |
+| `trickstarr_source_health`                                               | `provider`, `health`               | The present state is 1, the others are 0                                                              |
+| `trickstarr_source_breaker`                                              | `provider`, `state`                | The same for `closed`, `open`, `half-open`                                                            |
+| `trickstarr_source_cooldown_seconds`                                     | `provider`                         | Until a suspended source is tried again                                                               |
+| `trickstarr_wait_seconds`                                                | `for`                              | Histogram: `provider-slot`, `source-slot`, `rate-limit`                                               |
+| `trickstarr_queue_length`, `trickstarr_queue_limit`                      | `queue`                            | `providers` (calls of providers) and `sources` (network)                                              |
+| `trickstarr_queue_refused_total`                                         | `queue`                            | Refused because the queue was full                                                                    |
+| `trickstarr_slots_used`, `trickstarr_slots_limit`                        | `queue`, `slot`                    | `call`; `http` and `browser`                                                                          |
+| `process_cpu_seconds_total`, `process_resident_memory_bytes`, and others |                                    | The server process **without the browser and the plugins**. For all, use the metrics of the container |
 
 ### What to look at
 
-| Sign                                                                       | Likely cause, and what to do                                                                                |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `trickstarr_source_health{health="rate-limited"}` is 1                     | The source answers 429. Wait for the cooldown. If it happens often, lower `scraper.requestsPerSecond`       |
-| `trickstarr_source_health{health="blocked"}` is 1                          | The source asks for a challenge or denies access. Look at it yourself. Trickstarr does not get around it    |
-| `trickstarr_provider_calls_total{outcome=~"PARSE_FAILED\|INVALID_OUTPUT"}` | The source has changed. Look for a new version of the plugin                                                |
-| `trickstarr_provider_calls_running{state="abandoned"}` stays above 0       | The plugin ignores cancellation. After four such calls it gets no more. Report it, and restart              |
-| `trickstarr_queue_refused_total` grows                                     | More searches than the sources can serve. Search less at once before you raise [limits](search.md#settings) |
-| `trickstarr_wait_seconds_sum{for="rate-limit"}` makes up most of a search  | Working as intended: sources are asked slowly. Longer cache lifetimes help                                  |
-| `trickstarr_cache_evictions_total` grows and there are few hits            | `cache.maxBytes` is too small                                                                               |
-| `trickstarr_shared_cache_unavailable_total` grows                          | Redis cannot be reached. Searches go on with the cache in memory                                            |
-| `trickstarr_wrong_credentials_total` grows                                 | An application still has an old key, or somebody is guessing                                                |
+| Sign                                                                       | Likely cause, and what to do                                                                                                       |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `trickstarr_source_health{health="rate-limited"}` is 1                     | The source answers 429. Wait for the cooldown. If it happens often, lower `scraper.requestsPerSecond`                              |
+| `trickstarr_source_health{health="blocked"}` is 1                          | The source asks for a challenge or denies access. Look at it yourself. Trickstarr does not get around it                           |
+| `trickstarr_provider_calls_total{outcome=~"PARSE_FAILED\|INVALID_OUTPUT"}` | The source has changed. Look for a new version of the plugin                                                                       |
+| `trickstarr_provider_calls_running{state="abandoned"}` stays above 0       | The plugin ignores cancellation. After four such calls its process is replaced. Report it                                          |
+| `trickstarr_plugin_process_up` is 0, or its restarts grow                  | The plugin crashes, hangs or needs too much memory. The page _Plugins_ [says why](plugin-management.md#when-a-plugin-does-not-run) |
+| `trickstarr_queue_refused_total` grows                                     | More searches than the sources can serve. Search less at once before you raise [limits](search.md#settings)                        |
+| `trickstarr_wait_seconds_sum{for="rate-limit"}` makes up most of a search  | Working as intended: sources are asked slowly. Longer cache lifetimes help                                                         |
+| `trickstarr_cache_evictions_total` grows and there are few hits            | `cache.maxBytes` is too small                                                                                                      |
+| `trickstarr_shared_cache_unavailable_total` grows                          | Redis cannot be reached. Searches go on with the cache in memory                                                                   |
+| `trickstarr_wrong_credentials_total` grows                                 | An application still has an old key, or somebody is guessing                                                                       |
 
 ## Logs
 

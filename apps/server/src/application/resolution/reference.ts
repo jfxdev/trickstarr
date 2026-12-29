@@ -50,16 +50,15 @@ export interface ReferenceCodecOptions {
   readonly sealer: TokenSealer;
   readonly clock: Clock;
   readonly ttlSeconds: number;
-  /** Pinned bytes of a known provider. Null for an unpinned provider, undefined if absent. */
+  /** Content of the provider that is in service now. Null if it has no such name, undefined if there is none. */
   readonly implementationOf?: ((id: string) => string | null | undefined) | undefined;
 }
 
 export function createReferenceCodec(options: ReferenceCodecOptions): ReferenceCodec {
   const { sealer, clock, ttlSeconds, implementationOf } = options;
   return Object.freeze<ReferenceCodec>({
-    issue: ({ id, version }, { ref, category, infoHash, provenance }) => {
+    issue: ({ id, version, implementation }, { ref, category, infoHash, provenance }) => {
       const origin = provenance['infoHash'];
-      const implementation = implementationOf?.(id) ?? undefined;
       const header: Header = {
         purpose: PURPOSE,
         format: FORMAT,
@@ -86,7 +85,11 @@ export function createReferenceCodec(options: ReferenceCodecOptions): ReferenceC
       if (clock.now() >= expiresAt) return 'EXPIRED_REFERENCE';
       const current = implementationOf?.(id);
       if (current !== undefined && current !== (implementation ?? null)) return 'VERSION_MISMATCH';
-      const provider = Object.freeze({ id, version });
+      const provider = Object.freeze({
+        id,
+        version,
+        ...(implementation === undefined ? {} : { implementation }),
+      });
       return Object.freeze({ provider, ref: ref as ReleaseRef, ...declared });
     },
   });

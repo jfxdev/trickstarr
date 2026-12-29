@@ -9,7 +9,11 @@ import {
 } from '@trickstarr/sdk';
 import { AppError } from '../../domain/errors.js';
 import { failure } from '../execution/failure.js';
-import type { ExecutionFailure, ProviderStatus } from '../execution/provider-executor.js';
+import type {
+  ExecutionFailure,
+  ProviderIdentity,
+  ProviderStatus,
+} from '../execution/provider-executor.js';
 import { readPreferences, type RankingPreferences } from '../ranking/preferences.js';
 
 const MAX_PROVIDER_FILTER = 100;
@@ -30,6 +34,8 @@ export interface SearchRequest {
 /** A provider taking part in a search. */
 export interface Participant {
   readonly manifest: ProviderManifest;
+  /** Names what the search has begun with, so that an update meanwhile does not mix two versions. */
+  readonly provider: ProviderIdentity;
   /** Fingerprint of its configuration. */
   readonly scope: string;
   /** What this provider is asked, for its first page. */
@@ -133,10 +139,16 @@ export function planSearch(request: SearchRequest, context: PlanningContext): Se
   if (!preferences.ok) return invalid(preferences.issues);
   if (names !== undefined) checkNames(names, new Set(registered.map((p) => p.manifest.id)));
 
-  const participants = registered.flatMap(({ manifest, lifecycle }): Participant[] => {
-    const { id, categories, capabilities } = manifest;
+  const participants = registered.flatMap((status): Participant[] => {
+    const { manifest, lifecycle, implementation } = status;
+    const { id, version, categories, capabilities } = manifest;
     if (names?.includes(id) === false) return [];
-    const participant = { manifest, scope: scopeOf(id), query: queryFor(query, manifest) };
+    const provider = { id, version, ...(implementation === undefined ? {} : { implementation }) };
+    const participant = {
+      ...{ manifest, provider },
+      scope: scopeOf(id),
+      query: queryFor(query, manifest),
+    };
     const suitable =
       categories.includes(query.category) &&
       requires.every((field) => capabilities.searchFields.includes(field));

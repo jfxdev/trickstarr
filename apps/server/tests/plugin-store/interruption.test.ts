@@ -217,7 +217,7 @@ async function inspectAfterCrash(): Promise<ReturnType<typeof summary>> {
   for (const plugin of state.plugins) {
     for (const version of plugin.versions) await store.verify(plugin.id, version);
   }
-  const loader = directoryProviderLoader(store.activate(state));
+  const loader = directoryProviderLoader(store.sourceOf(state));
   await expect(loader.discover()).resolves.toHaveLength(
     state.plugins.filter(({ enabled }) => enabled).length,
   );

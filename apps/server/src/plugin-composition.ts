@@ -1,22 +1,21 @@
 import type { Clock, Logger } from '@trickstarr/sdk';
 import { createDeclarativeAcquisition } from './acquisition-composition.js';
-import {
-  createPluginManager,
-  type PluginRuntime,
-} from './application/plugins/create-plugin-manager.js';
+import { createPluginManager } from './application/plugins/create-plugin-manager.js';
 import type { PluginMaintenance, PluginPreflight } from './application/plugins/maintenance.js';
 import type { PluginManager } from './application/plugins/plugin-manager.js';
+import type { PluginRunner } from './application/plugins/plugin-runner.js';
 import { reconcilePlugins } from './application/plugins/reconcile-plugins.js';
-import { activationOf, findVersion, NO_PLUGINS, sameContent } from './application/plugins/state.js';
+import { findVersion, NO_PLUGINS, sameContent } from './application/plugins/state.js';
 import { preflightProviders, type ProviderSettings } from './application/provider-registry.js';
 import { AppError } from './domain/errors.js';
 import {
   PluginManagementError,
+  type ActivePlugin,
   type PluginManagementReason,
   type PluginState,
 } from './domain/managed-plugin.js';
 import { PluginAcquisitionError } from './domain/plugin-acquisition.js';
-import type { PluginSource } from './domain/plugin.js';
+import type { PluginPin, PluginSource } from './domain/plugin.js';
 import { CONFIG_SCHEMA_VERSION, type Settings } from './infrastructure/config.js';
 import { ajvConfigValidator } from './infrastructure/config-validator.js';
 import { contentHasher } from './infrastructure/content-hasher.js';
@@ -29,6 +28,12 @@ import type { NetworkOverrides } from './infrastructure/scraper/network-runtime.
 
 const NO_SOURCE = { directory: undefined, allow: [] };
 
+/** Everything that is needed to start a plugin of the store. */
+export interface LocatedPlugin {
+  readonly source: PluginSource;
+  readonly providers: Readonly<Record<string, ProviderSettings>>;
+}
+
 export interface PluginStartup<Registration> {
   readonly maintenance: PluginMaintenance;
   readonly source: PluginSource;
@@ -37,11 +42,19 @@ export interface PluginStartup<Registration> {
   readonly registration?: Registration;
   /** A failed declaration can leave the prior committed set in service. */
   readonly reconciliationError?: string;
-  manage(runtime: PluginRuntime): PluginManager | undefined;
+  /** Finds a plugin of the store, wherever it is by now. Absent where nothing is started later. */
+  readonly locate?: (plugin: ActivePlugin) => Promise<LocatedPlugin>;
+  /** The same for the files alone. */
+  readonly find?: (pin: PluginPin) => Promise<PluginSource>;
+  manage(runner: PluginRunner): PluginManager | undefined;
   close(): Promise<void>;
 }
 
-export interface PluginStartupOptions<Registration> {
+interface Closable {
+  close(): Promise<void>;
+}
+
+export interface PluginStartupOptions<Registration extends Closable> {
   readonly settings: Settings;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -51,6 +64,7 @@ export interface PluginStartupOptions<Registration> {
   readonly register: (
     source: PluginSource,
     settings: Readonly<Record<string, ProviderSettings>>,
+    locate: (pin: PluginPin) => Promise<PluginSource>,
   ) => Promise<Registration>;
 }
 
@@ -81,21 +95,33 @@ function assertDeclaration(settings: Settings, state: PluginState): void {
   }
 }
 
+function refuse(error: unknown, id?: string): never {
+  if (!(error instanceof AppError)) throw error;
+  throw new PluginManagementError('PREFLIGHT_FAILED', error.issues.join('. '), id);
+}
+
+/** Checks manifest, SDK and configuration like a start does, without running any code. */
+function assertRunnable(
+  descriptions: Parameters<typeof preflightProviders>[0],
+  providers: Settings['providers'],
+  id?: string,
+): void {
+  try {
+    preflightProviders(descriptions, { settings: providers, validator: ajvConfigValidator });
+  } catch (error) {
+    refuse(error, id);
+  }
+}
+
 function preflightFor(settings: Settings): PluginPreflight {
   return async (source, state) => {
     assertDeclaration(settings, state);
-    try {
-      preflightProviders(await describePlugins(source), {
-        settings:
-          settings.pluginStore.mode === 'manual'
-            ? settings.providers
-            : enabledSettings(source, settings),
-        validator: ajvConfigValidator,
-      });
-    } catch (error) {
-      if (!(error instanceof AppError)) throw error;
-      throw new PluginManagementError('PREFLIGHT_FAILED', error.issues.join('. '));
-    }
+    assertRunnable(
+      await describePlugins(source).catch((error: unknown) => refuse(error)),
+      settings.pluginStore.mode === 'manual'
+        ? settings.providers
+        : enabledSettings(source, settings),
+    );
   };
 }
 
@@ -109,7 +135,7 @@ const REFUSE_RECOVERY: ReadonlySet<PluginManagementReason> = new Set([
 ]);
 
 /** Takes ownership of persistent state until the application closes. */
-export async function preparePlugins<Registration>(
+export async function preparePlugins<Registration extends Closable>(
   options: PluginStartupOptions<Registration>,
 ): Promise<PluginStartup<Registration>> {
   const { settings, clock, logger } = options;
@@ -167,11 +193,22 @@ export async function preparePlugins<Registration>(
         }
       : {}),
   };
-  const manager = (active: ReturnType<typeof activationOf>) => (runtime: PluginRuntime) =>
+  const locate = async (plugin: ActivePlugin): Promise<LocatedPlugin> => {
+    const source = await store.find(plugin);
+    return { source, providers: enabledSettings(source, settings) };
+  };
+  const check = async (plugin: ActivePlugin): Promise<void> => {
+    const { source, providers } = await locate(plugin);
+    const descriptions = await describePlugins(source).catch((error: unknown) =>
+      refuse(error, plugin.id),
+    );
+    assertRunnable(descriptions, providers, plugin.id);
+  };
+  const manager = (runner: PluginRunner | undefined) =>
     createPluginManager({
       store,
-      active,
-      runtime,
+      runner,
+      ...(runner === undefined ? {} : { check }),
       limits,
       hasher: contentHasher,
       clock,
@@ -184,10 +221,14 @@ export async function preparePlugins<Registration>(
       source: NO_SOURCE,
       providers: {},
       close: () => store.close(),
-      manage: manager([]),
+      // Without a runner, because nothing may be started.
+      manage: () => manager(undefined),
     };
   }
 
+  let registration: Registration | undefined;
+  const find = ({ id, version = '', manifestSha256, artifactSha256 }: PluginPin) =>
+    store.find({ id, version, manifestSha256, artifactSha256 });
   try {
     const committed = await store.read();
     // A read-only filesystem can still start with the committed state.
@@ -197,7 +238,6 @@ export async function preparePlugins<Registration>(
     });
 
     let state: PluginState = committed;
-    let registration: Registration | undefined;
     let reconciliationError: string | undefined;
     const declaration = settings.declaration;
     if (declaration !== undefined) {
@@ -212,11 +252,11 @@ export async function preparePlugins<Registration>(
           acquire: (pin) => acquisition.acquire(pin),
           beforeCommit: async (source) => {
             activation.started = true;
-            registration = await options.register(source, enabledSettings(source, settings));
+            registration = await options.register(source, enabledSettings(source, settings), find);
           },
         });
       } catch (error) {
-        // Once registration begins, module code could have run. A new process must do recovery.
+        // The declared code itself has failed. An operator who declared it should notice, so nothing older takes its place.
         if (
           activation.started ||
           committed.plugins.length === 0 ||
@@ -237,8 +277,7 @@ export async function preparePlugins<Registration>(
       }
     }
 
-    const source = store.activate(state);
-    const active = activationOf(state);
+    const source = store.sourceOf(state);
     for (const id of Object.keys(settings.providers)) {
       if (!state.plugins.some((plugin) => plugin.id === id)) {
         logger.warn('configuration of a plugin that is not installed is ignored', {
@@ -253,9 +292,12 @@ export async function preparePlugins<Registration>(
       ...(registration === undefined ? {} : { registration }),
       ...(reconciliationError === undefined ? {} : { reconciliationError }),
       close: () => store.close(),
-      manage: manager(active),
+      locate,
+      find,
+      manage: manager,
     };
   } catch (error) {
+    await registration?.close();
     await store.close();
     throw error;
   }

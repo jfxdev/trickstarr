@@ -25,7 +25,7 @@ export const SIGNED_OUT: SessionStateDto = {
 export const status = (more: Partial<ServiceStatusDto> = {}): ServiceStatusDto => ({
   ready: true,
   version: '1.2.3',
-  sdkVersion: '0.2.0',
+  sdkVersion: '0.3.0',
   startedAt: '2026-01-01T10:00:00.000Z',
   safeMode: false,
   pluginMode: 'manual',
@@ -117,7 +117,7 @@ type Version = Plugin['versions'][number];
 
 export const pluginVersion = (version: string, more: Partial<Version> = {}): Version => ({
   version,
-  sdk: '^0.2.0',
+  sdk: '^0.3.0',
   compatible: true,
   source: { type: 'local' },
   manifestSha256: 'b'.repeat(64),
@@ -137,6 +137,7 @@ export const plugin = (id: string, more: Partial<Plugin> = {}): Plugin => ({
   desiredVersion: '1.0.0',
   previousVersion: null,
   activeVersion: '1.0.0',
+  failure: null,
   pendingActivation: false,
   versions: [pluginVersion('1.0.0')],
   ...more,
@@ -166,7 +167,7 @@ export const preview = ({
   plugin: {
     id: 'one',
     version,
-    sdk: '^0.2.0',
+    sdk: '^0.3.0',
     categories: ['movie'],
     transports: ['http'],
     httpMethods: ['GET'],

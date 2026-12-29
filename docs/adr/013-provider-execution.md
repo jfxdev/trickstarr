@@ -1,6 +1,8 @@
 # ADR 013: provider execution and trust boundary
 
-Status: accepted (issue #16), revised after review: shared admission and encapsulated providers
+Status: accepted (issue #16), revised after review: shared admission and encapsulated providers. Since [ADR 035](035-plugin-processes.md), plugins run in
+processes of their own. What is said here about loops, detached work and memory of a plugin that affect the server, about deferred processes, and
+about stopped slots that are final, no longer holds. The rest does.
 
 ## Context
 

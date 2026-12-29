@@ -152,6 +152,8 @@ Not shown by a test: power failures, and the supported file systems other than e
 
 ## #14 Plugin lifecycle, updates and rollback
 
+**Changed later by [ADR 035](adr/035-plugin-processes.md):** no restart is needed any more, so rows about one describe what was accepted then. The evidence of today is [below](#one-process-per-plugin).
+
 `lifecycle` stands for `plugin-store/lifecycle.test.ts`, and "external" for `tests/integration/plugin-lifecycle.test.ts`,
 which builds synthetic plugins, installs them as uploaded archives and restarts the whole application.
 
@@ -274,12 +276,28 @@ This is a review of the parts named here, not an exhaustive security audit.
 - **Release references, GUIDs and cursors** are not logged by search or resolution.
 - **The API** has duties of its own: [For the API](resolution.md#for-the-api-7).
 
+## One process per plugin
+
+[ADR 035](adr/035-plugin-processes.md), without an issue. "Processes" stands for `tests/integration/plugin-processes.test.ts`, which runs real ones.
+
+| Criterion                                                                | Implementation                                   | Evidence                                                                       |
+| ------------------------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Enable, update, rollback, disable and remove without a restart           | `plugin-runner.ts`, `create-plugin-manager.ts`   | `plugin-store/lifecycle.test.ts`; `tests/integration/plugin-lifecycle.test.ts` |
+| The old version serves until the new one is ready, or if it fails        | Same                                             | Same                                                                           |
+| A plugin that fails stops the start in every mode, and leaves no process | `provider-registry.ts`                           | `tests/integration/plugin-startup.test.ts`                                     |
+| Crash, rejection, loop and memory affect one plugin                      | `plugin-process.ts`, `connection.ts`, `spawn.ts` | Processes; `container:accept`, group `exhaustion`                              |
+| A few restarts, then none                                                | `plugin-process.ts`                              | `plugin-process/supervisor.test.ts`; Processes                                 |
+| Messages are checked and bounded                                         | `frames.ts`, `messages.ts`, `connection.ts`      | `plugin-process/{frames,connection}.test.ts`; Processes: a flood               |
+| No variables, secrets or open files of the server                        | `spawn.ts`                                       | `plugin-process/spawn.test.ts`; Processes                                      |
+| Nothing left behind, also after `SIGKILL` of the server                  | `setpriv --pdeathsig`, process groups            | Processes, on Linux                                                            |
+| Searches, cursors and references after a change                          | Live registry and executor, `era`                | `tests/integration/plugin-lifecycle.test.ts`; `search/caching.test.ts`         |
+
 ## Known limitations
 
 - Whether payload matches its metadata is unknown, also whether both versions of a hybrid mean the same files.
 - Verifications and what a search knew are lost with a restart. Results say so.
 - Rotating the API key makes every release look new to clients.
-- A provider in a synchronous loop blocks the server. Plugins are trusted code and not isolated.
+- Plugins are trusted code and not sandboxed. A loop, a crash or a lack of memory in one affects only that one ([ADR 035](adr/035-plugin-processes.md)).
 - What a provider puts into `context.cache` is not withdrawn after a refusal.
 - One replica only.
 

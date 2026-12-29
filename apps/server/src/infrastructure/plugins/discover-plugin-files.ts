@@ -1,5 +1,10 @@
 import type { ProviderDescription } from '../../application/ports.js';
-import { PluginError, type PluginProblem, type PluginSource } from '../../domain/plugin.js';
+import {
+  PluginError,
+  type PluginPin,
+  type PluginProblem,
+  type PluginSource,
+} from '../../domain/plugin.js';
 import { FileProblem, resolveRoot } from './confined-file.js';
 import { verifyPlugin, type VerifiedPlugin } from './verify-plugin.js';
 
@@ -11,7 +16,7 @@ function problemOf(error: unknown, pluginId?: string): PluginProblem {
 
 export async function discoverPluginFiles<T>(
   { directory, allow }: PluginSource,
-  describe: (plugin: VerifiedPlugin) => T,
+  describe: (plugin: VerifiedPlugin, pin: PluginPin) => T,
 ): Promise<T[]> {
   if (allow.length === 0) return [];
   const root = await resolveRoot(directory).catch((error: unknown) => {
@@ -29,7 +34,7 @@ export async function discoverPluginFiles<T>(
     }
     seen.add(id);
     try {
-      candidates.push(describe(await verifyPlugin(root, pin)));
+      candidates.push(describe(await verifyPlugin(root, pin), pin));
     } catch (error) {
       problems.push(problemOf(error, id));
     }

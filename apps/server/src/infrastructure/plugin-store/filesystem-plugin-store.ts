@@ -147,8 +147,6 @@ export async function openFilesystemPluginStore({
   } catch (error) {
     throw storeFailure(error);
   }
-  /** Files that this process runs. They stay, whatever becomes of the plugin, until the store is opened again. */
-  let running: readonly string[] = [];
   /** Number of the last change. */
   let generation = 0;
 
@@ -209,14 +207,13 @@ export async function openFilesystemPluginStore({
   }
 
   /**
-   * Removes everything that is neither installed nor running. Links are removed, not followed. Returns the
+   * Removes everything that is not installed. Links are removed, not followed. Returns the
    * highest number that is in use.
    */
   async function sweep(state: PluginState): Promise<number> {
     const wanted = [
       ...versionsOf(state).map(({ id, version }) => versionPath(id, version)),
       ...(await unfinishedRepairs(state)),
-      ...running,
     ];
     const visit = async (parent: string, depth: number): Promise<void> => {
       for (const entry of await list(at(parent))) {
@@ -601,11 +598,18 @@ export async function openFilesystemPluginStore({
     recover: async () => {
       await exclusive(() => transact(() => undefined));
     },
-    activate(state) {
-      const source = sourceOf(state);
-      running = source.allow.map(({ path }) => path);
-      return source;
-    },
+    sourceOf,
+    find: ({ id, version, ...digests }) =>
+      guarded(async () => {
+        const { state } = await load();
+        const installed = versionsOf(state).find(
+          (entry) => entry.id === id && entry.version.version === version,
+        );
+        if (installed === undefined || !sameContent(installed.version, digests)) {
+          throw new PluginManagementError('UNKNOWN_VERSION', 'the version is not installed', id);
+        }
+        return { directory: root, allow: [pinOf(id, installed.version)] };
+      }),
     async close() {
       closed = true;
       await last;

@@ -65,7 +65,7 @@ describe('the list', () => {
   it('shows what the server says about each plugin, and infers nothing', async () => {
     server.routes['GET plugins'] = plugins({
       restartRequired: true,
-      removed: [{ id: 'gone', version: '3.0.0', state: 'stopped', activeCalls: 0 }],
+      removed: [{ id: 'gone', version: '3.0.0', state: 'draining', activeCalls: 1 }],
       plugins: [
         plugin('one'),
         plugin('two', {
@@ -74,23 +74,23 @@ describe('the list', () => {
           pendingActivation: true,
           versions: two,
         }),
-        plugin('three', { state: 'stopped', enabled: false, pendingActivation: true }),
+        plugin('three', { state: 'failed', activeVersion: null, failure: 'CRASHED' }),
         plugin('four', { state: 'disabled', enabled: false, activeVersion: null }),
-        // Enabled again after it was disabled. It is loaded in the desired version, and still does not serve.
+        // As while its process is started again.
         plugin('five', { state: 'activation-pending', pendingActivation: true }),
       ],
     });
     const page = await openApp('/plugins');
     const textOf = (id: string) => row(page, id).textContent.replaceAll(/\s+/g, ' ');
     expect(textOf('one')).toContain('Running');
-    expect(textOf('two')).toContain('Loaded is 1.0.0 →, chosen is 1.1.0');
-    expect(textOf('two')).toContain('Changes with a restart');
-    expect(textOf('three')).toContain('Stopped, still loaded');
+    expect(textOf('two')).toContain('Running is 1.0.0 →, chosen is 1.1.0');
+    expect(textOf('two')).toContain('Other version running');
+    expect(textOf('three')).toContain('Failed');
     expect(textOf('three')).not.toMatch(/running/i);
     expect(textOf('four')).toContain('Disabled');
-    expect(textOf('five')).toContain('Starts with a restart');
-    expect(page.text()).toContain('gone 3.0.0 Stopped, still loaded');
-    expect(page.text()).toContain('Trickstarr cannot restart itself.');
+    expect(textOf('five')).toContain('Starting');
+    expect(page.text()).toContain('gone 3.0.0 Draining');
+    expect(page.text()).toContain('until Trickstarr restarts. It cannot do that itself.');
     expect(page.text()).toContain('are not sandboxed');
     expect(
       page.all('button').filter((b) => /restart/i.test(b.textContent) && !b.matches('.row')),
@@ -123,9 +123,16 @@ describe('the list', () => {
     expect(row(page, 'one').textContent).toContain('Running');
   });
 
-  it('asks again while something is draining, and stops when it is done or left', async () => {
+  it('asks again while something is on its way, and stops when it is done or left', async () => {
     server.routes['GET plugins'] = plugins({
-      plugins: [plugin('one', { state: 'draining', enabled: false, activeCalls: 2 })],
+      plugins: [
+        plugin('one', {
+          state: 'draining',
+          enabled: false,
+          activeCalls: 2,
+          pendingActivation: true,
+        }),
+      ],
     });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     const page = await openApp('/plugins');
@@ -133,13 +140,33 @@ describe('the list', () => {
     expect(page.text()).toContain('Calls still running: 2');
     const asked = server.to('GET plugins').length;
     server.routes['GET plugins'] = plugins({
-      plugins: [plugin('one', { state: 'stopped', enabled: false })],
+      removed: [{ id: 'one', version: '1.0.0', state: 'draining', activeCalls: 1 }],
     });
     await vi.advanceTimersByTimeAsync(1100);
     expect(server.to('GET plugins')).toHaveLength(asked + 1);
-    expect(row(page, 'one').textContent).toContain('Stopped');
+    // Nothing goes on by itself after a failure.
+    server.routes['GET plugins'] = plugins({
+      plugins: [
+        plugin('one', { state: 'failed', failure: 'START_TIMEOUT', pendingActivation: true }),
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(server.to('GET plugins')).toHaveLength(asked + 2);
+    expect(row(page, 'one').textContent).toContain('Failed');
     await vi.advanceTimersByTimeAsync(5000);
-    expect(server.to('GET plugins')).toHaveLength(asked + 1);
+    expect(server.to('GET plugins')).toHaveLength(asked + 2);
+  });
+
+  it('does not ask again for what only a restart changes', async () => {
+    server.routes['GET plugins'] = plugins({
+      restartRequired: true,
+      plugins: [plugin('one', { state: 'activation-pending', pendingActivation: true })],
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    await openApp('/plugins');
+    const asked = server.to('GET plugins').length;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(server.to('GET plugins')).toHaveLength(asked);
   });
 });
 
@@ -180,7 +207,7 @@ describe('the details of a plugin', () => {
     const [newest, older, oldest] = page
       .all('.panel section[aria-label^="Version"]')
       .map((element) => element.textContent.replaceAll(/\s+/g, ' '));
-    expect(newest).toContain('loaded, chosen');
+    expect(newest).toContain('running, chosen');
     expect(newest).toContain('@scope/one@1.1.0 from registry.npmjs.org');
     expect(newest).toContain('sha512-x');
     expect(newest).toContain('Publisher Not verified'.replace(' ', ''));
@@ -211,21 +238,20 @@ describe('changing a plugin', () => {
     return page;
   };
 
-  it('disables it once that is confirmed, after saying that this cannot be taken back', async () => {
+  it('disables it once that is confirmed, after saying what that means', async () => {
     const page = await start();
     await page.click('Disable');
     expect(server.to('POST plugins/one/disable')).toHaveLength(0);
-    expect(page.one('dialog').textContent).toContain('does not bring it back before a restart');
+    expect(page.one('dialog').textContent).toContain('The installed versions are kept');
     server.routes['POST plugins/one/disable'] = plugins({
-      restartRequired: true,
-      plugins: [plugin('one', { enabled: false, state: 'stopped', pendingActivation: true })],
+      plugins: [plugin('one', { enabled: false, state: 'disabled', activeVersion: null })],
     });
     await inDialog(page, 'Disable');
     const [call] = server.to('POST plugins/one/disable');
     expect(new Headers(call?.init.headers).get('x-csrf-token')).toBe('token-1');
     expect(page.all('dialog')).toHaveLength(0);
     expect(page.text()).toContain('one is disabled');
-    expect(page.text()).toContain('Restart required');
+    expect(page.text()).not.toContain('Restart required');
     expect(page.button('Enable').disabled).toBe(false);
   });
 
@@ -249,12 +275,29 @@ describe('changing a plugin', () => {
   it('enables it', async () => {
     const page = await start({ enabled: false, state: 'disabled', activeVersion: null });
     await page.click('Enable');
-    expect(page.one('dialog').textContent).toContain('not sandboxed');
+    expect(page.one('dialog').textContent).toContain('no sandbox');
+    server.routes['POST plugins/one/enable'] = plugins({ plugins: [plugin('one')] });
+    await inDialog(page, 'Enable');
+    expect(page.text()).toContain('one is enabled');
+  });
+
+  it('does not call it a success if it cannot be started, and offers another try', async () => {
+    const page = await start({ enabled: false, state: 'disabled', activeVersion: null });
+    await page.click('Enable');
     server.routes['POST plugins/one/enable'] = plugins({
-      plugins: [plugin('one', { state: 'activation-pending', activeVersion: null })],
+      plugins: [plugin('one', { state: 'failed', activeVersion: null, failure: 'IMPORT_FAILED' })],
     });
     await inDialog(page, 'Enable');
-    expect(page.text()).toContain('Starts with a restart');
+    expect(page.text()).not.toContain('one is enabled');
+    expect(page.one('.panel [role="alert"]').textContent).toContain(
+      '1.0.0 does not run: import failed',
+    );
+    expect(page.button('Disable').disabled).toBe(false);
+    server.routes['POST plugins/one/enable'] = plugins({ plugins: [plugin('one')] });
+    await page.click('Try again');
+    await inDialog(page, 'Enable');
+    expect(page.text()).toContain('one is enabled');
+    expect(page.all('.panel [role="alert"]')).toHaveLength(0);
   });
 
   it('rolls back to the version that it names', async () => {
@@ -280,9 +323,13 @@ describe('changing a plugin', () => {
     expect(dialogButton(page, 'Use this version').disabled).toBe(true);
     await approve(page);
     server.routes['POST plugins/one/update'] = plugins({
-      restartRequired: true,
       plugins: [
-        plugin('one', { state: 'version-pending', desiredVersion: '1.1.0', versions: two }),
+        plugin('one', {
+          state: 'version-pending',
+          desiredVersion: '1.1.0',
+          failure: 'START_TIMEOUT',
+          versions: two,
+        }),
       ],
     });
     await inDialog(page, 'Use this version');
@@ -294,7 +341,9 @@ describe('changing a plugin', () => {
         manifestSha256: 'f'.repeat(64),
       },
     });
-    expect(page.text()).toContain('Changes with a restart');
+    expect(page.text()).toContain('Other version running');
+    expect(page.text()).toContain('1.1.0 does not run: start timeout');
+    expect(page.text()).toContain('cannot restart while this fails');
   });
 
   it('removes a version, and then everything', async () => {
@@ -306,14 +355,13 @@ describe('changing a plugin', () => {
 
     await page.click('Remove');
     server.routes['DELETE plugins/one'] = plugins({
-      restartRequired: true,
-      removed: [{ id: 'one', version: '1.0.0', state: 'stopped', activeCalls: 0 }],
+      removed: [{ id: 'one', version: '1.0.0', state: 'draining', activeCalls: 1 }],
     });
     await inDialog(page, 'Remove');
     await settle();
     expect(page.all('.panel')).toHaveLength(0);
     expect(page.text()).toContain('one was removed');
-    expect(page.text()).toContain('Removed, but loaded until the restart');
+    expect(page.text()).toContain('Removed, finishing calls');
   });
 
   it('shows why the server refused, and then what is there now', async () => {
@@ -388,7 +436,7 @@ describe('installing', () => {
     expect(review).toContain('Integrity verified');
     expect(review).toContain('Publisher not verified');
     expect(review).toContain('Operator approval required');
-    expect(review).toContain('inside the Trickstarr process');
+    expect(review).toContain('in a process of its own');
     expect(review).toContain('source.example');
     expect(review).toContain(DIGEST);
 
@@ -732,7 +780,7 @@ describe('installing', () => {
     });
     await fromNpm(page);
     const text = page.one('dialog').textContent.replaceAll(/\s+/g, ' ');
-    expect(text).toMatch(/Needs SDK ?\^0.2.0 ?Fits this server/);
+    expect(text).toMatch(/Needs SDK ?\^0.3.0 ?Fits this server/);
     expect(text).toContain('<b>Ada</b> (ada@example.invalid)');
     expect(text).toContain('Since 0.9.0. No longer maintained. Support ends on 2027-01-01.');
     expect(text).toContain('Replaced by other.');

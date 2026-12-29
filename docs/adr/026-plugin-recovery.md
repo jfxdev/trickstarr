@@ -1,6 +1,7 @@
 # ADR 026: Plugin safe mode and verified recovery
 
-Status: accepted (issue #19)
+Status: accepted (issue #19). Since [ADR 035](035-plugin-processes.md), a plugin that fails while the server runs needs no safe mode. One that
+keeps the server from starting does, also if only its code fails
 
 ## Decision
 

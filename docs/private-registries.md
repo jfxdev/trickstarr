@@ -3,7 +3,7 @@
 Trickstarr can install plugins from a private registry that speaks the protocol of npm. This page shows it with
 [Forgejo](https://forgejo.org). [ADR 032](adr/032-private-registries.md) has the reasons for the rules below.
 
-**A plugin is trusted code in the server process, also if it is your own.** It can read the token of the registry and
+**A plugin is trusted code with the rights of the server, also if it is your own.** It can read the token of the registry and
 every other secret. So give Trickstarr a token that can only read packages.
 
 ## Set up Forgejo

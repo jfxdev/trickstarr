@@ -72,7 +72,7 @@ describe('in-process execution', () => {
     expect(Object.isFrozen(context)).toBe(true);
     expect(next?.signal).not.toBe(context?.signal);
     expect(loggers).toHaveBeenCalledWith('sample');
-    expect(caches.create).toHaveBeenCalledWith(manifest);
+    expect(caches.create).toHaveBeenCalledWith(manifest, undefined);
     // The scraper is bound to the same signal and deadline as the call itself.
     expect(create).toHaveBeenNthCalledWith(1, manifest, {
       signal: context?.signal,

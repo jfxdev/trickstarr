@@ -21,6 +21,7 @@ export * from './application/plugins/acquisition/ports.js';
 export * from './application/plugins/create-plugin-manager.js';
 export type { InspectedPackage } from './application/plugins/inspect-package.js';
 export * from './application/plugins/plugin-manager.js';
+export * from './application/plugins/plugin-runner.js';
 export * from './application/plugins/plugin-store.js';
 export * from './application/plugins/settings.js';
 export * from './application/ports.js';

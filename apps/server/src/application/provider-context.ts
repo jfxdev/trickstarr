@@ -17,7 +17,7 @@ export interface CallBounds {
 }
 
 export type ScopedContextFactory = (
-  entry: Pick<EnabledProvider, 'manifest' | 'config'>,
+  entry: Pick<EnabledProvider, 'manifest' | 'config' | 'implementation'>,
   bounds: CallBounds,
 ) => ProviderContext;
 
@@ -26,7 +26,7 @@ export function createScopedContextFactory(
   dependencies: ContextDependencies,
 ): ScopedContextFactory {
   const { clock, logger, scrapers, caches } = dependencies;
-  return ({ manifest, config }, { signal, deadline }) =>
+  return ({ manifest, config, implementation }, { signal, deadline }) =>
     Object.freeze({
       config,
       clock,
@@ -34,6 +34,6 @@ export function createScopedContextFactory(
       deadline,
       logger: logger(manifest.id),
       scraper: scrapers.create(manifest, { signal, deadline }),
-      ...(caches === undefined ? {} : { cache: caches.create(manifest) }),
+      ...(caches === undefined ? {} : { cache: caches.create(manifest, implementation) }),
     });
 }
