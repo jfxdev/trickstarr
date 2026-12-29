@@ -1,6 +1,7 @@
 # ADR 019: plugin artifact sources
 
-Status: accepted (issue #11); private registries added by [ADR 032](032-private-registries.md)
+Status: accepted (issue #11); private registries added by [ADR 032](032-private-registries.md), and a list
+of the versions of one package in them by [ADR 033](033-registry-version-listing.md)
 
 ## Context
 

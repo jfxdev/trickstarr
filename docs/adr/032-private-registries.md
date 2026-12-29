@@ -1,7 +1,7 @@
 # ADR 032: private registries
 
 Status: accepted (requested by the maintainer, without an issue). Extends [ADR 019](019-plugin-artifact-sources.md), and
-opens one narrow exception in [ADR 006](006-network-security.md).
+opens one narrow exception in [ADR 006](006-network-security.md). [ADR 033](033-registry-version-listing.md) adds a list of versions.
 
 ## Context
 
