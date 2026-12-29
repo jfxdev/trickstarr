@@ -184,7 +184,8 @@ export function createAdminRoutes(
 
   const STATE = {
     200: {
-      description: 'The new state. `restartRequired` says whether something is left to do',
+      description:
+        'The new state. The change is stored. `state` and `failure` of the plugin say whether it is in effect',
       ...ref('PluginsResponse'),
     },
   };
@@ -308,7 +309,7 @@ export function createAdminRoutes(
           summary: 'Install a plugin from a registry or GitHub that you have approved',
           description:
             'Downloads and checks the archive again, and stores it only if it is the approved one. **A plugin runs ' +
-            'with all rights of the service and is not sandboxed.** A new one is disabled; a new version of an ' +
+            'with all rights of the service and is not sandboxed,** although it has a process of its own. A new one is disabled; a new version of an ' +
             'installed one does not replace the desired version. Once it is being stored, a client that disconnects ' +
             'does not stop it. Repeating it is safe.',
           body: ref('PluginInstallationRequest'),
@@ -540,7 +541,11 @@ export function createAdminRoutes(
       {
         schema: describe({
           operationId: 'enablePlugin',
-          summary: 'Let the desired version run after the next start',
+          summary: 'Start the desired version and put it into service',
+          description:
+            'Answers when it serves, or when it could not be started within ten seconds. Then the plugin is `failed`, ' +
+            'stays enabled, and `failure` says why. Nothing is stored if its files or its configuration are wrong. ' +
+            'Send it again to try again.',
           params: paramsOf(ID),
           response: { ...STATE, ...errors(...CHANGE_ERRORS) },
         }),
@@ -556,8 +561,7 @@ export function createAdminRoutes(
           operationId: 'disablePlugin',
           summary: 'Take a plugin out of service',
           description:
-            'It gets no new calls from now on, and running ones have a few seconds to finish. Enabling it again takes ' +
-            'effect only after a restart.',
+            'It gets no new calls from now on. Running ones have a few seconds to finish, then its process ends.',
           params: paramsOf(ID),
           response: { ...STATE, ...errors(...CHANGE_ERRORS) },
         }),
@@ -571,11 +575,12 @@ export function createAdminRoutes(
       {
         schema: describe({
           operationId: 'updatePlugin',
-          summary: 'Choose the version that runs after the next start',
+          summary: 'Choose the version that runs',
           description:
             'Any installed version, newer or older. The files are checked against the approved digests again. The ' +
-            'running version goes on until the restart, and is the one to roll back to. Nothing is ever updated ' +
-            'without this request.',
+            'new version is started first and then takes over at once. Searches that run may finish with the old one ' +
+            'for a few seconds. If the new version cannot be started, the old one goes on, the choice stays, and ' +
+            '`failure` says why. Nothing is ever updated without this request.',
           params: paramsOf(ID),
           body: ref('PluginUpdateRequest'),
           response: { ...STATE, ...errors(413, 415, ...CHANGE_ERRORS) },
@@ -601,9 +606,10 @@ export function createAdminRoutes(
       {
         schema: describe({
           operationId: 'rollBackPlugin',
-          summary: 'Go back to the previous version after the next start',
+          summary: 'Go back to the previous version',
           description:
-            'The request names `previousVersion`, so that sending it twice does not go back and forth.',
+            'Takes effect like an update. The request names `previousVersion`, so that sending it twice does not go ' +
+            'back and forth.',
           params: paramsOf(ID),
           body: ref('PluginRollbackRequest'),
           response: { ...STATE, ...errors(413, 415, ...CHANGE_ERRORS) },
@@ -622,7 +628,8 @@ export function createAdminRoutes(
           operationId: 'removePlugin',
           summary: 'Remove a plugin with all its versions',
           description:
-            'It gets no new calls from now on. The files of a version that is loaded stay until the restart.',
+            'It gets no new calls from now on. Its files are removed at once, and its process ends when the running ' +
+            'calls have, or after a few seconds.',
           params: paramsOf(ID),
           response: { ...STATE, ...errors(...CHANGE_ERRORS) },
         }),
@@ -637,7 +644,7 @@ export function createAdminRoutes(
         schema: describe({
           operationId: 'removePluginVersion',
           summary: 'Remove one version',
-          description: 'Only one that is neither desired, previous nor loaded.',
+          description: 'Only one that is neither desired, previous nor running.',
           params: paramsOf({ ...ID, ...VERSION }),
           response: { ...STATE, ...errors(...CHANGE_ERRORS) },
         }),

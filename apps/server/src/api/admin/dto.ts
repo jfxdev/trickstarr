@@ -1,5 +1,6 @@
 import { CATEGORIES, HTTP_METHODS, TRANSPORTS } from '@trickstarr/sdk';
 import { z } from 'zod';
+import { PLUGIN_FAILURE_CODES } from '../../domain/managed-plugin.js';
 import { MAX_VERSION_LENGTH } from '../../application/plugins/inspect-package.js';
 import { named } from '../schema.js';
 import { ADMIN_ERROR_CODES } from './errors.js';
@@ -300,18 +301,24 @@ const pluginSchema = named(
   z.object({
     id: pluginId,
     state: z
-      .enum(['disabled', 'activation-pending', 'active', 'version-pending', 'draining', 'stopped'])
+      .enum(['disabled', 'activation-pending', 'active', 'version-pending', 'draining', 'failed'])
       .describe(
-        '`disabled`: does not run. `activation-pending`: runs after a restart. `active`: runs as desired. ' +
-          '`version-pending`: another version runs after a restart. `draining`: takes no more calls and ' +
-          'finishes `activeCalls`. `stopped`: takes no calls, and is loaded until the restart.',
+        '`disabled`: does not run. `activation-pending`: is being started, or started again after a failure; in safe ' +
+          'mode it runs after a normal start. `active`: runs as desired. `version-pending`: another version than ' +
+          'the desired one runs. `draining`: is off and finishes `activeCalls`. `failed`: is on, but does not run.',
       ),
-    enabled: z.boolean().describe('Whether `desiredVersion` is to run after the next start.'),
+    failure: z
+      .enum(PLUGIN_FAILURE_CODES)
+      .nullable()
+      .describe(
+        'Why the desired version does not run. `null` if it does, or if it is still being started.',
+      ),
+    enabled: z.boolean().describe('Whether `desiredVersion` is to run.'),
     desiredVersion: z.string(),
     previousVersion: z.string().nullable().describe('What a rollback goes back to.'),
-    activeVersion: z.string().nullable().describe('What this process has loaded.'),
+    activeVersion: z.string().nullable().describe('What runs.'),
     activeCalls: count.describe('Calls that are being waited for.'),
-    pendingActivation: z.boolean().describe('Whether a restart changes what runs.'),
+    pendingActivation: z.boolean().describe('Whether something else is desired than what runs.'),
     versions: z.array(version),
   }),
 );
@@ -330,7 +337,8 @@ export const pluginsResponseSchema = named(
     restartRequired: z
       .boolean()
       .describe(
-        'Whether the desired state differs from what runs. Nobody restarts the service for you.',
+        'Whether only a restart can put the desired state into effect: in safe mode, and in declarative mode after a ' +
+          'plugin has failed. Nobody restarts the service for you.',
       ),
     plugins: z.array(pluginSchema),
     removed: z
@@ -338,11 +346,11 @@ export const pluginsResponseSchema = named(
         z.object({
           id: pluginId,
           version: z.string(),
-          state: z.enum(['draining', 'stopped']),
+          state: z.enum(['draining']),
           activeCalls: count,
         }),
       )
-      .describe('No longer installed, but loaded until the restart.'),
+      .describe('No longer installed, but finishing their calls.'),
   }),
   { description: 'Desired and active state of all managed plugins.' },
 );

@@ -26,13 +26,13 @@ when to try again.
 
 ## Administration
 
-Plugins run inside the service with all its rights and are not sandboxed, so installing one takes two steps: a \
+Plugins run in processes of their own, but with the rights of the service and not sandboxed, so installing one takes two steps: a \
 preview, and an installation that repeats the digest of the archive. Three things are kept apart. **Integrity**: this is \
 the file that its source has published. **Publisher**: who has made it, which is never verified. **Approval**: your \
 decision to trust it. A digest that matches proves the first only.
 
-Changes describe what is desired. \`restartRequired\` says when a restart is needed for them to take effect; the \
-service never restarts itself. Every change needs the header \`X-Trickstarr-CSRF: 1\`. Errors have the body \
+Changes are stored and then take effect at once, without a restart. If a plugin cannot be started, \`failure\` says why, \
+and the version before goes on. Every change needs the header \`X-Trickstarr-CSRF: 1\`. Errors have the body \
 \`AdminErrorResponse\`, with codes of their own.
 
 ## Metadata

@@ -79,6 +79,7 @@ function versionOf(version: VersionStatus): VersionDto {
 export const toPlugin = (plugin: ManagedPluginStatus): PluginDto => ({
   id: plugin.id,
   state: plugin.state,
+  failure: plugin.failure,
   enabled: plugin.enabled,
   desiredVersion: plugin.desiredVersion,
   previousVersion: plugin.previousVersion,

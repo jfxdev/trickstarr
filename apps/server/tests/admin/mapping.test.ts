@@ -63,6 +63,7 @@ const status = {
       desiredVersion: '2.0.0',
       previousVersion: '1.0.0',
       active: { ...extra, id: 'one', version: '1.0.0' },
+      failure: 'IMPORT_FAILED',
       activeCalls: 1,
       pendingActivation: true,
       versions: [
@@ -118,6 +119,7 @@ describe('what leaves the server', () => {
           desiredVersion: '2.0.0',
           previousVersion: '1.0.0',
           activeVersion: '1.0.0',
+          failure: 'IMPORT_FAILED',
           activeCalls: 1,
           pendingActivation: true,
           versions: [
