@@ -180,8 +180,7 @@ A listed plugin that cannot be verified stops the server, even if it is disabled
 | `ID_MISMATCH`        | The manifest declares another ID                                        |
 
 These are reported as `PLUGINS_INVALID`. `PROVIDERS_INVALID` means that the files are genuine but the
-manifest, SDK range, configuration or the module itself is not acceptable. The last one does not stop the server in
-[managed mode](plugin-management.md#when-a-plugin-does-not-run).
+manifest, SDK range, configuration or the module itself is not acceptable: it throws, ends its process, is no provider or is not ready within ten seconds.
 
 ## Deprecate
 

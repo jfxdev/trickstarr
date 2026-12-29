@@ -198,14 +198,18 @@ describe('states', () => {
   it('ask for a restart in declarative mode after a failure, because no command can help', async () => {
     const { store } = await serving();
     const active = running();
-    const { manager } = await data.open({
+    const { manager, processes } = await data.open({
       mode: 'declarative',
-      failed: [{ plugin: active, code: 'CRASHED' }],
+      active: [active],
       wrapStore: (inner) => ({ ...inner, read: () => store.read() }),
     });
-    await expect(manager.status()).resolves.toMatchObject({
-      restartRequired: true,
-      plugins: [{ state: 'failed', failure: 'CRASHED' }],
+    await expect(manager.status()).resolves.toMatchObject({ restartRequired: false });
+    processes[0]?.giveUp('CRASHED');
+    await vi.waitFor(async () => {
+      await expect(manager.status()).resolves.toMatchObject({
+        restartRequired: true,
+        plugins: [{ state: 'failed', failure: 'CRASHED' }],
+      });
     });
     await expect(reasonOf(manager.enable('sample'))).resolves.toBe('PLUGINS_DECLARATIVE');
   });
@@ -381,22 +385,6 @@ describe('rolling back', () => {
     const { manager: upgraded } = await data.open({ sdkVersion: '0.9.0' });
     await expect(reasonOf(upgraded.rollback('sample', '1.0.0'))).resolves.toBe('SDK_INCOMPATIBLE');
     expect(data.state()).toEqual(before);
-  });
-
-  it('works after a start that failed', async () => {
-    await updated();
-    const { manager, calls } = await data.open({
-      failed: [{ plugin: running('1.1.0'), code: 'IMPORT_FAILED' }],
-      start: failing(['1.1.0']),
-    });
-    await expect(manager.status()).resolves.toMatchObject({
-      plugins: [{ state: 'failed', failure: 'IMPORT_FAILED', active: null }],
-    });
-    await expect(manager.rollback('sample', '1.0.0')).resolves.toMatchObject({
-      restartRequired: false,
-      plugins: [{ enabled: true, state: 'active', active: { version: '1.0.0' } }],
-    });
-    expect((await calls.health(SAMPLE, never())).ok).toBe(true);
   });
 });
 

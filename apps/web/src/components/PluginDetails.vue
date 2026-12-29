@@ -51,7 +51,7 @@ const integrityOf = ({ source }: Version): string | undefined =>
       tone="danger"
       :title="`${plugin.desiredVersion} does not run: ${failureOf(plugin.failure)}`"
     >
-      The log of the server says more.
+      Trickstarr cannot restart while this fails. The log says more.
     </NoticeBox>
     <div v-if="!readOnly" class="actions">
       <button

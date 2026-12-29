@@ -36,7 +36,7 @@ export interface InProcessExecutorOptions {
   readonly contexts: ContextDependencies;
 }
 
-/** A provider together with its code, or without it if it is off or could not be started. */
+/** A provider together with its code, or without it if it is off. */
 export interface LoadedEntry extends ExecutorEntry {
   readonly executable?: ExecutableProvider | undefined;
 }
@@ -50,12 +50,11 @@ export function createInProcessExecutor(
   options: InProcessExecutorOptions,
 ): LiveExecutor<LoadedEntry> {
   const { registration, contexts } = options;
-  const { registry, executables, failed } = registration;
+  const { registry, executables } = registration;
   const createContext = createScopedContextFactory(contexts);
   return createExecutor<LoadedEntry>({
     providers: registry.list().map((described) => ({
       ...described,
-      failed: failed.has(described.manifest.id),
       executable: executables.get(described.manifest.id),
     })),
     clock: contexts.clock,

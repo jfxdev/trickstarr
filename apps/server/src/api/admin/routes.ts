@@ -88,6 +88,10 @@ const errors = (...statuses: ErrorStatus[]) =>
   );
 const ACQUISITION_ERRORS = [400, 409, 413, 415, 422, 404, 502, 504] as const;
 const LISTING_ERRORS = [400, 404, 409, 413, 415, 502, 504] as const;
+/** The stored choice outlives the running version. */
+const NEXT_START =
+  'A plugin that still cannot be started when the service starts the next time keeps the service from starting, so ' +
+  'disable it or choose another version before.';
 const CHANGE_ERRORS = [400, 404, 409, 422, 507] as const;
 
 const param = (maxLength: number, description: string) => ({
@@ -545,7 +549,8 @@ export function createAdminRoutes(
           description:
             'Answers when it serves, or when it could not be started within ten seconds. Then the plugin is `failed`, ' +
             'stays enabled, and `failure` says why. Nothing is stored if its files or its configuration are wrong. ' +
-            'Send it again to try again.',
+            'Send it again to try again. ' +
+            NEXT_START,
           params: paramsOf(ID),
           response: { ...STATE, ...errors(...CHANGE_ERRORS) },
         }),
@@ -580,7 +585,8 @@ export function createAdminRoutes(
             'Any installed version, newer or older. The files are checked against the approved digests again. The ' +
             'new version is started first and then takes over at once. Searches that run may finish with the old one ' +
             'for a few seconds. If the new version cannot be started, the old one goes on, the choice stays, and ' +
-            '`failure` says why. Nothing is ever updated without this request.',
+            '`failure` says why. Nothing is ever updated without this request. ' +
+            NEXT_START,
           params: paramsOf(ID),
           body: ref('PluginUpdateRequest'),
           response: { ...STATE, ...errors(413, 415, ...CHANGE_ERRORS) },
@@ -608,7 +614,7 @@ export function createAdminRoutes(
           operationId: 'rollBackPlugin',
           summary: 'Go back to the previous version',
           description:
-            'Takes effect like an update. The request names `previousVersion`, so that sending it twice does not go ' +
+            'Takes effect like an update, also if the version cannot be started. The request names `previousVersion`, so that sending it twice does not go ' +
             'back and forth.',
           params: paramsOf(ID),
           body: ref('PluginRollbackRequest'),

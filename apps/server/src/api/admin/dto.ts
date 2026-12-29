@@ -311,7 +311,8 @@ const pluginSchema = named(
       .enum(PLUGIN_FAILURE_CODES)
       .nullable()
       .describe(
-        'Why the desired version does not run. `null` if it does, or if it is still being started.',
+        'Why the desired version does not run. `null` if it does, or if it is still being started. **If it still fails when ' +
+          'the service is started the next time, the service does not start.** Repair, roll back or disable it before.',
       ),
     enabled: z.boolean().describe('Whether `desiredVersion` is to run.'),
     desiredVersion: z.string(),

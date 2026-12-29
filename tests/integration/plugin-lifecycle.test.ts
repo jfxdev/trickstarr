@@ -319,27 +319,19 @@ describe('an update that cannot be activated', () => {
     expect(executed().filter((version) => version === '1.0.0')).toHaveLength(1);
   });
 
-  it('does not stop a start, which starts no other version instead', async () => {
+  it('stops the next start, which starts no other version instead and changes nothing', async () => {
     await failing();
+    await started.pop()?.stop();
     const before = data.files();
     const state = readFileSync(data.lockfile, 'utf8');
-    const application = await restart();
-    await expect(managerOf(application).status()).resolves.toMatchObject({
-      restartRequired: false,
-      plugins: [{ state: 'failed', failure: 'IMPORT_FAILED', active: null }],
+    forgetRuns();
+    await expect(start()).rejects.toMatchObject({
+      code: 'PROVIDERS_INVALID',
+      issues: ['sample: failed to load (TypeError)'],
     });
-    // A search does not hide that something is missing.
-    await expect(search(application)).resolves.toMatchObject({
-      items: [],
-      partial: true,
-      providers: [{ status: 'failed', error: { code: 'PROVIDER_STOPPED' } }],
-    });
+    expect(executed()).toEqual(['1.1.0']);
     expect(data.files()).toEqual(before);
     expect(readFileSync(data.lockfile, 'utf8')).toBe(state);
-
-    // The operator can act without another start.
-    await managerOf(application).rollback('sample', '1.0.0');
-    expect(names(await search(application))).toEqual(['Reel 1.0.0']);
   });
 
   it.each([

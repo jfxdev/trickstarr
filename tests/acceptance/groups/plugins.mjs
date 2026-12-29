@@ -258,7 +258,7 @@ export default async function plugins({ world, check, project }) {
 
   let backup;
   await check(
-    'an update that fails on import leaves the old version in service, and safe mode runs nothing',
+    'an update that fails on import leaves the old version in service and stops the next start, and safe mode runs nothing',
     async () => {
       await good(install(other));
       await good(admin('POST', '/plugins/other/enable'));
@@ -274,14 +274,14 @@ export default async function plugins({ world, check, project }) {
         [pending.state, pending.failure, pending.activeVersion],
         ['version-pending', 'IMPORT_FAILED', '1.0.0'],
       );
-      // Without the old version, the server starts all the same, and says what is missing.
-      await restart();
-      const failed = await stateOf('other');
-      assert.deepEqual([failed.state, failed.failure], ['failed', 'IMPORT_FAILED']);
-      assert.equal((await search()).json.partial, true);
+      // The next start stops on it and starts no other version instead.
+      await world.stop();
+      const { code, output } = await world.startFailing();
+      assert.notEqual(code, 0);
+      assert.match(output, /PROVIDERS_INVALID/);
+      assert.match(output, /other: failed to load/);
 
       world.configure(safe);
-      await world.stop();
       const from = mark();
       const startupMs = await world.start();
       assert.equal(ran(from), 0, 'safe mode ran the code of a plugin');

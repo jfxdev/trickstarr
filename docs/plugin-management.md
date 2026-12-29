@@ -138,7 +138,8 @@ The status names a `state` for each plugin:
 - **Running searches keep the providers they began with.** After an update they may use the old version for five more seconds. After disabling, they
   report `PROVIDER_STOPPED` for the plugin and are `partial`. New searches do not know it any more.
 - **A command that succeeds can end in `failed` or `version-pending`.** What you asked for is stored, but the plugin did not start. Nothing is
-  rolled back for you, and a version that ran before goes on. [What to do](#when-a-plugin-does-not-run) depends on the reason.
+  rolled back for you, and a version that ran before goes on. **But the next start of the server
+  tries what you asked for, and stops if that still fails.** [What to do](#when-a-plugin-does-not-run) depends on the reason.
 - **If you distrust a plugin, disabling it is not enough.** Its process ends, but it had the rights of the server and may have left something
   behind. See [what to do if a secret has leaked](runbook.md#a-secret-has-leaked).
 
@@ -173,6 +174,9 @@ is `failed`. Other plugins go on.
 | `PROTOCOL_VIOLATION` | It sent something that is not allowed, or too much                                                                          |
 
 `enable` tries again. `update`, `rollback` and `disable` lead out of it, too.
+
+**Do that before you restart the server, or upgrade it.** An enabled plugin whose code fails keeps Trickstarr from starting, in every mode, also if an
+older version has served until then. No other version is started in its place. If it has happened, use [safe mode](#safe-mode).
 
 ### Update
 
@@ -346,8 +350,9 @@ header `X-Trickstarr-CSRF: 1`. `requestId` finds the request in the log, where e
 `administrative operation`.
 
 At startup the loader checks enabled plugins again and reports `PLUGINS_INVALID` or `PROVIDERS_INVALID`, as in
-[manual mode](external-providers.md#when-startup-fails). No plugin runs then. A plugin that is as approved but whose code does not start
-does not stop the server in managed mode. It is `failed`, and searches are `partial`.
+[manual mode](external-providers.md#when-startup-fails). The server ends, and so do the plugins
+that have started. `PROVIDERS_INVALID` is also the code for a plugin that is as approved but whose code fails: `issues` names it, the store stays as it is, and
+[safe mode](#safe-mode) leads out.
 
 ## Recover
 
@@ -364,7 +369,7 @@ provider discovery, acquisition, reconciliation or import occurs during startup.
 the same exclusive store lock as a normal server. With the example Compose deployment, set the flag in
 `docker/.env` and recreate the stopped service with `docker compose up -d`.
 
-If a managed plugin stops startup, because its files, manifest or configuration are wrong, disable it or roll back from the Plugins page. For declarative
+If a managed plugin stops startup, because its files, manifest or configuration are wrong or its code fails, disable it or roll back from the Plugins page. For declarative
 plugins, revert the mounted declaration before restarting.
 Use **Check next startup** to verify pinned files, manifests, SDK compatibility and provider
 configuration before restarting. In declarative mode preflight needs committed artifacts matching

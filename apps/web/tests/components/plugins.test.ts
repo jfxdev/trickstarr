@@ -343,6 +343,7 @@ describe('changing a plugin', () => {
     });
     expect(page.text()).toContain('Other version running');
     expect(page.text()).toContain('1.1.0 does not run: start timeout');
+    expect(page.text()).toContain('cannot restart while this fails');
   });
 
   it('removes a version, and then everything', async () => {

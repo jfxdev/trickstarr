@@ -280,16 +280,17 @@ This is a review of the parts named here, not an exhaustive security audit.
 
 [ADR 035](adr/035-plugin-processes.md), without an issue. "Processes" stands for `tests/integration/plugin-processes.test.ts`, which runs real ones.
 
-| Criterion                                                         | Implementation                                   | Evidence                                                                       |
-| ----------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Enable, update, rollback, disable and remove without a restart    | `plugin-runner.ts`, `create-plugin-manager.ts`   | `plugin-store/lifecycle.test.ts`; `tests/integration/plugin-lifecycle.test.ts` |
-| The old version serves until the new one is ready, or if it fails | Same                                             | Same                                                                           |
-| Crash, rejection, loop and memory affect one plugin               | `plugin-process.ts`, `connection.ts`, `spawn.ts` | Processes; `container:accept`, group `exhaustion`                              |
-| A few restarts, then none                                         | `plugin-process.ts`                              | `plugin-process/supervisor.test.ts`; Processes                                 |
-| Messages are checked and bounded                                  | `frames.ts`, `messages.ts`, `connection.ts`      | `plugin-process/{frames,connection}.test.ts`; Processes: a flood               |
-| No variables, secrets or open files of the server                 | `spawn.ts`                                       | `plugin-process/spawn.test.ts`; Processes                                      |
-| Nothing left behind, also after `SIGKILL` of the server           | `setpriv --pdeathsig`, process groups            | Processes, on Linux                                                            |
-| Searches, cursors and references after a change                   | Live registry and executor, `era`                | `tests/integration/plugin-lifecycle.test.ts`; `search/caching.test.ts`         |
+| Criterion                                                                | Implementation                                   | Evidence                                                                       |
+| ------------------------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Enable, update, rollback, disable and remove without a restart           | `plugin-runner.ts`, `create-plugin-manager.ts`   | `plugin-store/lifecycle.test.ts`; `tests/integration/plugin-lifecycle.test.ts` |
+| The old version serves until the new one is ready, or if it fails        | Same                                             | Same                                                                           |
+| A plugin that fails stops the start in every mode, and leaves no process | `provider-registry.ts`                           | `tests/integration/plugin-startup.test.ts`                                     |
+| Crash, rejection, loop and memory affect one plugin                      | `plugin-process.ts`, `connection.ts`, `spawn.ts` | Processes; `container:accept`, group `exhaustion`                              |
+| A few restarts, then none                                                | `plugin-process.ts`                              | `plugin-process/supervisor.test.ts`; Processes                                 |
+| Messages are checked and bounded                                         | `frames.ts`, `messages.ts`, `connection.ts`      | `plugin-process/{frames,connection}.test.ts`; Processes: a flood               |
+| No variables, secrets or open files of the server                        | `spawn.ts`                                       | `plugin-process/spawn.test.ts`; Processes                                      |
+| Nothing left behind, also after `SIGKILL` of the server                  | `setpriv --pdeathsig`, process groups            | Processes, on Linux                                                            |
+| Searches, cursors and references after a change                          | Live registry and executor, `era`                | `tests/integration/plugin-lifecycle.test.ts`; `search/caching.test.ts`         |
 
 ## Known limitations
 

@@ -28,9 +28,11 @@ The last line of the log has the reason in `code` and `issues`.
 Sign: the state `failed` under _Plugins_, or `trickstarr_plugin_process_up` is 0. Searches are `partial`, and other plugins go on.
 [The reason](plugin-management.md#when-a-plugin-does-not-run) is next to it. Try again, go back to the former version or disable it. No restart is needed.
 
+**Do that before the next restart,** also if a former version still serves. Trickstarr does not start while the chosen version of an enabled plugin fails.
+
 ## A plugin keeps it from starting
 
-In managed mode only wrong files, manifests or settings do that. In manual and declarative mode it is also a plugin whose code fails.
+Wrong files, manifests or settings do that, and code that fails while it is started. `issues` in the log names the plugin.
 
 1. Set `TRICKSTARR_SAFE_MODE=true` and run `dc up -d --wait`. No plugin is loaded.
 2. In the web UI under _Plugins_, disable the plugin or go back to its former version. In declarative mode, correct the declaration

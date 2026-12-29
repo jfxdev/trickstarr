@@ -17,12 +17,7 @@ import type { SourceStatus } from './application/network/governor.js';
 import { PluginLoadError, type ProviderLoader, type ScraperFactory } from './application/ports.js';
 import type { PluginAcquisition } from './application/plugins/acquisition/plugin-acquisition.js';
 import type { PluginManager } from './application/plugins/plugin-manager.js';
-import {
-  createPluginRunner,
-  type InitialPlugins,
-  type PluginFailure,
-  type StartedPlugin,
-} from './application/plugins/plugin-runner.js';
+import { createPluginRunner, type StartedPlugin } from './application/plugins/plugin-runner.js';
 import { createMetricsRecorder } from './application/metrics/recorder.js';
 import { createServiceMetrics } from './application/metrics/service-metrics.js';
 import { createProviderCalls, type ProviderCalls } from './application/provider-calls.js';
@@ -169,8 +164,6 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
         settings: startup.providers,
         validator: ajvConfigValidator,
         logger,
-        // Here an operator can act while the server runs. Elsewhere a deployment has to notice (ADR 035).
-        tolerateFailures: configured.pluginStore.mode === 'managed',
       }));
     const foundation = { secrets, configured, registries, clock, root, correlation, startup };
     return await assemble(options, { ...foundation, registration });
@@ -185,23 +178,20 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
 /** What has been started together with the server. */
 function initialPlugins(
   pins: readonly PluginPin[],
-  { registry, executables, failed }: ProviderRegistration,
-): InitialPlugins {
+  { registry, executables }: ProviderRegistration,
+): StartedPlugin[] {
   const running: StartedPlugin[] = [];
-  const failures: PluginFailure[] = [];
   for (const { enabled, manifest } of registry.list()) {
     const { id, version } = manifest;
     const pin = pins.find((entry) => entry.id === id);
     if (!enabled || pin === undefined) continue;
     const { manifestSha256, artifactSha256 } = pin;
     const plugin = Object.freeze({ id, version, manifestSha256, artifactSha256 });
-    const code = failed.get(id);
     const process = executables.get(id)?.process;
-    if (code !== undefined) failures.push({ plugin, code });
     // The executor has it already.
     if (process !== undefined) running.push({ plugin, process, publish: () => Promise.resolve() });
   }
-  return { running, failed: failures };
+  return running;
 }
 
 /** What a start would have refused, as the reason why a plugin does not run. */

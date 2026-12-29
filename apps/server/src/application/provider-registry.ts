@@ -10,7 +10,6 @@ import {
 } from '@trickstarr/sdk';
 import { AppError } from '../domain/errors.js';
 import type { ExecutableProvider, ExecutableProviders } from './execution/executable-providers.js';
-import type { PluginFailureCode } from '../domain/managed-plugin.js';
 import {
   PluginLoadError,
   type ConfigValidator,
@@ -53,8 +52,6 @@ export interface ProviderRegistration {
   readonly registry: ProviderRegistry;
   /** For the executor only. */
   readonly executables: ExecutableProviders;
-  /** Enabled providers whose code could not be started. Empty unless that is tolerated. */
-  readonly failed: ReadonlyMap<string, PluginFailureCode>;
   /** Ends the processes that this has started. For a server that does not come to run. */
   close(): Promise<void>;
 }
@@ -65,8 +62,6 @@ export interface RegistryOptions {
   readonly validator: ConfigValidator;
   readonly logger: Logger;
   readonly sdkVersion?: string;
-  /** Goes on without providers whose code cannot be started. What can be checked before that must still be right. */
-  readonly tolerateFailures?: boolean;
 }
 
 /** Processes that start at once. */
@@ -234,7 +229,10 @@ async function settleAll<T, R>(
   return results;
 }
 
-/** Checks every provider, loads the enabled ones, and keeps their code apart from their description. */
+/**
+ * Checks every provider, loads the enabled ones, and keeps their code apart from their description. All or none: if one
+ * cannot be started, the others are ended before this rejects.
+ */
 export async function registerProviders(options: RegistryOptions): Promise<ProviderRegistration> {
   const admitted = admit(await options.loader.discover(), options);
   const starting = admitted.flatMap((item) =>
@@ -244,44 +242,39 @@ export async function registerProviders(options: RegistryOptions): Promise<Provi
     instantiate(item, config),
   );
   const executables = new Map<string, ExecutableProvider>();
-  const failures: PluginLoadError[] = [];
-  const failed = new Map<string, PluginFailureCode>();
+  const failures: unknown[] = [];
   for (const [index, result] of started.entries()) {
     const { manifest } = (starting[index] as (typeof starting)[number]).item;
     if (result.status === 'fulfilled') {
       executables.set(manifest.id, result.value);
       warnOfDeprecation(manifest, options.logger);
-    } else if (result.reason instanceof PluginLoadError) {
-      failures.push(result.reason);
-      failed.set(manifest.id, result.reason.code);
     } else {
-      throw result.reason;
+      failures.push(result.reason);
     }
   }
   const close = async (): Promise<void> => {
     await Promise.all([...executables.values()].map(async ({ process }) => process?.close()));
   };
   if (failures.length > 0) {
-    if (options.tolerateFailures !== true) {
-      await close();
-      reject(failures.map(({ reason }) => reason));
-    }
-    for (const { code, reason } of failures) {
-      options.logger.error('plugin could not be started', { code, reason });
-    }
+    await close();
+    reject(
+      failures.map((error) => {
+        if (error instanceof PluginLoadError) return error.reason;
+        throw error;
+      }),
+    );
   }
   const all = Object.freeze(admitted.map(describe));
   return Object.freeze({
     registry: Object.freeze({ list: () => all }),
     executables: Object.freeze({ get: (id: string) => executables.get(id) }),
-    failed,
     close,
   });
 }
 
 /** Checks one more provider like a start does, and starts its code. For a server that runs already. */
 export async function registerProvider(
-  options: Omit<RegistryOptions, 'tolerateFailures'> & { readonly signal?: AbortSignal },
+  options: RegistryOptions & { readonly signal?: AbortSignal },
 ): Promise<{ readonly described: RegisteredProvider; readonly executable: ExecutableProvider }> {
   const [item, ...others] = admit(await options.loader.discover(), options);
   if (item?.config === undefined || others.length > 0) {

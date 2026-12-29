@@ -28,8 +28,6 @@ export interface ExecutorEntry {
   readonly manifest: ProviderManifest;
   readonly enabled: boolean;
   readonly implementation?: string | undefined;
-  /** Enabled, but without code that could be called. Listed as stopped. */
-  readonly failed?: boolean;
 }
 
 export interface ProviderCall<Entry extends ExecutorEntry = ExecutorEntry> {
@@ -135,7 +133,7 @@ export function createExecutor<Entry extends ExecutorEntry>(
     manifest: entry.manifest,
     activation: ++activations,
     stop: new AbortController(),
-    draining: entry.failed === true,
+    draining: false,
     active: 0,
     abandoned: 0,
     idle: [],

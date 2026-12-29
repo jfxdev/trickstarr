@@ -36,9 +36,7 @@ export const enable = ({ id, desiredVersion }: Plugin): Operation => ({
 export const disable = ({ id }: Plugin): Operation => ({
   title: `Disable ${id}?`,
   action: 'Disable',
-  effects: [
-    'It takes no new calls and has a few seconds to finish those it has begun. The installed versions are kept.',
-  ],
+  effects: ['Calls that run have a few seconds to finish. The installed versions are kept.'],
   done: `${id} is disabled`,
   run: () => disablePlugin(id),
 });

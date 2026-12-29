@@ -31,20 +31,15 @@ export interface PluginRuntime {
   activeCalls(id: string): number;
 }
 
-export interface PluginFailure {
+interface PluginFailure {
   readonly plugin: ActivePlugin;
   readonly code: PluginFailureCode;
 }
 
-/** What the start of the server has done already. */
-export interface InitialPlugins {
-  readonly running: readonly StartedPlugin[];
-  readonly failed: readonly PluginFailure[];
-}
-
 export interface PluginRunnerOptions {
   readonly runtime: PluginRuntime;
-  readonly initial: InitialPlugins;
+  /** What the start of the server has put into service: everything that was wanted, or there would be no server. */
+  readonly initial: readonly StartedPlugin[];
   readonly logger: Logger;
 }
 
@@ -231,14 +226,10 @@ export function createPluginRunner(options: PluginRunnerOptions): PluginRunner {
     start(unit, wanted);
   };
 
-  for (const started of initial.running) {
+  for (const started of initial) {
     const unit = unitOf(started.plugin.id);
     Object.assign(unit, { wanted: started.plugin, running: started, listed: true });
     watch(started);
-  }
-  for (const failure of initial.failed) {
-    const unit = unitOf(failure.plugin.id);
-    Object.assign(unit, { wanted: failure.plugin, failure, listed: true });
   }
 
   const stateOf = ({ wanted, running, starting, failure }: Unit): PluginLifecycleState => {

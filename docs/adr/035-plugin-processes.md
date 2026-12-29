@@ -120,7 +120,8 @@ The store keeps what is desired, and what runs is derived, as in ADR 022. **A co
 
 **If step 3 fails after step 2, the desired state stays stored.** It is what the operator asked for, and taking it back would be a second change that can
 fail as well. The command answers with the status: `failed` and a reason, or `version-pending` and a reason while the version before goes
-on serving. Nothing is rolled back unasked. `enable` again tries again, `rollback` and `disable` lead out. The next start tries it, too.
+on serving. Nothing is rolled back unasked. `enable` again tries again, `rollback` and `disable` lead out.
+**The next start of the server tries it, too, and stops if it still fails** ([below](#start-and-shutdown)). The status therefore keeps the reason, and UI, API and documentation say so.
 
 Commands stay serialised in the store. A later command makes the start of an earlier one obsolete, and the last committed state wins. Repeating a command is safe.
 
@@ -149,22 +150,27 @@ declarative mode after a plugin has failed for good.
 
 The providers and their versions are replaced in one step, and a search reads them once when it begins.
 
-| What                                                  | After a change                                                                                                                                                                                                                                                             |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Running search                                        | Keeps its providers and versions. After an update its calls go to the old version until the five seconds end, then `PROVIDER_STOPPED` and `partial`. After disabling or removal they are refused at once                                                                   |
-| New search                                            | Uses the new set. A disabled plugin is no longer part of it, so the search is not `partial`. Nor is one that was enabled and has never run. One that has failed in service or at the start of the server stays part of it, with `PROVIDER_STOPPED`, and makes it `partial` |
-| Cursor                                                | Bound to providers, versions, digests and configuration: `CURSOR_MISMATCH` if one changed, valid again if the same set returns                                                                                                                                             |
-| Release reference                                     | Bound to ID, version and digests. `VERSION_MISMATCH` after an update, `UNKNOWN_PROVIDER` while disabled, valid again after the same content returns                                                                                                                        |
-| Cached pages, health results, calls that others share | Not used after a change. Every activation has a number that is part of the key. A process that was started again after a crash keeps it                                                                                                                                    |
-| `context.cache`                                       | Below ID, version and digests. Kept for the same content                                                                                                                                                                                                                   |
-| Cooldown and rate limits                              | Belong to the source and stay. **A change of the plugin does not get around a refusal**                                                                                                                                                                                    |
+| What                                                  | After a change                                                                                                                                                                                                                               |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Running search                                        | Keeps its providers and versions. After an update its calls go to the old version until the five seconds end, then `PROVIDER_STOPPED` and `partial`. After disabling or removal they are refused at once                                     |
+| New search                                            | Uses the new set. A disabled plugin is no longer part of it, so the search is not `partial`. Nor is one that was enabled and has never run. One that has failed in service stays part of it, with `PROVIDER_STOPPED`, and makes it `partial` |
+| Cursor                                                | Bound to providers, versions, digests and configuration: `CURSOR_MISMATCH` if one changed, valid again if the same set returns                                                                                                               |
+| Release reference                                     | Bound to ID, version and digests. `VERSION_MISMATCH` after an update, `UNKNOWN_PROVIDER` while disabled, valid again after the same content returns                                                                                          |
+| Cached pages, health results, calls that others share | Not used after a change. Every activation has a number that is part of the key. A process that was started again after a crash keeps it                                                                                                      |
+| `context.cache`                                       | Below ID, version and digests. Kept for the same content                                                                                                                                                                                     |
+| Cooldown and rate limits                              | Belong to the source and stay. **A change of the plugin does not get around a refusal**                                                                                                                                                      |
 
 ### Start and shutdown
 
 - Wrong digests, manifests, SDK ranges and configurations stop the start in every mode, as before. Nothing has run by then.
-- **Changed, decision of the owner: in managed mode a plugin whose code fails to start no longer stops the server.** It is `failed`, searches are `partial`, and the operator can fix it
-  in the UI. Before, only safe mode helped, for a fault that now concerns one process. In manual and declarative mode it stops
-  the start as before: there nobody can act in the running server, and a deployment should notice. In declarative mode the store is still not changed (ADR 024).
+- **An enabled plugin whose code fails to start stops the server in every mode, as before. The owner decided this.** It holds for a module that throws, one that is no
+  provider or another one than its manifest says, one that is not ready in time, and a process that ends before it is ready. The error names the plugin. The processes
+  that have started already are ended first, the store is not changed, and no other version runs in its place.
+- So a desired version that could not be activated in the running server stops its next start, although the version before served until then. An
+  operator should repair it, roll back or disable it before a restart. Afterwards safe mode is the way out: there `rollback` and `disable` work, and
+  no plugin runs. Check next startup does not find such a fault, because it runs no code.
+- The alternative was to start without the plugin in managed mode, and to show it as `failed`. It keeps the other plugins available, but a server that comes up without
+  what was chosen is noticed late, and the three modes would differ.
 - Up to four plugins start at once.
 - Safe mode starts no process.
 - Shutdown gives calls the same five seconds, then ends every process. If the server is killed, the kernel does it.
@@ -203,7 +209,7 @@ variables and secrets, to leave safe mode, and for a new version of the server.
 | 010 | "Plugins run in the server process", and the import in it. Format, verification and `data:` URL stay                                                                         |
 | 013 | That synchronous loops, detached work and memory of a plugin affect the server, that processes are deferred, and that a stopped slot is final                                |
 | 016 | That files of a running version have to stay until the next start: the code is in memory. A process that is started again reads the installed files, and verifies them again |
-| 022 | That new code runs only after a restart, that a disabled plugin cannot return, the states, and that every failed activation stops the start                                  |
+| 022 | That new code runs only after a restart, that a disabled plugin cannot return, and the states                                                                                |
 | 023 | The texts on restarts, `stopped`, and what `restartRequired` means                                                                                                           |
 | 024 | That code could remain loaded after a failed declaration. The order, register and then commit, stays                                                                         |
-| 026 | That a plugin which does not start always needs safe mode. Safe mode stays for wrong files and configurations                                                                |
+| 026 | That a plugin whose code fails always needs safe mode. In a running server it does not; if it keeps the server from starting, it still does                                  |

@@ -17,7 +17,6 @@ import {
   type ActivePlugin,
   type InstallRequest,
   type PluginPackage,
-  type PluginFailure,
   type PluginFailureCode,
   type PluginManagerOptions,
   type PluginProcess,
@@ -108,7 +107,6 @@ export function dataDirectory() {
     lockfile: join(root, 'plugins.lock.json'),
     async open({
       active = [],
-      failed = [],
       behavior = {},
       start = () => Promise.resolve(),
       check,
@@ -120,8 +118,6 @@ export function dataDirectory() {
     }: {
       /** What the start of the server has put into service. */
       active?: readonly ActivePlugin[];
-      /** What it could not start. */
-      failed?: readonly PluginFailure[];
       /** What every plugin does. */
       behavior?: Omit<FakeProvider, 'manifest' | 'enabled'>;
       /** Takes the place of the start of a process, which succeeds at once unless set. */
@@ -161,7 +157,7 @@ export function dataDirectory() {
         limits: DEFAULT_SEARCH,
       });
       const runner = createPluginRunner({
-        initial: { running: active.map(run), failed },
+        initial: active.map(run),
         logger,
         runtime: {
           start: async (plugin, signal) => {
