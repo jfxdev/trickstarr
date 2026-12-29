@@ -1,6 +1,7 @@
 # ADR 011: controlled POST and request headers
 
-Status: accepted (issue #3); SDK 0.2.0; methods of a rendered page added by issue #24
+Status: accepted (issue #3); SDK 0.2.0; methods of a rendered page added by issue #24;
+cookies within one interactive session by [ADR 034](034-interactive-browser-sessions.md)
 
 ## Context
 

@@ -1,7 +1,8 @@
 # ADR 006: network security and threat model
 
 Status: accepted (issue #3); egress proxy amended by issue #24, plugin sources by issue #11, private
-registries by [ADR 032](032-private-registries.md)
+registries by [ADR 032](032-private-registries.md), interactive sessions by
+[ADR 034](034-interactive-browser-sessions.md)
 
 ## Threats
 
