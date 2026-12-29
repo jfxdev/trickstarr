@@ -154,10 +154,13 @@ export default async function plugins({ world, check, project }) {
 
   let release;
   let cursor;
-  await check('enabling takes effect at the next start, and not before', async () => {
-    const state = await good(admin('POST', '/plugins/paper/enable'));
-    assert.equal(state.restartRequired, true);
+  await check('enabling takes effect at once, and again after a restart', async () => {
     assert.equal(ran(), 0);
+    const state = await good(admin('POST', '/plugins/paper/enable'));
+    assert.equal(state.restartRequired, false);
+    assert.equal(state.plugins[0].state, 'active');
+    assert.equal(ran(), 1);
+    assert.equal((await search()).json.items.length, 20);
     assert.equal(await restart(), 1);
     assert.equal((await stateOf('paper')).state, 'active');
     const { json } = await search();
@@ -181,10 +184,8 @@ export default async function plugins({ world, check, project }) {
           json: { version: '1.1.0', approval: { trusted: true, ...digests } },
         });
       await bad(update({ manifestSha256, artifactSha256: one.artifactSha256 }), 'DIGEST_MISMATCH');
-      await good(update({ manifestSha256, artifactSha256 }));
-      assert.equal((await stateOf('paper')).state, 'version-pending');
       assert.equal((await world.resolve(release.id)).status, 200, 'the old one serves until then');
-      await restart();
+      await good(update({ manifestSha256, artifactSha256 }));
       assert.equal((await stateOf('paper')).activeVersion, '1.1.0');
       const stale = await world.resolve(release.id);
       assert.equal(stale.status, 410, stale.text);
@@ -198,7 +199,6 @@ export default async function plugins({ world, check, project }) {
   await check('a rollback brings the old version and its IDs back', async () => {
     await bad(admin('POST', '/plugins/paper/rollback', { json: { version: '9.9.9' } }));
     await good(admin('POST', '/plugins/paper/rollback', { json: { version: '1.0.0' } }));
-    await restart();
     assert.equal((await stateOf('paper')).activeVersion, '1.0.0');
     assert.equal((await world.resolve(release.id)).status, 200);
   });
@@ -208,17 +208,15 @@ export default async function plugins({ world, check, project }) {
     const { json } = await search('paper after disabling');
     assert.equal(before, 20);
     assert.equal(json.items.length, 0);
-    assert.equal(json.partial, true);
+    assert.deepEqual(json.providers, [], 'it is no longer part of a search');
     assert.equal(await restart(), 0, 'its code ran again');
   });
   await check(
     'the same version with other content, after a removal, is another plugin',
     async () => {
       await good(admin('DELETE', '/plugins/paper'));
-      await restart();
       await good(install(changed));
       await good(admin('POST', '/plugins/paper/enable'));
-      await restart();
       const answer = await world.resolve(release.id);
       assert.equal(answer.status, 410, answer.text);
       assert.equal((await search('paper', { cursor })).status, 400);
@@ -260,11 +258,10 @@ export default async function plugins({ world, check, project }) {
 
   let backup;
   await check(
-    'a plugin that fails on import keeps the server from starting, and safe mode helps',
+    'an update that fails on import leaves the old version in service, and safe mode runs nothing',
     async () => {
       await good(install(other));
       await good(admin('POST', '/plugins/other/enable'));
-      await restart();
       await good(install(broken));
       const { versions } = await stateOf('other');
       const { manifestSha256, artifactSha256 } = versions.find(
@@ -272,11 +269,19 @@ export default async function plugins({ world, check, project }) {
       );
       const approval = { trusted: true, manifestSha256, artifactSha256 };
       await good(admin('POST', '/plugins/other/update', { json: { version: '2.0.0', approval } }));
-      await world.stop();
-      const { code } = await world.startFailing();
-      assert.notEqual(code, 0);
+      const pending = await stateOf('other');
+      assert.deepEqual(
+        [pending.state, pending.failure, pending.activeVersion],
+        ['version-pending', 'IMPORT_FAILED', '1.0.0'],
+      );
+      // Without the old version, the server starts all the same, and says what is missing.
+      await restart();
+      const failed = await stateOf('other');
+      assert.deepEqual([failed.state, failed.failure], ['failed', 'IMPORT_FAILED']);
+      assert.equal((await search()).json.partial, true);
 
       world.configure(safe);
+      await world.stop();
       const from = mark();
       const startupMs = await world.start();
       assert.equal(ran(from), 0, 'safe mode ran the code of a plugin');

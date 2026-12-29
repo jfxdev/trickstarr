@@ -175,7 +175,7 @@ export const acceptUi = (engine) =>
         },
       );
       await check(
-        'previews, approves and installs a plugin, enables it and asks for a restart',
+        'previews, approves and installs a plugin, and enables it without a restart',
         async () => {
           await page.getByText('No plugin is installed.').waitFor();
           await page
@@ -185,12 +185,10 @@ export const acceptUi = (engine) =>
           await upload(page, versions[0]);
           await press(page, 'Open the plugin');
           await press(page, 'Enable');
-          await page.getByText('not sandboxed').last().waitFor();
+          await page.getByText('no sandbox').last().waitFor();
           await press(page, 'Enable');
-          await panel(page).dialog.getByText('Starts with a restart').waitFor();
+          await panel(page).dialog.getByText('paper is enabled').waitFor();
           await panel(page).close();
-          await page.getByRole('main').getByText('Restart required').waitFor();
-          await restart(page);
           await stateIn(page, 'Running').waitFor();
         },
       );
@@ -279,16 +277,14 @@ export const acceptUi = (engine) =>
         assert.equal(await use.isDisabled(), true);
         await phone.getByRole('checkbox').check();
         await use.click();
-        await details.dialog.getByText('Changes with a restart').waitFor();
+        await details.dialog.getByText('1.1.0 is the chosen version of paper').waitFor();
         await details.close();
-        await restart(phone);
         await phone.getByRole('button', { name: /^paper.*1\.1\.0.*Running/ }).waitFor();
         await details.open();
         await press(phone, 'Roll back to 1.0.0');
         await press(phone, 'Roll back');
-        await details.dialog.getByText('Changes with a restart').waitFor();
+        await details.dialog.getByText('paper was rolled back').waitFor();
         await details.close();
-        await restart(phone);
         await phone.getByRole('button', { name: /^paper.*1\.0\.0.*Running/ }).waitFor();
         await details.open();
         await press(phone, 'Remove 1.1.0');
@@ -401,11 +397,9 @@ export const acceptUi = (engine) =>
         await panel(page).open();
         await press(page, 'Disable');
         await press(page, 'Disable');
-        await panel(page).dialog.getByText('Stopped, still loaded').waitFor();
+        await panel(page).dialog.getByText('Disabled', { exact: true }).waitFor();
         await panel(page).dialog.getByRole('button', { name: 'Remove', exact: true }).click();
         await press(page, 'Remove');
-        await page.getByText('Removed, but loaded until the restart').waitFor();
-        await restart(page);
         await page.getByText('No plugin is installed.').waitFor();
       });
       await check('a plugin of manual mode is shown without actions', async () => {

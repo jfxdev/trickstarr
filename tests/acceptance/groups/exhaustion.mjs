@@ -128,6 +128,30 @@ export default async function exhaustion({ world, check, project }) {
     await recovers();
     return { page: page.code ?? 'served' };
   });
+  await check(
+    'a plugin that crashes, takes all memory or never lets go affects only itself, and comes back',
+    async () => {
+      const codes = {};
+      for (const way of ['exit', 'fill', 'loop']) {
+        const failing = search('many', way);
+        let done = false;
+        void failing.finally(() => (done = true));
+        while (!done) {
+          assert.equal((await search('paper')).items, 20, `others do not work during ${way}`);
+          await sleep(100);
+        }
+        const { items, code } = await failing;
+        assert.equal(items, 0);
+        codes[way] = code;
+        await until('the plugin', async () => (await search('many')).items === 20, {
+          everyMs: 500,
+          timeoutMs: 40_000,
+        });
+      }
+      await isHealthy();
+      return codes;
+    },
+  );
   await check('stops cleanly after all of it', async () => {
     return { shutdownMs: Math.round(await world.stop({ oomKilled: true })) };
   });

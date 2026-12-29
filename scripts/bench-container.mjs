@@ -324,7 +324,7 @@ try {
         await world.start();
       }),
     );
-  note('restart that activates it, stop and start', summary(activations));
+  note('restart with it, stop and start', summary(activations));
   world.configure({ environment: { ...managed, TRICKSTARR_SAFE_MODE: 'true' } });
   await world.stop();
   const safe = [await world.start()];

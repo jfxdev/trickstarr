@@ -26,6 +26,7 @@
     "bench:artifacts": "node scripts/bench-artifacts.mjs",
     "bench:search": "node scripts/bench-search.mjs",
     "bench:ranking": "node scripts/bench-ranking.mjs",
+    "bench:plugins": "node scripts/bench-plugins.mjs",
     "test:pack": "node scripts/pack-smoke.mjs",
     "test:interop": "node scripts/interop.mjs",
     "container:build": "scripts/container-build.sh",

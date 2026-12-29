@@ -74,8 +74,8 @@ if (phase === 'install') {
   const { state } = await done('POST', upload(digest), { body: archive });
   assert.equal(state.plugins[0].state, 'disabled');
   const enabled = await done('POST', `${plugins}/smoke/enable`);
-  assert.equal(enabled.restartRequired, true);
-  assert.equal(enabled.plugins[0].state, 'activation-pending');
+  assert.equal(enabled.restartRequired, false);
+  assert.equal(enabled.plugins[0].state, 'active');
 } else {
   const state = await done('GET', plugins);
   assert.equal(state.restartRequired, false);
@@ -88,9 +88,9 @@ if (phase === 'install') {
     ['smoke'],
   );
   const disabled = await done('POST', `${plugins}/smoke/disable`);
-  assert.equal(disabled.restartRequired, true);
+  assert.equal(disabled.restartRequired, false);
   await done('DELETE', `${plugins}/smoke`);
   const { plugins: left, removed } = await done('GET', plugins);
-  assert.deepEqual([left, removed.map(({ id }) => id)], [[], ['smoke']]);
+  assert.deepEqual([left, removed.map(({ id }) => id)], [[], []]);
 }
 console.log(JSON.stringify({ phase, ok: true }));

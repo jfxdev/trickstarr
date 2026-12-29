@@ -2,6 +2,9 @@
 // Its source is tests/acceptance/source.mjs. What a search asks for decides how the source behaves:
 //   "paper …"        releases             "via <name> …"  asks <name>.source.example instead
 //   "page <path> …"  renders that page    "stuck …"       never returns, and ignores cancellation
+//   "exit …"         ends its process     "loop …"        never lets go of its thread
+//   "fill …"         takes all memory
+import { appendFileSync } from 'node:fs';
 import {
   artifactSchema,
   assertActive,
@@ -14,8 +17,16 @@ import {
 } from '@trickstarr/sdk';
 import manifest from './manifest.json' with { type: 'json' };
 
-// Shows in the log of the container that code of this plugin has run. Plugins should not do this.
-console.log(`acceptance-plugin-code-ran ${manifest.id}@${manifest.version}`);
+// Shows in the log of the container that code of this plugin has run. What a plugin prints is dropped, so this goes to
+// the output of the server itself, which is possible because a process of its own is no sandbox. Plugins should not do this.
+try {
+  appendFileSync(
+    `/proc/${String(process.ppid)}/fd/1`,
+    `acceptance-plugin-code-ran ${manifest.id}@${manifest.version}\n`,
+  );
+} catch {
+  // Not in the container.
+}
 
 const [HOST = ''] = manifest.allowedHosts;
 const REF = new RegExp(`^${manifest.id}:([a-z0-9-]{1,80})$`);
@@ -99,6 +110,15 @@ export default defineProvider<Config>({
       throw new ProviderError('UNSUPPORTED_CAPABILITY', 'The source has no games');
     }
     if (query.title.startsWith('stuck')) return new Promise(() => undefined);
+    if (query.title.startsWith('exit')) process.exit(1);
+    if (query.title.startsWith('loop')) for (;;);
+    if (query.title.startsWith('fill')) {
+      const kept: Buffer[] = [];
+      for (;;) {
+        kept.push(Buffer.alloc(16 * 1024 * 1024, 1));
+        await new Promise((next) => setTimeout(next, 20));
+      }
+    }
     const page = query.cursor ?? '1';
     if (!/^[1-9]\d{0,3}$/.test(page)) {
       throw new ProviderError('INVALID_CURSOR', 'Not a cursor of this source');

@@ -153,6 +153,9 @@ try {
   const query = host.searchQuerySchema.parse({ category: 'game', title: 'reel' });
   const error = await entry.provider
     .search(query, {
+      config: {},
+      logger: {},
+      scraper: {},
       signal: new AbortController().signal,
       clock: { now: () => 0 },
       deadline: 1,
@@ -161,11 +164,13 @@ try {
       () => assert.fail('the search should have failed'),
       (reason) => reason,
     );
-  assert.equal(error instanceof host.ProviderError, false, 'the plugin should carry its own SDK');
-  assert.equal(host.isProviderError(error), true, 'the host must still recognize the error');
+  assert.equal(
+    host.isProviderError(error),
+    true,
+    'the host must recognize the error of another SDK',
+  );
   assert.equal(error.code, 'UNSUPPORTED_CAPABILITY');
-  assert.match(error.stack, /trickstarr-plugin:external/);
-  assert.doesNotMatch(error.stack, /base64/, 'a stack trace must not repeat the bundle');
+  assert.equal(error.message, 'Reported by the plugin', 'what a plugin says stays in its process');
 
   // The same plugin behind the server's own execution boundary.
   const executor = server.createInProcessExecutor({
@@ -189,6 +194,7 @@ try {
       error: 'UNSUPPORTED_CAPABILITY',
     },
   );
+  await registration.close();
   // And the whole way: search, ranking, pages, resolution, identity, restart, update, refusal.
   const { createFixtureScraper } = await import(
     pathToFileURL(join(repository, 'packages/provider-testing/dist/index.js')).href
