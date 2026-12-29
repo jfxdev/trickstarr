@@ -8,6 +8,7 @@ import { SourceFailure } from '../../application/network/failure.js';
 import { Secret } from '../secrets.js';
 import { abortable, HTTPS_PORT, type Dialer } from './dialer.js';
 import { exchange } from './exchange.js';
+import { SCANNED_CHARACTERS, type Answer } from './outcome.js';
 import { isReadMethod } from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
@@ -43,8 +44,8 @@ export interface EgressProxyOptions {
   /** Interactive sessions pass only host-scoped cookies and exact-origin referers. */
   readonly session?: {
     cookies(url: string, signal: AbortSignal): Promise<ReadonlySet<string>>;
-    /** Why the source refused a document, as far as its status and headers tell. */
-    refusal(status: number, headers: Readonly<Record<string, string>>): Error | undefined;
+    /** Why an answer of the source ends the session, if it does. */
+    refusal(answer: Answer, isDocument: boolean): Error | undefined;
     onDocumentDenied(reason: PolicyViolation): void;
   };
   readonly limits?: TunnelLimits;
@@ -57,6 +58,8 @@ export interface EgressProxy {
   access(): { readonly server: string; readonly username: string; readonly password: string };
   /** How many requests and tunnels our policy refused. */
   readonly denied: number;
+  /** Resolves once it is known what every refusal of the source so far means. */
+  judged(): Promise<void>;
   /** Resolves once every connection is closed and no request is left running. */
   close(): Promise<void>;
 }
@@ -104,6 +107,38 @@ function isDocument({ headers }: IncomingMessage): boolean {
   return headers['sec-fetch-dest'] === 'document';
 }
 
+const FRAMES: ReadonlySet<string> = new Set(['iframe', 'frame', 'embed', 'object']);
+
+// How long to wait for the body of a refusal, which may show that it is a challenge.
+const REFUSAL_WAIT_MS = 2000;
+
+/** Keeps the start of a body that somebody else reads. */
+function collect(message: IncomingMessage): () => string {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  message.on('data', (chunk: Buffer) => {
+    if (size < SCANNED_CHARACTERS) chunks.push(chunk);
+    size += chunk.byteLength;
+  });
+  return () => Buffer.concat(chunks).toString();
+}
+
+/** The start of a body, or what has come of it when the time is over. */
+function startOf(message: IncomingMessage, signal: AbortSignal): Promise<string> {
+  const text = collect(message);
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve(text());
+    };
+    const timer = setTimeout(finish, REFUSAL_WAIT_MS);
+    signal.addEventListener('abort', finish, { once: true });
+    message.once('end', finish).once('error', finish).once('close', finish);
+    if (signal.aborted) finish();
+  });
+}
+
 function hasBody({ headers }: IncomingMessage): boolean {
   return headers['transfer-encoding'] !== undefined || (headers['content-length'] ?? '0') !== '0';
 }
@@ -125,6 +160,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   /** Ends the wait for the credentials of a connection. */
   const pending = new Map<Duplex, NodeJS.Timeout>();
   const running = new Set<Promise<void>>();
+  const judgements = new Set<Promise<void>>();
   let requests = 0;
   let received = 0;
   let denied = 0;
@@ -177,6 +213,14 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       if (scoped.length > 0) headers.push('Cookie', scoped.join('; '));
     }
     return headers;
+  }
+
+  function refusalOf(request: IncomingMessage, upstream: IncomingMessage, text = '') {
+    const headers = Object.fromEntries(
+      Object.entries(upstream.headers).map(([name, value]) => [name, String(value)]),
+    );
+    const answer = { status: upstream.statusCode ?? 0, headers, text: () => text };
+    return session?.refusal(answer, isDocument(request));
   }
 
   /** Opens a verified connection to the source, within a time of its own, and asks it. */
@@ -234,17 +278,10 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     }
     const { socket, upstream } = await ask(host, request, signal);
     try {
+      const refused = refusalOf(request, upstream);
       const encoding = upstream.headers['content-encoding']?.trim().toLowerCase();
       if (session !== undefined && encoding !== undefined && encoding !== 'identity') {
         // A refusal stays a refusal however it is encoded, so that the source still cools down.
-        const refused = isDocument(request)
-          ? session.refusal(
-              upstream.statusCode ?? 0,
-              Object.fromEntries(
-                Object.entries(upstream.headers).map(([name, value]) => [name, String(value)]),
-              ),
-            )
-          : undefined;
         onExhausted(
           refused ??
             new SourceFailure(
@@ -260,6 +297,26 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       upstream.on('data', (chunk: Buffer) => {
         receive(chunk.byteLength);
       });
+      if (refused !== undefined && !isDocument(request)) {
+        // The browser judges documents. Of the rest it does not report everything, so that is done here.
+        const judging = startOf(upstream, signal).then((text) => {
+          onExhausted(refusalOf(request, upstream, text) ?? refused);
+          stop.abort();
+        });
+        judgements.add(judging);
+        await judging;
+        return;
+      }
+      if (session !== undefined && FRAMES.has(String(request.headers['sec-fetch-dest']))) {
+        // A challenge may come with a status of success.
+        const text = collect(upstream);
+        upstream.once('end', () => {
+          const challenge = refusalOf(request, upstream, text());
+          if (challenge === undefined) return;
+          onExhausted(challenge);
+          stop.abort();
+        });
+      }
       response.sendDate = false;
       response.writeHead(upstream.statusCode ?? 0, upstream.statusMessage, [
         ...copyHeaders(upstream, DROPPED_FROM_RESPONSES),
@@ -400,6 +457,9 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     access: () => ({ server: `http://127.0.0.1:${String(port)}`, username: USERNAME, password }),
     get denied() {
       return denied;
+    },
+    judged: async () => {
+      await Promise.all(judgements);
     },
     close: async () => {
       options.signal.removeEventListener('abort', onAbort);

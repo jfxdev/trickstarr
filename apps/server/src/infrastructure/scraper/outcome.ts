@@ -1,7 +1,8 @@
 import { SourceFailure } from '../../application/network/failure.js';
 import { parseRetryAfter } from '../../application/network/retry.js';
 
-const SCANNED_CHARACTERS = 65_536;
+/** How much of a body is searched for signs of a challenge. */
+export const SCANNED_CHARACTERS = 65_536;
 
 // On a refusal, any sign of a challenge widget is enough.
 const REFUSAL_MARKERS =

@@ -341,7 +341,17 @@ export function createRenderer(options: RendererOptions): Renderer {
     }
     const rendered = await read(page, traffic, response);
     if (Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
-    return rendered;
+    // Where the redirects of the source led, not where a script went on to afterwards.
+    return { rendered, landed: new URL(response.url()) };
+  }
+
+  /** Whether the latest document of a page is the one in it, and not `before` or one on its way. */
+  function committed(page: Page, traffic: Traffic, before: Response | undefined): boolean {
+    const document = traffic.documents.get(page);
+    const url = parseUrl(page.url());
+    if (document === undefined || document === before || url === undefined) return false;
+    url.hash = '';
+    return url.href === document.url();
   }
 
   async function click(
@@ -419,7 +429,15 @@ export function createRenderer(options: RendererOptions): Renderer {
       }
 
       if (step.popup !== true) {
+        // The destination may match the present page as well, so its URL alone says nothing.
+        const before = traffic.documents.get(page);
+        const next = page.waitForEvent('framenavigated', {
+          predicate: (frame) => frame === page.mainFrame() && committed(page, traffic, before),
+          timeout: timeout(),
+        });
+        next.catch(() => undefined);
         await control.click({ timeout: timeout() });
+        await next;
         return page;
       }
 
@@ -451,7 +469,13 @@ export function createRenderer(options: RendererOptions): Renderer {
     }
   }
 
-  function destination({ host, pathPrefix }: BrowserStep['destination']): (url: URL) => boolean {
+  function destination(expected: BrowserStep['destination']): (url: URL) => boolean {
+    const { host } = expected;
+    // As the browser writes it: encoded, and without dot segments.
+    const pathPrefix =
+      expected.pathPrefix === undefined
+        ? undefined
+        : targetUrl(host, expected.pathPrefix, undefined).pathname;
     const descendants =
       pathPrefix !== undefined && !pathPrefix.endsWith('/') ? `${pathPrefix}/` : pathPrefix;
     return (url) =>
@@ -540,8 +564,11 @@ export function createRenderer(options: RendererOptions): Renderer {
                     .map(({ name, value }) => `${name}=${value}`),
                 );
               },
-              refusal: (status, headers) =>
-                failureOf({ status, headers, text: () => '' }, clock.now()),
+              refusal: (answer, isDocument) => {
+                const failure = failureOf(answer, clock.now());
+                // A script or frame that merely fails does not make the document useless.
+                return !isDocument && failure?.impact === 'failure' ? undefined : failure;
+              },
               onDocumentDenied: (reason) => {
                 end(opened, traffic, reason);
               },
@@ -562,9 +589,11 @@ export function createRenderer(options: RendererOptions): Renderer {
           opened = context;
           try {
             let page = await prepare(context, traffic, call, interactive);
-            let rendered = await load(page, url, request, traffic, timeout);
+            const first = await load(page, url, request, traffic, timeout);
+            const { landed } = first;
+            let { rendered } = first;
             let expected = (current: URL) =>
-              isAllowedUrl(current, [url.hostname]) && current.pathname === url.pathname;
+              isAllowedUrl(current, [landed.hostname]) && current.pathname === landed.pathname;
             for (const step of steps ?? []) {
               traffic.step += 1;
               if (step.minDelayMs !== undefined && step.minDelayMs > 0) {
@@ -575,6 +604,8 @@ export function createRenderer(options: RendererOptions): Renderer {
                 await sleep(step.minDelayMs, AbortSignal.any([call.signal, traffic.stop.signal]));
               }
               traffic.phase = 'click';
+              await proxy.judged();
+              if (traffic.ending !== undefined) throw traffic.ending;
               const previous = page;
               page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
               traffic.phase = 'destination';
@@ -582,6 +613,7 @@ export function createRenderer(options: RendererOptions): Renderer {
               expected = destination(step.destination);
               if (page !== previous) await previous.close();
             }
+            await proxy.judged();
             // Either may have happened after the page had loaded.
             if (traffic.ending !== undefined) throw traffic.ending;
             return rendered;

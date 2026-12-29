@@ -42,7 +42,9 @@ limits, one request at a time. A page that needs more requests than fit in the d
 
 A provider using `interact` declares the `browser-session` transport and SDK `^0.3.0`. Each step
 names a CSS click target and an expected destination on `allowedHosts`, and may also set a path
-prefix, a resulting visible selector, a minimum delay, a DOM index, or `popup: true`. All steps run
+prefix, a resulting visible selector, a minimum delay, a DOM index, or `popup: true`. Each click must
+lead to a new document. Frames and subrequests to other hosts are blocked and the session goes on, but
+a click, navigation or window that leads there ends it, and so does any refusal of a declared host. All steps run
 in one disposable context under the same host policy, deadline and budgets, with no retries and no
 cross-host cookies or `Referer`. See [ADR 034](../../docs/adr/034-interactive-browser-sessions.md).
 

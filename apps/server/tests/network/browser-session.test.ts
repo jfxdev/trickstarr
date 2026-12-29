@@ -500,3 +500,114 @@ it('ends when a click opens a window at another host', async () => {
   expect(network.paths(OTHER)).toEqual([]);
   expect(under.runtime.status('session').active).toBe(0);
 });
+
+it('returns the document that follows the click, also if the page before matches the destination', async () => {
+  // The page leaves a little later, so nothing is under way yet when the click is done.
+  network.routes.set(
+    `${SITE}/`,
+    reply(
+      200,
+      `<button id="next" onclick="setTimeout(() => { location.href = '/after'; }, 300)">Next</button>`,
+    ),
+  );
+  network.routes.set(`${SITE}/after`, reply(200, '<p>the document after</p>'));
+  const steps = [{ click: '#next', destination: { host: SITE } }];
+  const result = await interact({ host: SITE, path: '/', steps });
+  expect(result.html).toContain('the document after');
+});
+
+it('does not take a change of the same document for the next one', async () => {
+  network.routes.set(
+    `${SITE}/`,
+    reply(200, `<button id="next" onclick="history.pushState({}, '', '/next')">Next</button>`),
+  );
+  await expect(interact(action(), undefined, 1500)).rejects.toMatchObject({ code: 'TIMEOUT' });
+});
+
+it('clicks where the redirects of the first page led', async () => {
+  network.routes.set(`${SITE}/`, reply(302, '', { location: `https://${CDN}/start/` }));
+  network.routes.set(
+    `${CDN}/start/`,
+    reply(200, `<a id="next" href="https://${SITE}/next">Next</a>`),
+  );
+  network.routes.set(`${SITE}/next`, reply(200, 'arrived'));
+  expect((await interact(action())).html).toContain('arrived');
+});
+
+it.each(['/café', '/a/../caf%C3%A9'])('understands the path prefix %s', async (pathPrefix) => {
+  network.routes.set(`${SITE}/`, reply(200, '<a id="next" href="/caf%C3%A9/1">Next</a>'));
+  network.routes.set(`${SITE}/caf%C3%A9/1`, reply(200, 'arrived'));
+  const steps = [{ click: '#next', destination: { host: SITE, pathPrefix } }];
+  expect((await interact({ host: SITE, path: '/', steps })).html).toContain('arrived');
+});
+
+const CHALLENGE = '<title>Just a moment</title><script>window._cf_chl_opt = {}</script>';
+
+it.each([
+  ['a script with 401', '<script src="/part"></script>', reply(401), 'ACCESS_DENIED', 'blocked'],
+  ['a script with 403', '<script src="/part"></script>', reply(403), 'ACCESS_DENIED', 'blocked'],
+  ['a frame with 451', '<iframe src="/part"></iframe>', reply(451), 'ACCESS_DENIED', 'blocked'],
+  [
+    'a request with 429',
+    '<script>fetch("/part");</script>',
+    reply(429, '', { 'retry-after': '120' }),
+    'RATE_LIMITED',
+    'rate-limited',
+  ],
+  [
+    'a worker with 429, which interception does not report',
+    `<script>new SharedWorker(URL.createObjectURL(
+      new Blob(["fetch('https://${SITE}/part')"], { type: 'text/javascript' })));</script>`,
+    reply(429),
+    'RATE_LIMITED',
+    'rate-limited',
+  ],
+  [
+    'a compressed 429',
+    '<script src="/part"></script>',
+    reply(429, gzipSync('slow down'), { 'content-encoding': 'gzip' }),
+    'RATE_LIMITED',
+    'rate-limited',
+  ],
+  [
+    'a request with a challenge in its body',
+    '<script>fetch("/part");</script>',
+    reply(403, CHALLENGE),
+    'CHALLENGE_REQUIRED',
+    'blocked',
+  ],
+  [
+    'a frame with a challenge and status 200',
+    '<iframe src="/part"></iframe>',
+    reply(200, CHALLENGE),
+    'CHALLENGE_REQUIRED',
+    'blocked',
+  ],
+] as const)(
+  'ends when the source refuses %s, and lets it cool down',
+  async (_name, part, answer, code, health) => {
+    network.routes.set(`${SITE}/`, reply(200, `${part}<a id="next" href="/next">Next</a>`));
+    network.routes.set(`${SITE}/part`, answer);
+    network.routes.set(`${SITE}/next`, reply(200, 'must not be reached'));
+    const steps = [{ ...action().steps[0], minDelayMs: 3000 }];
+    await expect(interact({ ...action(), steps })).rejects.toMatchObject({ code });
+    expect(network.paths(SITE)).toEqual(['/', '/part']);
+    expect(under.runtime.status('session')).toMatchObject({ health, active: 0 });
+  },
+);
+
+it.each([404, 500])('goes on when a script merely fails with %i', async (status) => {
+  network.routes.set(`${SITE}/`, reply(200, '<a id="next" href="/next">Next</a>'));
+  network.routes.set(`${SITE}/next`, reply(200, '<script src="/part"></script><p>done</p>'));
+  network.routes.set(`${SITE}/part`, reply(status));
+  expect((await interact(action())).html).toContain('done');
+  expect(under.runtime.status('session').health).toBe('healthy');
+});
+
+it('leaves a render as it was: a refused script does not end it', async () => {
+  network.routes.set(`${SITE}/`, reply(200, '<script src="/part"></script><p>done</p>'));
+  network.routes.set(`${SITE}/part`, reply(429));
+  const page = await under.scraper().render({ host: SITE, path: '/' });
+  expect(page.html).toContain('done');
+  expect(under.runtime.status('sample').health).toBe('healthy');
+});

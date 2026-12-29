@@ -33,6 +33,8 @@ Add the opt-in `browser-session` transport and optional `ScopedScraper.interact`
     `opener()` matches the current page. Unrequested popups are closed immediately.
   - `destination`: exact expected `host` (must be in `allowedHosts`), optional segment-bounded
     `pathPrefix`, and optional `waitForSelector` (visible CSS selector).
+- Each click must lead to a new document. A click that only changes the present one ends in
+  `TIMEOUT`.
 - Only the final document is returned as `{ status, html }`.
 
 ### Runtime and security invariants
@@ -41,12 +43,15 @@ Add the opt-in `browser-session` transport and optional `ScopedScraper.interact`
   `kind: 'browser'`, `idempotent: false`. It shares `browserContexts`, `sourceConcurrency`, queue,
   turn-taking, deadline, cancellation, rate-limit token buckets, `renderMaxRequests`,
   `renderMaxBytes`, and `maxResponseBytes`.
-- **Strict host confinement.** Every initial load, click target (`a[href]`, `area[href]`, form
-  submission `action`/`formaction`), popup, redirect, frame navigation, and subrequest must stay
-  within the provider's declared `allowedHosts` over HTTPS on port 443 with no URL credentials.
-  Existing dialer checks (public-address policy and DNS rebinding protection), ad blocking,
-  WebSocket blocking, WebRTC/WebTransport disabling, service worker blocking, download blocking, and
-  read-only method enforcement (`GET`/`HEAD`, no request body) apply unchanged.
+- **Strict host confinement.** Nothing leaves the provider's declared `allowedHosts`, HTTPS and port
+  443, and no undeclared host is ever contacted. What differs is the consequence:
+  - A click target (`a[href]`, `area[href]`, form `action`/`formaction`), top-level navigation,
+    redirect of a document or new window that leads elsewhere **ends the session**.
+  - A frame or subrequest to another host is **blocked, and the session goes on**. Many pages
+    refer to third parties, and none of them would work otherwise.
+  - Existing dialer checks (public-address policy and DNS rebinding protection), ad blocking,
+    WebSocket blocking, WebRTC/WebTransport disabling, service worker blocking, download blocking,
+    and read-only method enforcement (`GET`/`HEAD`, no request body) apply unchanged.
 - **No cross-host or cross-session credentials.** The egress proxy drops `Authorization`, `Cookie`,
   `Referer`, and `Accept-Encoding` on every session request:
   - It forwards `Referer` only when its origin exactly matches `https://<host>`.
@@ -57,9 +62,12 @@ Add the opt-in `browser-session` transport and optional `ScopedScraper.interact`
     proxy counts decoded bytes authoritatively before browser events report them. A source that
     compresses regardless therefore cannot be used with sessions. Its refusals still count as such.
   - Every context is destroyed in `finally` on completion, error, timeout, cancellation, or shutdown.
-- **Fail-fast refusals and cooldown.** Any `401`, `403`, `429`, `451`, `5xx`, or challenge marker
-  (including challenge headers on redirects) immediately ends the session, also during a wait, and
-  propagates the corresponding `SourceFailure` so source health and backoff policies apply.
+- **Fail-fast refusals and cooldown.** `401`, `403`, `429`, `451` or a challenge from a declared host
+  ends the session, also during a wait, and the source cools down. This holds for documents, frames
+  and every subrequest, including those of workers, and is stricter than a render, which is judged by
+  its document alone. The egress proxy judges what is not a document, because interception does not
+  report all of it. A `5xx` ends the session if it answers for a document. A frame or subrequest that
+  merely fails does not.
 - **No privileged surface or sensitive logs.** No page handle, JavaScript evaluation, cookie jar,
   or session handle is exposed to providers. Debug logs record only declared host, step number,
   HTTP status, phase enum, and aggregate block/denial counts.
