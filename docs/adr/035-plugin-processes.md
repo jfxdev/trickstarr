@@ -163,7 +163,8 @@ The providers and their versions are replaced in one step, and a search reads th
 
 ### Start and shutdown
 
-- Wrong digests, manifests and configurations stop the start in every mode, as before. Nothing has run by then.
+- Wrong digests, manifests and configurations stop the start in every mode, as before. Nothing has run by then. One exception: in managed mode the
+  configuration of a plugin for another SDK is not checked, because it never runs, and its settings may be those of the version that is to replace it.
 - **In managed mode the server starts without an enabled plugin that is for another SDK or whose code fails to start.** The owner decided this. It holds for a module that
   throws, one that is no provider or another one than its manifest says, one that is not ready in time, and a process that ends before it is ready. The plugin is `failed`
   with a reason, searches are `partial`, and everything else works, also if it was the only plugin. The operator repairs it in the web UI, without safe mode or a restart.

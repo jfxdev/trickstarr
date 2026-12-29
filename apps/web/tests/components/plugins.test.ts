@@ -919,6 +919,8 @@ describe('recovery', () => {
     expect(page.text()).toContain('Preflight passed');
     expect(page.text()).toContain('one 1.0.0 needs SDK ^0.2.0 and will not run.');
     expect(page.text()).not.toContain('SDK mismatch');
+    await page.click('Refresh');
+    expect(page.text()).not.toContain('will not run');
   });
 
   it('requires a fresh confirmation for each backup and refreshes the list after restore', async () => {

@@ -5,7 +5,7 @@ storage, lock or scheduler of its own.
 
 **Superseded in part by [ADR 035](035-plugin-processes.md):** changes take effect without a restart, a disabled plugin can return, there are other
 states (`failed` instead of `stopped`), and a change that fails leaves the running server as it was. In managed mode, a plugin that
-does not start does not stop the start of the server either. Still valid: desired state is stored and active state derived, a rollback goes one step back and only on request, and the rules for approval, references and cursors.
+is for another SDK or whose code fails does not stop the start of the server either; wrong files, manifests and configurations still do. Still valid: desired state is stored and active state derived, a rollback goes one step back and only on request, and the rules for approval, references and cursors.
 
 ## Context
 

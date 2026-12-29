@@ -157,7 +157,7 @@ const sourceOf = ({ versions, desiredVersion }: Plugin) =>
     </section>
   </template>
   <p v-else-if="!error" class="muted">Asking the server…</p>
-  <PluginRecovery v-if="status" :status="status" @restored="reload" />
+  <PluginRecovery v-if="status" :status="status" :plugins="data" @restored="reload" />
   <p class="section muted text">
     Installed plugins run as trusted code in processes of their own and are not sandboxed. Install
     only code that you trust, for sources that you may use.

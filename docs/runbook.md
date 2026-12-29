@@ -102,7 +102,8 @@ take half a second longer: restart it, or take it out as [described](container.m
 The notes of a release name its SDK. If the [matrix](adr/008-compatibility.md#compatibility-matrix) has another row for it, as for 0.3
 after 0.2, **get a new version of every plugin before you upgrade the server.** Nothing is adapted, and a plugin for another SDK never runs:
 
-- **In managed mode** the server starts without it. It is `failed` with `SDK_INCOMPATIBLE`, and searches are `partial`.
+- **In managed mode** the server starts without it. It is `failed` with `SDK_INCOMPATIBLE`, and searches are `partial`, unless this server cannot
+  read its manifest at all. The status of the plugin and _Check next startup_ name it in any case.
 - **In declarative and manual mode** the server does not start. It ends with `PROVIDERS_INVALID`, and `issues` names each such plugin and the
   SDK that it requires. No plugin has run then, and nothing was changed.
 

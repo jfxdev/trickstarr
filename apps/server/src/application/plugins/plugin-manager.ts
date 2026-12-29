@@ -47,8 +47,8 @@ export interface ManagedPluginStatus extends ManagedPlugin, PluginService {
   /** The version that serves; `null` if none. */
   readonly active: ActivePlugin | null;
   /**
-   * Why the desired version does not serve; `null` if it does, or if it is being started. A server in managed
-   * mode also starts without it.
+   * Why the desired version does not serve; `null` if it does, or if it is being started. In managed mode,
+   * another SDK or code that fails does not stop the next start. Wrong files, manifests and settings do.
    */
   readonly failure: PluginFailureCode | null;
   /** Whether something else is desired than what serves. */

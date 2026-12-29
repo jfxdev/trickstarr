@@ -179,6 +179,10 @@ is `failed`. Other plugins go on.
 **In managed mode, such a plugin does not keep Trickstarr from starting.** This holds for a plugin that is for another SDK and for one whose code fails. The others
 work, searches are `partial`, and you can update, roll back, disable or remove it as usual. Nothing of that happens by itself: it stays
 enabled, no other version is started in its place, and the next start tries again. In manual and declarative mode it does stop the start.
+Missing or changed files, a wrong manifest and settings that do not fit stop the start in every mode.
+
+Do not rely on `partial` alone to notice it: if the manifest is for another SDK and this server cannot read it, searches go on without the plugin and
+are not `partial`. The status of the plugin and _Check next startup_ always name it.
 
 ### Update
 

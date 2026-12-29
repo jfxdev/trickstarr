@@ -61,6 +61,14 @@ describe('a registry that goes on without what fails', () => {
     expect(executables.get('sample')).toBeDefined();
   });
 
+  it('does not check the settings for a provider of another SDK, which never runs', async () => {
+    const load = vi.fn(() => Promise.resolve(sampleProvider()));
+    const configSchema = { type: 'object', required: ['key'] };
+    const { failed } = await tolerant([candidate(input({ sdk: '^0.2.0', configSchema }), load)]);
+    expect(load).not.toHaveBeenCalled();
+    expect([...failed]).toEqual([['sample', 'SDK_INCOMPATIBLE']]);
+  });
+
   it('names one whose manifest follows the rules of a later SDK, but cannot list it', async () => {
     const load = vi.fn(() => Promise.resolve(sampleProvider()));
     const { registry, failed } = await tolerant([
