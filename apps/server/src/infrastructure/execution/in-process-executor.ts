@@ -18,11 +18,13 @@ function handled<T>(request: Promise<T>): Promise<T> {
 
 function withHandledRequests(context: ProviderContext): ProviderContext {
   const { scraper } = context;
+  const interact = scraper.interact?.bind(scraper);
   return Object.freeze({
     ...context,
     scraper: Object.freeze<ScopedScraper>({
       fetch: (request) => handled(scraper.fetch(request)),
       render: (request) => handled(scraper.render(request)),
+      ...(interact === undefined ? {} : { interact: (request) => handled(interact(request)) }),
     }),
   });
 }

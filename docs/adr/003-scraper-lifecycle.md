@@ -1,6 +1,7 @@
 # ADR 003: scraper lifecycle and network scheduling
 
-Status: accepted (issue #3); browser requests and retries amended by issue #24
+Status: accepted (issue #3); browser requests and retries amended by issue #24,
+interactive sessions by [ADR 034](034-interactive-browser-sessions.md)
 
 ## Context
 

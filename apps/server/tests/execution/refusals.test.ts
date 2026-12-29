@@ -5,9 +5,17 @@ import { createRefusalLog, noticeRefusals } from '../../src/application/executio
 import { SAMPLE_HOST, sampleManifest } from '../../../../tests/support/sample-provider.js';
 
 const manifest = sampleManifest({
-  capabilities: { transports: ['http', 'browser'], pagination: { mode: 'none' }, searchFields: [] },
+  capabilities: {
+    transports: ['http', 'browser', 'browser-session'],
+    pagination: { mode: 'none' },
+    searchFields: [],
+  },
 });
 const REQUEST = { host: SAMPLE_HOST, path: '/search' };
+const INTERACT_REQUEST = {
+  ...REQUEST,
+  steps: [{ click: '#next', destination: { host: SAMPLE_HOST } }],
+};
 
 function start(failWith?: ProviderError) {
   const refusals = createRefusalLog();
@@ -16,7 +24,11 @@ function start(failWith?: ProviderError) {
       create: (declared) =>
         createFixtureScraper({
           manifest: declared,
-          routes: [REQUEST, { ...REQUEST, transport: 'browser' }],
+          routes: [
+            REQUEST,
+            { ...REQUEST, transport: 'browser' },
+            { ...REQUEST, transport: 'browser-session' },
+          ],
           ...(failWith === undefined ? {} : { failWith }),
         }),
     },
@@ -33,13 +45,15 @@ it('counts the refusals of every source separately', () => {
 });
 
 describe('a refused request', () => {
-  it.each(['fetch', 'render'] as const)(
+  it.each(['fetch', 'render', 'interact'] as const)(
     'of a %s is counted, whatever the provider makes of it',
     async (method) => {
       for (const code of ['ACCESS_DENIED', 'CHALLENGE_REQUIRED'] as const) {
         const error = new ProviderError(code, 'No');
         const { refusals, scraper } = start(error);
-        await expect(scraper[method](REQUEST)).rejects.toBe(error);
+        const call =
+          method === 'interact' ? scraper.interact?.(INTERACT_REQUEST) : scraper[method](REQUEST);
+        await expect(call).rejects.toBe(error);
         expect(refusals.count('sample')).toBe(1);
       }
     },
@@ -49,6 +63,7 @@ describe('a refused request', () => {
     const answered = start();
     expect(await answered.scraper.fetch(REQUEST)).toMatchObject({ status: 200 });
     expect(await answered.scraper.render(REQUEST)).toMatchObject({ status: 200 });
+    expect(await answered.scraper.interact?.(INTERACT_REQUEST)).toMatchObject({ status: 200 });
     expect(answered.refusals.count('sample')).toBe(0);
     const others: ProviderErrorCode[] = ['UNAVAILABLE', 'RATE_LIMITED', 'TIMEOUT', 'CANCELLED'];
     for (const error of others.map((code) => new ProviderError(code, 'x'))) {

@@ -12,6 +12,7 @@ export function declarativeBundle(
     name = version,
     extra = '',
     allowedHosts = sampleManifestInput.allowedHosts,
+    sdk = sampleManifestInput.sdk,
     /** Code that runs with each search, and has `context`. */
     onSearch = '',
   } = {},
@@ -21,6 +22,7 @@ export function declarativeBundle(
     id,
     version,
     allowedHosts,
+    sdk,
     capabilities: {
       transports: ['http'],
       pagination: { mode: 'cursor', maxPageSize: 1 },
@@ -58,6 +60,7 @@ export default {
   writeFileSync(join(directory, path), archive);
   return {
     archive,
+    files: { manifest: Buffer.from(manifest), artifact: Buffer.from(artifact) },
     pin: {
       id,
       version,

@@ -81,18 +81,50 @@ export const scraperRequestSchema = z
   });
 export type ScraperRequest = z.output<typeof scraperRequestSchema>;
 
+/** Limit on the number of ordered steps in one interactive browser session. */
+export const MAX_BROWSER_SESSION_STEPS = 8;
+/** Limit on a single step's minimum elapsed wait before clicking. */
+export const MAX_BROWSER_STEP_DELAY_MS = 30_000;
+/** Highest zero-based DOM index accepted when selecting a non-unique control. */
+export const MAX_BROWSER_STEP_INDEX = 24;
+
+const cssSelector = z
+  .string()
+  .max(500)
+  .regex(/^\P{Cc}+$/u, 'must not contain control characters')
+  .refine((selector) => selector.trim().length > 0, 'must not be blank')
+  .refine((selector) => !selector.includes('>>'), 'must be a single CSS selector');
+
 /** A page load is always a plain GET: no method, headers or body. */
 export const renderRequestSchema = z.strictObject({
   ...target,
   /** A CSS selector. */
-  waitForSelector: z
-    .string()
-    .max(500)
-    .regex(/^\P{Cc}+$/u, 'must not contain control characters')
-    .refine((selector) => !selector.includes('>>'), 'must be a single CSS selector')
-    .optional(),
+  waitForSelector: cssSelector.optional(),
 });
 export type RenderRequest = z.output<typeof renderRequestSchema>;
+
+/** One action on a published control and the document the provider expects afterwards. */
+export const browserStepSchema = z.strictObject({
+  click: cssSelector,
+  /** Minimum elapsed wall time before attempting the click. The call deadline still applies. */
+  minDelayMs: z.int().min(0).max(MAX_BROWSER_STEP_DELAY_MS).optional(),
+  /** Zero-based DOM order. Omit to require a unique match. */
+  index: z.int().min(0).max(MAX_BROWSER_STEP_INDEX).optional(),
+  /** The control opens a new window. Only one popup is accepted during this action. */
+  popup: z.boolean().optional(),
+  destination: z.strictObject({
+    host: target.host,
+    pathPrefix: target.path.optional(),
+    waitForSelector: cssSelector.optional(),
+  }),
+});
+export type BrowserStep = z.output<typeof browserStepSchema>;
+
+/** A bounded sequence of actions in a single isolated browser context. */
+export const interactiveRequestSchema = renderRequestSchema.extend({
+  steps: z.array(browserStepSchema).min(1).max(MAX_BROWSER_SESSION_STEPS).readonly(),
+});
+export type InteractiveRequest = z.output<typeof interactiveRequestSchema>;
 
 export interface ScraperResponse {
   readonly status: number;
@@ -114,6 +146,8 @@ export interface RenderedPage {
 export interface ScopedScraper {
   fetch(request: ScraperRequest): Promise<ScraperResponse>;
   render(request: RenderRequest): Promise<RenderedPage>;
+  /** Available with the `browser-session` transport. Steps are awaited and never retried. */
+  interact?(request: InteractiveRequest): Promise<RenderedPage>;
 }
 
 export type LogFields = Readonly<Record<string, string | number | boolean | null>>;

@@ -199,3 +199,107 @@ describe('fixture scraper methods and statuses', () => {
     await expect(scraper.fetch(request)).rejects.toMatchObject({ retry: { retryAfterMs } });
   });
 });
+
+describe('fixture scraper interactive sessions', () => {
+  const sessionManifest = {
+    ...manifest,
+    capabilities: { ...manifest.capabilities, transports: ['browser-session'] as const },
+  };
+  const sessionRequest = {
+    ...request,
+    steps: [{ click: '#next', destination: { host: SAMPLE_HOST, pathPrefix: '/next' } }],
+  };
+
+  it('serves browser-session routes and records steps', async () => {
+    const scraper = createFixtureScraper({
+      manifest: sessionManifest,
+      routes: [
+        { path: '/a', transport: 'browser-session', body: '<p id="done">ok</p>' },
+        { path: '/bytes', transport: 'browser-session', body: new Uint8Array([52]) },
+        { path: '/empty', transport: 'browser-session' },
+      ],
+    });
+    await expect(scraper.interact?.(sessionRequest)).resolves.toEqual({
+      status: 200,
+      html: '<p id="done">ok</p>',
+    });
+    await expect(scraper.interact?.({ ...sessionRequest, path: '/bytes' })).resolves.toMatchObject({
+      html: '4',
+    });
+    await expect(scraper.interact?.({ ...sessionRequest, path: '/empty' })).resolves.toEqual({
+      status: 200,
+      html: '',
+    });
+    expect(scraper.requests[0]).toMatchObject({
+      transport: 'browser-session',
+      path: '/a',
+      steps: sessionRequest.steps,
+    });
+  });
+
+  it('enforces capability, hosts, and schemas on interact', async () => {
+    const noCap = createFixtureScraper({ manifest });
+    await expect(noCap.interact?.(sessionRequest)).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+    });
+    // As in the server, the transport is judged before the destinations.
+    await expect(
+      noCap.interact?.({
+        ...sessionRequest,
+        steps: [{ click: '#next', destination: { host: 'evil.example' } }],
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    const withCap = createFixtureScraper({ manifest: sessionManifest });
+    await expect(
+      withCap.interact?.({
+        ...sessionRequest,
+        steps: [{ click: '#next', destination: { host: 'evil.example' } }],
+      }),
+    ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+    await expect(
+      withCap.interact?.({
+        ...sessionRequest,
+        steps: [{ click: '#next >> text=x', destination: { host: SAMPLE_HOST } }],
+      }),
+    ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+    expect(noCap.requests).toHaveLength(0);
+    expect(withCap.requests).toHaveLength(0);
+  });
+
+  it('rejects refusals, challenges, cancellation and elapsed deadlines on interact', async () => {
+    const challenged = createFixtureScraper({
+      manifest: sessionManifest,
+      clock: createFakeClock(0),
+      routes: [
+        {
+          path: '/a',
+          transport: 'browser-session',
+          status: 429,
+          headers: { 'retry-after': '45' },
+        },
+      ],
+    });
+    await expect(challenged.interact?.(sessionRequest)).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+      retry: { retryAfterMs: 45_000 },
+    });
+
+    const controller = new AbortController();
+    const hanging = createFixtureScraper({
+      manifest: sessionManifest,
+      hang: true,
+      signal: controller.signal,
+    });
+    const pending = hanging.interact?.(sessionRequest);
+    await hanging.firstRequest;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+
+    const expired = createFixtureScraper({
+      manifest: sessionManifest,
+      clock: createFakeClock(1000),
+      deadline: 1000,
+    });
+    await expect(expired.interact?.(sessionRequest)).rejects.toMatchObject({ code: 'TIMEOUT' });
+  });
+});

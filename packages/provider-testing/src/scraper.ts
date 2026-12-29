@@ -1,10 +1,12 @@
 import {
   assertActive,
+  interactiveRequestSchema,
   ProviderError,
   renderRequestSchema,
   scraperRequestSchema,
   type Clock,
   type HttpMethod,
+  type InteractiveRequest,
   type ProviderManifest,
   type RenderRequest,
   type RetryHint,
@@ -47,7 +49,8 @@ export interface FixtureScraperOptions {
 }
 
 export type RecordedRequest = ScraperRequest &
-  Pick<RenderRequest, 'waitForSelector'> & { readonly transport: Transport };
+  Pick<RenderRequest, 'waitForSelector'> &
+  Partial<Pick<InteractiveRequest, 'steps'>> & { readonly transport: Transport };
 
 export interface FixtureScraper extends ScopedScraper {
   readonly requests: readonly RecordedRequest[];
@@ -125,9 +128,17 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
     arrived = resolve;
   });
 
-  const match = async (transport: Transport, request: ScraperRequest): Promise<FixtureRoute> => {
+  const match = async (
+    transport: Transport,
+    request: ScraperRequest | RenderRequest | InteractiveRequest,
+  ): Promise<FixtureRoute> => {
     assertActive({ signal, clock, deadline });
-    const schema = transport === 'http' ? scraperRequestSchema : renderRequestSchema;
+    const schema =
+      transport === 'http'
+        ? scraperRequestSchema
+        : transport === 'browser'
+          ? renderRequestSchema
+          : interactiveRequestSchema;
     const parsed = schema.safeParse(request);
     if (!parsed.success || !manifest.allowedHosts.includes(request.host)) {
       throw new ProviderError('ACCESS_DENIED', `request to "${request.host}" is not allowed`);
@@ -135,7 +146,15 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
     if (!manifest.capabilities.transports.includes(transport)) {
       throw new ProviderError('UNSUPPORTED_CAPABILITY', `transport "${transport}" is not declared`);
     }
-    const sent: ScraperRequest = parsed.data;
+    if (
+      transport === 'browser-session' &&
+      (parsed.data as InteractiveRequest).steps.some(
+        ({ destination }) => !manifest.allowedHosts.includes(destination.host),
+      )
+    ) {
+      throw new ProviderError('ACCESS_DENIED', 'a session destination is not a declared host');
+    }
+    const sent = parsed.data as ScraperRequest;
     const method = sent.method ?? 'GET';
     if (transport === 'http' && !manifest.capabilities.httpMethods.includes(method)) {
       throw new ProviderError('UNSUPPORTED_CAPABILITY', `method "${method}" is not declared`);
@@ -188,6 +207,14 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
     },
     render: async (request) => {
       const route = await match('browser', request);
+      const body = route.body ?? '';
+      return {
+        status: route.status ?? 200,
+        html: typeof body === 'string' ? body : new TextDecoder().decode(body),
+      };
+    },
+    interact: async (request) => {
+      const route = await match('browser-session', request);
       const body = route.body ?? '';
       return {
         status: route.status ?? 200,

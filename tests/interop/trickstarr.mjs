@@ -91,7 +91,7 @@ function provider(id, category, version, queries) {
       manifestVersion: 1,
       id,
       version,
-      sdk: '^0.2.0',
+      sdk: '^0.3.0',
       categories: [category],
       capabilities: {
         transports: ['http'],

@@ -18,6 +18,7 @@ The last line of the log has the reason in `code` and `issues`.
 | ------------------------------------ | -------------------------------------------------------------------------------- |
 | `CONFIG_INVALID`                     | `issues` names each setting. Nothing is ignored, so correct the file or variable |
 | `PLUGINS_INVALID`, or a crash in one | [Start in safe mode](#a-plugin-keeps-it-from-starting)                           |
+| `PROVIDERS_INVALID`, `requires SDK`  | The plugin is for another SDK: [update it](#when-the-sdk-changes)                |
 | `STORE_BUSY`                         | Another container uses the volume. Stop that one                                 |
 | `STORE_UNSUPPORTED`                  | `/data` must be on a local Linux file system                                     |
 | `the browser could not be started`   | It runs, but without Chromium: [Sandbox](container.md#sandbox)                   |
@@ -87,16 +88,38 @@ take half a second longer: restart it, or take it out as [described](container.m
    lockfile, do it there. The old one is kept.
 5. Leave safe mode, and run a test search.
 
+### When the SDK changes
+
+The notes of a release name its SDK. If the [matrix](adr/008-compatibility.md#compatibility-matrix) has another row for it, as for 0.3
+after 0.2, **get a new version of every plugin before you upgrade the server.** Nothing is adapted or left out: with one enabled
+plugin for another SDK, the server does not start. It ends with `PROVIDERS_INVALID`, and `issues` names each such plugin and the SDK
+that it requires. No plugin has run then, and nothing was changed.
+
+The former server refuses a plugin that is only for the new SDK, just as the new server refuses the old one. So:
+
+- **Managed mode:** in step 4, while the new version is in safe mode, install the new version of each plugin, select it with _Update_, and
+  disable what has none. _Check next startup_ must pass before you leave safe mode. Only a plugin whose range has both
+  SDKs can be updated before.
+- **Declarative mode:** put the new pins into the declaration and start the new image with it, in one step and without safe mode. _Check next
+  startup_ cannot say anything about archives that are not installed yet. Take out a plugin without a new version:
+  `enabled: false` is not enough to have the declaration accepted.
+- **Manual mode:** keep the former plugin files, because no backup has them and you need them to go back. Then replace files and allowlist
+  entries together with the image. Every plugin in the allowlist is checked, also a disabled one.
+
+If you have upgraded already and the server does not start, use [safe mode](#a-plugin-keeps-it-from-starting) for the same steps, or go
+back.
+
 **The configuration** has `version: 1`. If a later server wants another one, it refuses to start and says so, before it has changed
 anything.
 
 ## Go back to the former version
 
 1. Put back the configuration and `docker/.env` from before the upgrade. In declarative mode this has to come first, because a backup is only
-   accepted if it fits the declaration.
+   accepted if it fits the declaration. In manual mode, put back the former plugin files as well.
 2. If you migrated the lockfile since, the former version may refuse it. So restore the backup from before the upgrade, with
    the newer version in safe mode.
-3. Start the former image, `TRICKSTARR_IMAGE=trickstarr:before-upgrade`, in safe mode. _Check next startup_ must pass.
+3. Start the former image, `TRICKSTARR_IMAGE=trickstarr:before-upgrade`, in safe mode. If you updated plugins for another SDK, roll
+   them back here or restore the backup here: the newer version refuses the old ones. _Check next startup_ must pass.
 4. Leave safe mode, and run a test search. IDs, links and cursors of the newer version may be answered with an error. Search again.
 
 **A plugin alone:** in managed mode, _Roll back_ and restart. In declarative mode, put its former version back into the declaration, and in

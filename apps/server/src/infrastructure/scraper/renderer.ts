@@ -1,10 +1,17 @@
-import type { Clock, RenderedPage, RenderRequest } from '@trickstarr/sdk';
+import {
+  ProviderError,
+  type BrowserStep,
+  type Clock,
+  type InteractiveRequest,
+  type RenderedPage,
+  type RenderRequest,
+} from '@trickstarr/sdk';
 import type { BrowserContext, Page, Request, Response, Route } from 'playwright-core';
-import { SourceFailure } from '../../application/network/failure.js';
+import { sleep, SourceFailure } from '../../application/network/failure.js';
 import type { Attempt } from '../../application/network/governor.js';
 import type { AdBlocker } from './ad-blocker.js';
 import type { BrowserPool } from './browser-pool.js';
-import type { Dialer } from './dialer.js';
+import { abortable, type Dialer } from './dialer.js';
 import { openEgressProxy, type EgressProxy } from './egress-proxy.js';
 import { failureOf } from './outcome.js';
 import { isAllowedUrl, isReadMethod, targetUrl } from './target.js';
@@ -25,13 +32,20 @@ export interface RendererOptions {
   readonly maxBytes: number;
 }
 
+export type SessionPhase = 'load' | 'wait' | 'click' | 'destination';
+
 export interface RenderCall extends Attempt {
   readonly allowedHosts: readonly string[];
   /** Told what a finished render refused, for diagnostics. */
   readonly onBlocked: (counts: { readonly ads: number; readonly denied: number }) => void;
+  readonly onDocument?: (step: number, host: string, status: number) => void;
+  readonly onStepFailure?: (step: number, phase: SessionPhase) => void;
 }
 
-export type Renderer = (request: RenderRequest, call: RenderCall) => Promise<RenderedPage>;
+export interface Renderer {
+  render(request: RenderRequest, call: RenderCall): Promise<RenderedPage>;
+  interact(request: InteractiveRequest, call: RenderCall): Promise<RenderedPage>;
+}
 
 // None of these changes the markup a provider reads.
 const UNNEEDED_TYPES = new Set(['image', 'media', 'font']);
@@ -53,8 +67,16 @@ interface Traffic {
   denied: number;
   /** Why the render was cut short, if it was. */
   ending: Error | undefined;
-  /** The response of the latest document of the top frame. */
-  document: Response | undefined;
+  /** Aborted with `ending`, so that no wait of a session outlives it. */
+  readonly stop: AbortController;
+  /** The response of the latest document of each page in this context. */
+  readonly documents: WeakMap<Page, Response>;
+  sawDocument: boolean;
+  popupOpener: Page | undefined;
+  popup: Page | undefined;
+  openingDocument: Response | undefined;
+  step: number;
+  phase: SessionPhase;
 }
 
 function tooLarge(): SourceFailure {
@@ -69,6 +91,7 @@ export function createRenderer(options: RendererOptions): Renderer {
 
   function end(context: BrowserContext | undefined, traffic: Traffic, reason: Error): void {
     traffic.ending ??= reason;
+    traffic.stop.abort();
     void context?.close().catch(() => undefined);
   }
 
@@ -90,13 +113,54 @@ export function createRenderer(options: RendererOptions): Renderer {
     return judge(response, body) ?? known;
   }
 
-  async function filter(route: Route, traffic: Traffic, call: RenderCall): Promise<void> {
-    const request = route.request();
-    const url = new URL(request.url());
-    const type = request.resourceType();
-    const topNavigation = request.isNavigationRequest() && request.frame().parentFrame() === null;
+  function owner(request: Request): Page | undefined {
+    try {
+      return request.frame().page();
+    } catch {
+      return undefined;
+    }
+  }
 
-    if (!isAllowedUrl(url, call.allowedHosts) || !isReadMethod(request.method())) {
+  function topDocument(request: Request): boolean {
+    if (!request.isNavigationRequest()) return false;
+    try {
+      return request.frame().parentFrame() === null;
+    } catch {
+      // Chromium can report a popup's first navigation before attaching its frame.
+      return request.resourceType() === 'document';
+    }
+  }
+
+  function parseUrl(raw: string): URL | undefined {
+    return URL.canParse(raw) ? new URL(raw) : undefined;
+  }
+
+  async function filter(
+    route: Route,
+    traffic: Traffic,
+    call: RenderCall,
+    interactive: boolean,
+  ): Promise<void> {
+    const request = route.request();
+    const url = parseUrl(request.url());
+    const type = request.resourceType();
+    const topNavigation = topDocument(request);
+
+    if (
+      interactive &&
+      topNavigation &&
+      traffic.popupOpener === undefined &&
+      owner(request) === undefined
+    ) {
+      await route.abort('blockedbyclient');
+      return;
+    }
+
+    if (
+      url === undefined ||
+      !isAllowedUrl(url, call.allowedHosts) ||
+      !isReadMethod(request.method())
+    ) {
       traffic.denied += 1;
     } else if (UNNEEDED_TYPES.has(type) || (traffic.requests += 1) > maxRequests) {
       // Not counted as ads or refusals.
@@ -116,44 +180,114 @@ export function createRenderer(options: RendererOptions): Renderer {
     context: BrowserContext,
     traffic: Traffic,
     call: RenderCall,
+    interactive: boolean,
   ): Promise<Page> {
     await context.route('**/*', (route) =>
       // A request that cannot be judged is refused. The context may also be closing.
-      filter(route, traffic, call).catch(() => route.abort().catch(() => undefined)),
+      filter(route, traffic, call, interactive).catch(() => route.abort().catch(() => undefined)),
     );
     await context.routeWebSocket(/.*/, (socket) => socket.close());
     await context.addInitScript({ content: DISABLE_PEER_APIS });
-    const page = await context.newPage();
-    context.on('page', (popup) => void popup.close().catch(() => undefined));
-    const isTopDocument = (request: Request) =>
-      request.isNavigationRequest() && request.frame() === page.mainFrame();
-    page.on('request', (request) => {
-      // Unlike routing, this also reports each redirect.
+
+    const initial = await context.newPage();
+    // Context-level events also catch the opening request of a popup and every redirect.
+    context.on('request', (request) => {
       if (request.redirectedFrom() !== null) traffic.requests += 1;
-      if (!isTopDocument(request)) return;
-      if (isAllowedUrl(new URL(request.url()), call.allowedHosts)) return;
+      if (!topDocument(request) || (!interactive && owner(request) !== initial)) return;
+      const url = parseUrl(request.url());
+      if (
+        url !== undefined &&
+        isAllowedUrl(url, call.allowedHosts) &&
+        // Interception has refused the request. A render goes on without it, a session cannot.
+        (!interactive || isReadMethod(request.method()))
+      ) {
+        return;
+      }
       // What is left of the page is not what was asked for, so the render ends here.
       end(context, traffic, escaped());
     });
-    page.on('response', (response) => {
+    context.on('response', (response) => {
       const status = response.status();
-      if (!isTopDocument(response.request()) || (status >= 300 && status < 400)) return;
-      const later = traffic.document !== undefined;
-      traffic.document = response;
-      if (!later) return;
-      // The page moved on by itself. A refusal there ends the render as it would at the start.
+      if (!topDocument(response.request())) return;
+      const url = parseUrl(response.url());
+      if (interactive && url !== undefined && call.allowedHosts.includes(url.hostname)) {
+        call.onDocument?.(traffic.step, url.hostname, status);
+      }
+      if (status >= 300 && status < 400) {
+        // A redirect carrying challenge headers stops the session before the next hop.
+        const redirectRefusal = interactive ? judge(response, '') : undefined;
+        if (redirectRefusal !== undefined) end(context, traffic, redirectRefusal);
+        return;
+      }
+      const page = owner(response.request());
+      if (!interactive && page !== initial) return;
+      // A popup's first response can predate its Page and is bound once the click resolves.
+      if (page === undefined && traffic.popupOpener === undefined) return;
+      const later = page !== undefined && traffic.documents.has(page);
+      if (page === undefined) {
+        if (traffic.openingDocument !== undefined) end(context, traffic, escaped());
+        traffic.openingDocument = response;
+      } else {
+        traffic.documents.set(page, response);
+      }
+      traffic.sawDocument = true;
+      if (!later && !interactive) return;
+      // A refusal after a redirect or click ends the session before the next action.
       void refusal(response).then((refused) => {
         if (refused !== undefined) end(context, traffic, refused);
       });
     });
-    // Counts decoded bytes: the proxy passes on what the source sent, still compressed.
-    const session = await context.newCDPSession(page);
-    await session.send('Network.enable');
-    session.on('Network.dataReceived', ({ dataLength }) => {
-      traffic.bytes += dataLength;
-      if (traffic.bytes > maxBytes) end(context, traffic, tooLarge());
+
+    async function monitor(page: Page): Promise<void> {
+      if (interactive) {
+        page.on('download', (download) => {
+          void download.cancel().catch(() => undefined);
+          end(context, traffic, escaped());
+        });
+        page.on('framenavigated', (frame) => {
+          if (frame !== page.mainFrame() || frame.url() === 'about:blank') return;
+          const url = parseUrl(frame.url());
+          if (url === undefined || !isAllowedUrl(url, call.allowedHosts)) {
+            end(context, traffic, escaped());
+          }
+        });
+      }
+      // Counts decoded bytes: non-session renders pass on what the source sent, still compressed.
+      const session = await context.newCDPSession(page);
+      await session.send('Network.enable');
+      session.on('Network.dataReceived', ({ dataLength }) => {
+        traffic.bytes += dataLength;
+        if (traffic.bytes > maxBytes) end(context, traffic, tooLarge());
+      });
+    }
+
+    context.on('page', (popup) => {
+      const opener = traffic.popupOpener;
+      if (!interactive || opener === undefined || traffic.popup !== undefined) {
+        void popup.close().catch(() => undefined);
+        return;
+      }
+      traffic.popup = popup;
+      void popup
+        .opener()
+        .then(async (actual) => {
+          if (actual === opener) await monitor(popup);
+          else end(context, traffic, escaped());
+        })
+        .catch((cause: unknown) => {
+          // Never go on with a window that nobody watches.
+          end(
+            context,
+            traffic,
+            new SourceFailure('UNAVAILABLE', 'The new window could not be watched', {
+              impact: 'failure',
+              cause,
+            }),
+          );
+        });
     });
-    return page;
+    await monitor(initial);
+    return initial;
   }
 
   /** Explains why a page could not be loaded or read. */
@@ -161,7 +295,7 @@ export function createRenderer(options: RendererOptions): Renderer {
     if (traffic.ending !== undefined) return traffic.ending;
     if (error instanceof Error && error.name === 'ProviderError') return error;
     // The first navigation can only be refused for the address its host resolves to.
-    if (proxy.denied > 0 && traffic.document === undefined) {
+    if (proxy.denied > 0 && !traffic.sawDocument) {
       return new PolicyViolation('The page led to an address that is not allowed');
     }
     return new SourceFailure('UNAVAILABLE', 'The page could not be loaded', {
@@ -176,9 +310,9 @@ export function createRenderer(options: RendererOptions): Renderer {
     let source: Response;
     let html: string;
     do {
-      source = traffic.document ?? first;
+      source = traffic.documents.get(page) ?? first;
       html = await page.content();
-    } while (source !== (traffic.document ?? first));
+    } while (source !== (traffic.documents.get(page) ?? first));
     const refused = judge(source, html);
     if (refused !== undefined) throw refused;
     return { status: source.status(), html };
@@ -189,9 +323,8 @@ export function createRenderer(options: RendererOptions): Renderer {
     url: URL,
     request: RenderRequest,
     traffic: Traffic,
-    call: RenderCall,
+    timeout: () => number,
   ) {
-    const timeout = () => Math.max(1, call.deadline - clock.now()) + 1000;
     // Only for the headers: a refusal may never finish loading.
     const response = await page.goto(url.href, { waitUntil: 'commit', timeout: timeout() });
     if (response === null) throw new Error('No response');
@@ -208,18 +341,201 @@ export function createRenderer(options: RendererOptions): Renderer {
     }
     const rendered = await read(page, traffic, response);
     if (Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
+    // Where the redirects of the source led, not where a script went on to afterwards.
+    return { rendered, landed: new URL(response.url()) };
+  }
+
+  /** Whether the latest document of a page is the one in it, and not `before` or one on its way. */
+  function committed(page: Page, traffic: Traffic, before: Response | undefined): boolean {
+    const document = traffic.documents.get(page);
+    const url = parseUrl(page.url());
+    if (document === undefined || document === before || url === undefined) return false;
+    url.hash = '';
+    return url.href === document.url();
+  }
+
+  async function click(
+    page: Page,
+    step: BrowserStep,
+    traffic: Traffic,
+    expected: (url: URL) => boolean,
+    allowedHosts: readonly string[],
+    timeout: () => number,
+  ): Promise<Page> {
+    const matched = page.locator(`css=${step.click}`);
+    if (step.index === undefined) {
+      await matched.first().waitFor({ state: 'attached', timeout: timeout() });
+      if ((await matched.count()) > 1) {
+        throw new ProviderError('PARSE_FAILED', 'The control of a step is not unique');
+      }
+    }
+    const selected = step.index === undefined ? matched : matched.nth(step.index);
+    // Bind the action to this document so a navigation detaches it rather than reselecting.
+    const control = await selected.elementHandle({ timeout: timeout() });
+    try {
+      const current = parseUrl(page.url());
+      if (current === undefined || !expected(current)) throw escaped();
+      const target = await control.evaluate((element) => {
+        const anchor = element.closest('a[href], area[href]');
+        if (anchor !== null) {
+          return {
+            kind: 'link' as const,
+            href: anchor.getAttribute('href') ?? '',
+            base: anchor.baseURI,
+            download: anchor.hasAttribute('download'),
+          };
+        }
+        const tag = element.tagName.toLowerCase();
+        const type = (element.getAttribute('type') ?? '').toLowerCase();
+        const isSubmit =
+          (tag === 'button' && (type === '' || type === 'submit')) ||
+          (tag === 'input' && (type === 'submit' || type === 'image'));
+        if (isSubmit) {
+          const form = element.closest('form');
+          if (form !== null) {
+            return {
+              kind: 'form' as const,
+              method: (
+                element.getAttribute('formmethod') ??
+                form.getAttribute('method') ??
+                'get'
+              ).toUpperCase(),
+              action:
+                element.getAttribute('formaction') ?? form.getAttribute('action') ?? form.baseURI,
+              base: form.baseURI,
+            };
+          }
+        }
+        return null;
+      });
+      if (target?.kind === 'link') {
+        const resolved = URL.canParse(target.href, target.base)
+          ? new URL(target.href, target.base)
+          : undefined;
+        if (target.download || resolved === undefined || !isAllowedUrl(resolved, allowedHosts)) {
+          throw escaped();
+        }
+      } else if (target?.kind === 'form') {
+        const resolved = URL.canParse(target.action, target.base)
+          ? new URL(target.action, target.base)
+          : undefined;
+        if (
+          !isReadMethod(target.method) ||
+          resolved === undefined ||
+          !isAllowedUrl(resolved, allowedHosts)
+        ) {
+          throw escaped();
+        }
+      }
+
+      if (step.popup !== true) {
+        // The destination may match the present page as well, so its URL alone says nothing.
+        const before = traffic.documents.get(page);
+        const next = page.waitForEvent('framenavigated', {
+          predicate: (frame) => frame === page.mainFrame() && committed(page, traffic, before),
+          timeout: timeout(),
+        });
+        next.catch(() => undefined);
+        await control.click({ timeout: timeout() });
+        await next;
+        return page;
+      }
+
+      // Arm popup tracking only once the control is actionable.
+      await control.click({ trial: true, timeout: timeout() });
+      traffic.popupOpener = page;
+      try {
+        const [next] = await Promise.all([
+          page.waitForEvent('popup', { timeout: timeout() }),
+          control.click({ timeout: timeout() }),
+        ]);
+        if (next !== traffic.popup) throw escaped();
+        const opening = traffic.openingDocument;
+        if (opening !== undefined && !traffic.documents.has(next)) {
+          const loaded = parseUrl(next.url());
+          if (loaded === undefined) throw escaped();
+          loaded.hash = '';
+          if (loaded.href !== opening.url()) throw escaped();
+          traffic.documents.set(next, opening);
+        }
+        return next;
+      } finally {
+        traffic.popupOpener = undefined;
+        traffic.popup = undefined;
+        traffic.openingDocument = undefined;
+      }
+    } finally {
+      await control.dispose().catch(() => undefined);
+    }
+  }
+
+  function destination(expected: BrowserStep['destination']): (url: URL) => boolean {
+    const { host } = expected;
+    // As the browser writes it: encoded, and without dot segments.
+    const pathPrefix =
+      expected.pathPrefix === undefined
+        ? undefined
+        : targetUrl(host, expected.pathPrefix, undefined).pathname;
+    const descendants =
+      pathPrefix !== undefined && !pathPrefix.endsWith('/') ? `${pathPrefix}/` : pathPrefix;
+    return (url) =>
+      isAllowedUrl(url, [host]) &&
+      (descendants === undefined ||
+        url.pathname === pathPrefix ||
+        url.pathname.startsWith(descendants));
+  }
+
+  async function finishStep(
+    page: Page,
+    step: BrowserStep,
+    traffic: Traffic,
+    timeout: () => number,
+  ): Promise<RenderedPage> {
+    const { waitForSelector } = step.destination;
+    const atDestination = destination(step.destination);
+
+    await page.waitForURL(atDestination, { waitUntil: 'load', timeout: timeout() });
+    const response = traffic.documents.get(page);
+    if (response === undefined) {
+      throw new ProviderError('PARSE_FAILED', 'No loaded document followed the click');
+    }
+    // Check for refusals/challenges before waiting for selectors that will never appear.
+    await read(page, traffic, response);
+    if (waitForSelector !== undefined) {
+      await page.waitForSelector(`css=${waitForSelector}`, {
+        state: 'visible',
+        timeout: timeout(),
+      });
+    }
+    const rendered = await read(page, traffic, response);
+    const current = parseUrl(page.url());
+    if (current === undefined || !atDestination(current)) throw escaped();
+    if (Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
     return rendered;
   }
 
-  return async (request, call) => {
+  async function run(
+    request: RenderRequest | InteractiveRequest,
+    call: RenderCall,
+  ): Promise<RenderedPage> {
+    const steps = 'steps' in request ? request.steps : undefined;
+    const interactive = steps !== undefined;
     const url = targetUrl(request.host, request.path, request.query);
+    const timeout = () => Math.max(1, call.deadline - clock.now()) + 1000;
     const traffic: Traffic = {
       requests: 0,
       bytes: 0,
       ads: 0,
       denied: 0,
       ending: undefined,
-      document: undefined,
+      stop: new AbortController(),
+      documents: new WeakMap(),
+      sawDocument: false,
+      popupOpener: undefined,
+      popup: undefined,
+      openingDocument: undefined,
+      step: 0,
+      phase: 'load',
     };
     let opened: BrowserContext | undefined;
     const proxy = await openEgressProxy({
@@ -234,6 +550,31 @@ export function createRenderer(options: RendererOptions): Renderer {
       onExhausted: (reason) => {
         end(opened, traffic, reason);
       },
+      ...(interactive
+        ? {
+            session: {
+              cookies: async (target, signal) => {
+                if (opened === undefined) return new Set();
+                const { hostname } = new URL(target);
+                const cookies = await abortable(opened.cookies(target), signal);
+                // Keep only host-only cookies (Playwright prefixes Domain= cookies with a dot).
+                return new Set(
+                  cookies
+                    .filter(({ domain }) => domain === hostname)
+                    .map(({ name, value }) => `${name}=${value}`),
+                );
+              },
+              refusal: (answer, isDocument) => {
+                const failure = failureOf(answer, clock.now());
+                // A script or frame that merely fails does not make the document useless.
+                return !isDocument && failure?.impact === 'failure' ? undefined : failure;
+              },
+              onDocumentDenied: (reason) => {
+                end(opened, traffic, reason);
+              },
+            },
+          }
+        : {}),
     });
     try {
       return await pool.withContext(
@@ -247,8 +588,32 @@ export function createRenderer(options: RendererOptions): Renderer {
         async (context) => {
           opened = context;
           try {
-            const page = await prepare(context, traffic, call);
-            const rendered = await load(page, url, request, traffic, call);
+            let page = await prepare(context, traffic, call, interactive);
+            const first = await load(page, url, request, traffic, timeout);
+            const { landed } = first;
+            let { rendered } = first;
+            let expected = (current: URL) =>
+              isAllowedUrl(current, [landed.hostname]) && current.pathname === landed.pathname;
+            for (const step of steps ?? []) {
+              traffic.step += 1;
+              if (step.minDelayMs !== undefined && step.minDelayMs > 0) {
+                if (clock.now() + step.minDelayMs >= call.deadline) {
+                  throw new ProviderError('TIMEOUT', 'The deadline elapsed');
+                }
+                traffic.phase = 'wait';
+                await sleep(step.minDelayMs, AbortSignal.any([call.signal, traffic.stop.signal]));
+              }
+              traffic.phase = 'click';
+              await proxy.judged();
+              if (traffic.ending !== undefined) throw traffic.ending;
+              const previous = page;
+              page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
+              traffic.phase = 'destination';
+              rendered = await finishStep(page, step, traffic, timeout);
+              expected = destination(step.destination);
+              if (page !== previous) await previous.close();
+            }
+            await proxy.judged();
             // Either may have happened after the page had loaded.
             if (traffic.ending !== undefined) throw traffic.ending;
             return rendered;
@@ -257,9 +622,14 @@ export function createRenderer(options: RendererOptions): Renderer {
           }
         },
       );
+    } catch (error) {
+      if (interactive) call.onStepFailure?.(traffic.step, traffic.phase);
+      throw error;
     } finally {
       call.onBlocked({ ads: traffic.ads, denied: traffic.denied + proxy.denied });
       await proxy.close();
     }
-  };
+  }
+
+  return { render: run, interact: run };
 }
