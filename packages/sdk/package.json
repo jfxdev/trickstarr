@@ -1,6 +1,6 @@
 {
   "name": "@trickstarr/sdk",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Provider contract for Trickstarr",
   "license": "MIT",
   "homepage": "https://github.com/jfxdev/trickstarr/tree/main/packages/sdk#readme",

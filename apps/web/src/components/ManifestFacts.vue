@@ -28,9 +28,9 @@ const categories = CATEGORIES.filter(({ value }) => manifest.categories.includes
       <dd class="mono wrap">
         <div
           v-for="hop in manifest.redirectHops"
-          :key="`${hop.source}:${hop.via}:${hop.destination}`"
+          :key="`${hop.source}:${hop.via}:${hop.pathPrefix ?? ''}:${hop.destination}`"
         >
-          {{ hop.source }} → {{ hop.via }} → {{ hop.destination }}
+          {{ hop.source }} → {{ hop.via }}{{ hop.pathPrefix ?? '' }} → {{ hop.destination }}
         </div>
       </dd>
     </template>

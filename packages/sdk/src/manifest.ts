@@ -19,6 +19,12 @@ export const providerIdSchema = z
   .max(40)
   .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/);
 
+/** A redirect scope names complete path segments and cannot cover the entire origin. */
+export const redirectPathPrefixSchema = z
+  .string()
+  .max(2048)
+  .regex(/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u);
+
 const LOCAL_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
 
 /** Exact public-style DNS names only: no wildcards, ports, IP literals or local names. */
@@ -97,7 +103,7 @@ export const providerManifestSchema = z
       1,
       32,
     ),
-    /** Exact hosts approved only for a click-scoped, single HTTP redirect. */
+    /** Exact hosts and optional path prefixes approved for one click-scoped HTTP redirect. */
     redirectHops: z
       .array(
         z
@@ -105,6 +111,7 @@ export const providerManifestSchema = z
             source: z.string().refine(isExactHostname),
             via: z.string().refine(isExactHostname),
             destination: z.string().refine(isExactHostname),
+            pathPrefix: redirectPathPrefixSchema.optional(),
           })
           .readonly(),
       )
@@ -135,15 +142,17 @@ export const providerManifestSchema = z
   .superRefine(({ allowedHosts, redirectHops, capabilities }, context) => {
     if (redirectHops === undefined) return;
     const triples = new Set(
-      redirectHops.map(({ source, via, destination }) => `${source}>${via}>${destination}`),
+      redirectHops.map(({ source, via, destination, pathPrefix }) =>
+        JSON.stringify([source, via, destination, pathPrefix]),
+      ),
     );
     if (
       !capabilities.transports.includes('browser-session') ||
       triples.size !== redirectHops.length ||
       redirectHops.some(
-        ({ source, via, destination }) =>
+        ({ source, via, destination, pathPrefix }) =>
           !allowedHosts.includes(source) ||
-          allowedHosts.includes(via) ||
+          (allowedHosts.includes(via) && (via !== source || pathPrefix === undefined)) ||
           !allowedHosts.includes(destination),
       )
     ) {
@@ -151,7 +160,7 @@ export const providerManifestSchema = z
         code: 'custom',
         path: ['redirectHops'],
         message:
-          'redirect hops must be distinct, use separately admitted jump hosts, and connect declared session hosts',
+          'redirect hops must be distinct and connect declared session hosts through a separate jump host or a path on the source host',
       });
     }
   })

@@ -167,6 +167,41 @@ it('requires an approved exact triple and keeps the jump outside normal fetches'
   expect(network.received).toEqual([]);
 });
 
+const sameHostScope = { source: SITE, via: SITE, destination: CDN, pathPrefix: '/go' };
+const sameHostStep: BrowserStep = {
+  ...step,
+  via: {
+    on: { host: SITE, pathPrefix: '/intermediate' },
+    click: '#link',
+    redirect: { host: SITE, anchor: 'main > a#link[href]', pathPrefix: '/go' },
+  },
+};
+
+it('follows a published redirect inside the approved path on the checkpoint host', async () => {
+  serveLink('', '/go/fixture');
+  network.routes.set(`${SITE}/go/fixture`, reply(302, '', { location: `//${CDN}/offer` }));
+  const result = await interact([sameHostStep], { redirectHops: [sameHostScope] });
+  expect(result.html).toContain('Offer');
+  expect(network.paths(SITE)).toEqual(['/', '/intermediate', '/go/fixture']);
+  expect(network.paths(CDN)).toEqual(['/offer']);
+});
+
+it('rejects a same-host jump outside the path segment before requesting it', async () => {
+  serveLink('', '/go-other/fixture');
+  await expect(interact([sameHostStep], { redirectHops: [sameHostScope] })).rejects.toMatchObject({
+    code: 'ACCESS_DENIED',
+  });
+  expect(network.paths(SITE)).toEqual(['/', '/intermediate']);
+  expect(network.paths(CDN)).toEqual([]);
+});
+
+it('requires the requested redirect prefix to match the manifest approval', async () => {
+  await expect(
+    interact([sameHostStep], { redirectHops: [{ ...sameHostScope, pathPrefix: '/other' }] }),
+  ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+  expect(network.received).toEqual([]);
+});
+
 it('cancels the one-hop socket before any destination request', async () => {
   let opened = false;
   let closed = false;

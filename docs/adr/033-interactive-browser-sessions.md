@@ -22,6 +22,12 @@ SDK 0.2.3 allows a checkpoint to name a single redirect through a separately app
 `redirectHops` triple. The source and destination are ordinary session hosts. The jump host
 is excluded from the browser and ordinary scraper allowlists. Plugin approval shows the triple.
 
+SDK 0.2.4 also accepts a jump on the checkpoint's own host when the manifest and step name
+the same non-root path prefix. The prefix matches complete path segments. This keeps the
+same single-GET and Location validation for a redirect endpoint that happens to share a
+host with its checkpoint. Treating the clicked link as an unrestricted ordinary navigation
+would allow the endpoint to choose a chain before the runtime verifies the final route.
+
 The runtime requires a genuine click on the exact same-window anchor in the checkpoint's
 main document. A Chromium isolated world pins that anchor, the document URL and the link's
 effective address. The runtime suppresses only its native navigation and reads a single GET
@@ -48,5 +54,6 @@ record only a declared host, HTTP status, step number, phase and aggregate refus
 
 Existing `fetch` and `render` contracts stay available. A provider using the new capability
 must declare an SDK range that starts at 0.2.1 or later. Providers already declaring
-`^0.2.0` can run on these patch releases. A provider using `via` requires at least 0.2.2. A redirect hop requires at least 0.2.3. An exact pin to 0.2.0 still limits that provider to
-0.2.0, as before.
+`^0.2.0` can run on these patch releases. A provider using `via` requires at least 0.2.2.
+A redirect hop requires at least 0.2.3, or 0.2.4 for an approved path on the source host.
+An exact pin to 0.2.0 still limits that provider to 0.2.0.

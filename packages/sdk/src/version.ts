@@ -4,7 +4,7 @@ import valid from 'semver/functions/valid.js';
 import validRange from 'semver/ranges/valid.js';
 
 /** Version of this SDK. Kept equal to the package version by a test. */
-export const SDK_VERSION = '0.2.3';
+export const SDK_VERSION = '0.2.4';
 
 const ABOVE_ANY_RELEASE = '999999.999999.999999';
 

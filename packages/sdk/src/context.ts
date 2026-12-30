@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ProviderError } from './errors.js';
 import { readBoundedJson, type JsonLimits, type JsonObject, type JsonValue } from './json.js';
-import { HTTP_METHODS, isExactHostname } from './manifest.js';
+import { HTTP_METHODS, isExactHostname, redirectPathPrefixSchema } from './manifest.js';
 
 function isScraperPath(path: string): boolean {
   // A leading "//" or a backslash would let a path change the host when turned into a URL.
@@ -118,7 +118,13 @@ export const browserStepSchema = z.strictObject({
       on: browserRouteSchema,
       click: cssSelector,
       /** A separately approved hop, tied to one native CSS-selected anchor. */
-      redirect: z.strictObject({ host: target.host, anchor: cssSelector }).optional(),
+      redirect: z
+        .strictObject({
+          host: target.host,
+          anchor: cssSelector,
+          pathPrefix: redirectPathPrefixSchema.optional(),
+        })
+        .optional(),
     })
     .optional(),
 });

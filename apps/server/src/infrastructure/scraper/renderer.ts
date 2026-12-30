@@ -311,7 +311,12 @@ export function createRenderer(options: RendererOptions): Renderer {
     allowedHosts: readonly string[],
     timeout: () => number,
     linkMustLeadTo?: (url: URL) => boolean,
-    redirect?: { readonly host: string; readonly anchor: string; readonly proxy: EgressProxy },
+    redirect?: {
+      readonly host: string;
+      readonly anchor: string;
+      readonly pathPrefix?: string | undefined;
+      readonly proxy: EgressProxy;
+    },
   ): Promise<Page> {
     const matched = page.locator(`css=${step.click}`);
     const selected = step.index === undefined ? matched : matched.nth(step.index);
@@ -337,7 +342,7 @@ export function createRenderer(options: RendererOptions): Renderer {
       if (
         redirect !== undefined &&
         linkMustLeadTo !== undefined &&
-        isAllowedUrl(href, [redirect.host]) &&
+        destination(redirect)(href) &&
         href.hash === '' &&
         href.href.length <= 8192
       ) {

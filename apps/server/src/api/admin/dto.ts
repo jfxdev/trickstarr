@@ -181,8 +181,15 @@ const report = {
     httpMethods: z.array(z.enum(HTTP_METHODS)),
     allowedHosts: z.array(z.string()).describe('Hosts that it asks the shared scraper for.'),
     redirectHops: z
-      .array(z.object({ source: z.string(), via: z.string(), destination: z.string() }))
-      .describe('Separate hosts limited to one approved navigation hop per step.')
+      .array(
+        z.object({
+          source: z.string(),
+          via: z.string(),
+          destination: z.string(),
+          pathPrefix: z.string().optional(),
+        }),
+      )
+      .describe('Hosts and optional path prefixes limited to one approved navigation hop per step.')
       .optional(),
     maintainers: z
       .array(z.object({ name: z.string(), contact: z.string().nullable() }))
