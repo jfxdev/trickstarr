@@ -76,6 +76,30 @@ function uniqueList<T extends z.ZodType>(item: T, min: number, max: number) {
     .readonly();
 }
 
+const exactHostname = z.string().refine(isExactHostname, 'must be an exact hostname');
+
+const browserScriptSchema = z
+  .strictObject({
+    pageHost: exactHostname,
+    host: exactHostname,
+    path: z
+      .string()
+      .max(240)
+      .regex(/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.js$/u),
+  })
+  .readonly();
+
+export type BrowserScript = z.output<typeof browserScriptSchema>;
+
+const adHostSchema = z
+  .strictObject({
+    pageHost: exactHostname,
+    suffix: exactHostname,
+  })
+  .readonly();
+
+export type AdHost = z.output<typeof adHostSchema>;
+
 export const providerManifestSchema = z
   .strictObject({
     manifestVersion: z.literal(MANIFEST_VERSION),
@@ -92,11 +116,16 @@ export const providerManifestSchema = z
         searchFields: uniqueList(z.enum(SEARCH_FIELDS), 0, SEARCH_FIELDS.length),
       })
       .readonly(),
-    allowedHosts: uniqueList(
-      z.string().refine(isExactHostname, 'must be an exact hostname'),
-      1,
-      32,
-    ),
+    allowedHosts: uniqueList(exactHostname, 1, 32),
+    /**
+     * Hosts a browser session may navigate through (including HTTP redirect hops) besides
+     * `allowedHosts`, but never fetch, render or land a step's declared destination on.
+     */
+    sessionHosts: uniqueList(exactHostname, 1, 8).optional(),
+    /** Exact script assets a session page may load from a separate host, as subresources only. */
+    browserScripts: z.array(browserScriptSchema).min(1).max(8).readonly().optional(),
+    /** Ad-host suffixes a session page may load as subresources only, never as navigation. */
+    adHosts: z.array(adHostSchema).min(1).max(12).readonly().optional(),
     ratePolicy: ratePolicySchema,
     cachePolicy: cachePolicySchema,
     configSchema: configSchemaSchema,
@@ -116,6 +145,52 @@ export const providerManifestSchema = z
       })
       .readonly()
       .optional(),
+  })
+  .superRefine(({ allowedHosts, sessionHosts, browserScripts, adHosts, capabilities }, context) => {
+    const interactive = capabilities.transports.includes('browser-session');
+    if (
+      sessionHosts !== undefined &&
+      (!interactive || sessionHosts.some((host) => allowedHosts.includes(host)))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['sessionHosts'],
+        message: 'session hosts need the browser-session transport and must be separate hosts',
+      });
+    }
+    if (
+      browserScripts !== undefined &&
+      (!interactive ||
+        new Set(browserScripts.map(({ pageHost, host, path }) => `${pageHost}:${host}${path}`))
+          .size !== browserScripts.length ||
+        browserScripts.some(
+          ({ pageHost, host }) => !allowedHosts.includes(pageHost) || allowedHosts.includes(host),
+        ))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['browserScripts'],
+        message: 'browser scripts need a declared session page and a separate resource host',
+      });
+    }
+    if (
+      adHosts !== undefined &&
+      (!interactive ||
+        new Set(adHosts.map(({ pageHost, suffix }) => `${pageHost}:${suffix}`)).size !==
+          adHosts.length ||
+        adHosts.some(
+          ({ pageHost, suffix }) =>
+            !allowedHosts.includes(pageHost) ||
+            allowedHosts.includes(suffix) ||
+            allowedHosts.some((host) => host === suffix || host.endsWith(`.${suffix}`)),
+        ))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['adHosts'],
+        message: 'ad hosts need a declared session page and must be separate from declared hosts',
+      });
+    }
   })
   .readonly();
 

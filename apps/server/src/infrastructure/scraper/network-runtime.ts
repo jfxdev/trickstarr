@@ -180,13 +180,24 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
           if (request.steps.some(({ destination }) => !allowedHosts.includes(destination.host))) {
             throw new PolicyViolation('A session destination is not a declared host');
           }
+          const sessionHosts =
+            manifest.sessionHosts === undefined
+              ? allowedHosts
+              : [...allowedHosts, ...manifest.sessionHosts];
           return governor.run(browserCall, (attempt) =>
             render.interact(request, {
               ...attempt,
-              allowedHosts,
+              allowedHosts: sessionHosts,
+              ...(manifest.browserScripts === undefined
+                ? {}
+                : { browserScripts: manifest.browserScripts }),
+              ...(manifest.adHosts === undefined ? {} : { adHosts: manifest.adHosts }),
               onBlocked,
               onDocument: (step, host, status) => {
                 logger.debug('browser session document', { providerId, step, host, status });
+              },
+              onScript: (host, path, status) => {
+                logger.debug('browser approved script', { providerId, host, path, status });
               },
               onStepFailure: (step, phase) => {
                 logger.debug('browser session stopped', { providerId, step, phase });

@@ -222,6 +222,18 @@ const report = {
     transports: z.array(z.enum(TRANSPORTS)),
     httpMethods: z.array(z.enum(HTTP_METHODS)),
     allowedHosts: z.array(z.string()).describe('Hosts that it asks the shared scraper for.'),
+    sessionHosts: z
+      .array(z.string())
+      .describe('Hosts a browser session may only navigate through, besides allowedHosts.')
+      .optional(),
+    browserScripts: z
+      .array(z.object({ pageHost: z.string(), host: z.string(), path: z.string() }))
+      .describe('Exact external script assets approved only for the indicated session page.')
+      .optional(),
+    adHosts: z
+      .array(z.object({ pageHost: z.string(), suffix: z.string() }))
+      .describe('Ad-host suffixes loaded as subresources only under the indicated session page.')
+      .optional(),
     maintainers: z
       .array(z.object({ name: z.string(), contact: z.string().nullable() }))
       .describe('As the package itself says. Untrusted.'),
