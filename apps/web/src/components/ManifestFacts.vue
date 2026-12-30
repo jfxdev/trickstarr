@@ -23,6 +23,25 @@ const categories = CATEGORIES.filter(({ value }) => manifest.categories.includes
     <dd>{{ categories }}</dd>
     <dt>Declares hosts</dt>
     <dd class="mono wrap">{{ manifest.allowedHosts.join(', ') }}</dd>
+    <template v-if="manifest.browserScripts?.length">
+      <dt>External scripts</dt>
+      <dd class="mono wrap">
+        <div
+          v-for="asset in manifest.browserScripts"
+          :key="`${asset.pageHost}:${asset.host}${asset.path}`"
+        >
+          {{ asset.pageHost }} → {{ asset.host }}{{ asset.path }}
+        </div>
+      </dd>
+    </template>
+    <template v-if="manifest.adHosts?.length">
+      <dt>Ad hosts</dt>
+      <dd class="mono wrap">
+        <div v-for="ad in manifest.adHosts" :key="`${ad.pageHost}:${ad.suffix}`">
+          {{ ad.pageHost }} → *.{{ ad.suffix }}
+        </div>
+      </dd>
+    </template>
     <template v-if="manifest.redirectHops?.length">
       <dt>One-hop redirects</dt>
       <dd class="mono wrap">

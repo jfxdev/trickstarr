@@ -203,7 +203,14 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
             render.interact(request, {
               ...attempt,
               allowedHosts,
+              ...(manifest.browserScripts === undefined
+                ? {}
+                : { browserScripts: manifest.browserScripts }),
+              ...(manifest.adHosts === undefined ? {} : { adHosts: manifest.adHosts }),
               onBlocked,
+              onScript: (host, path, status) => {
+                logger.debug('browser approved script', { providerId, host, path, status });
+              },
               onDocument: (step, host, status) => {
                 logger.debug('browser session document', { providerId, step, host, status });
               },

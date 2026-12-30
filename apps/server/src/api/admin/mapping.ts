@@ -124,6 +124,8 @@ function reportOf(report: AcquisitionReport) {
     categories,
     capabilities,
     allowedHosts,
+    browserScripts,
+    adHosts,
     redirectHops,
     maintainers,
     deprecation,
@@ -138,6 +140,8 @@ function reportOf(report: AcquisitionReport) {
       transports: [...capabilities.transports],
       httpMethods: [...capabilities.httpMethods],
       allowedHosts: [...allowedHosts],
+      ...(browserScripts === undefined ? {} : { browserScripts: [...browserScripts] }),
+      ...(adHosts === undefined ? {} : { adHosts: [...adHosts] }),
       ...(redirectHops === undefined ? {} : { redirectHops: [...redirectHops] }),
       maintainers: maintainers.map(({ name, contact = null }) => ({ name, contact })),
       deprecation:

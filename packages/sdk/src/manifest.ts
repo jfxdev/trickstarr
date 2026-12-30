@@ -25,6 +25,28 @@ export const redirectPathPrefixSchema = z
   .max(2048)
   .regex(/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u);
 
+const browserScriptSchema = z
+  .strictObject({
+    pageHost: z.string().refine(isExactHostname),
+    host: z.string().refine(isExactHostname),
+    path: z
+      .string()
+      .max(240)
+      .regex(/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.js$/u),
+  })
+  .readonly();
+
+export type BrowserScript = z.output<typeof browserScriptSchema>;
+
+const adHostSchema = z
+  .strictObject({
+    pageHost: z.string().refine(isExactHostname),
+    suffix: z.string().refine(isExactHostname),
+  })
+  .readonly();
+
+export type AdHost = z.output<typeof adHostSchema>;
+
 const LOCAL_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
 
 /** Exact public-style DNS names only: no wildcards, ports, IP literals or local names. */
@@ -103,6 +125,10 @@ export const providerManifestSchema = z
       1,
       32,
     ),
+    /** Exact script assets allowed only under the named top-level session page. */
+    browserScripts: z.array(browserScriptSchema).min(1).max(8).readonly().optional(),
+    /** Ad-host suffixes a declared session page may load as subresources, never as navigation. */
+    adHosts: z.array(adHostSchema).min(1).max(12).readonly().optional(),
     /** Exact hosts and optional path prefixes approved for one click-scoped HTTP redirect. */
     redirectHops: z
       .array(
@@ -139,7 +165,40 @@ export const providerManifestSchema = z
       .readonly()
       .optional(),
   })
-  .superRefine(({ allowedHosts, redirectHops, capabilities }, context) => {
+  .superRefine(({ allowedHosts, browserScripts, adHosts, redirectHops, capabilities }, context) => {
+    if (
+      adHosts !== undefined &&
+      (!capabilities.transports.includes('browser-session') ||
+        new Set(adHosts.map(({ pageHost, suffix }) => `${pageHost}:${suffix}`)).size !==
+          adHosts.length ||
+        adHosts.some(
+          ({ pageHost, suffix }) =>
+            !allowedHosts.includes(pageHost) ||
+            allowedHosts.includes(suffix) ||
+            allowedHosts.some((host) => host === suffix || host.endsWith(`.${suffix}`)),
+        ))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['adHosts'],
+        message: 'ad hosts need a declared session page and must be separate from declared hosts',
+      });
+    }
+    if (
+      browserScripts !== undefined &&
+      (!capabilities.transports.includes('browser-session') ||
+        new Set(browserScripts.map(({ pageHost, host, path }) => `${pageHost}:${host}${path}`))
+          .size !== browserScripts.length ||
+        browserScripts.some(
+          ({ pageHost, host }) => !allowedHosts.includes(pageHost) || allowedHosts.includes(host),
+        ))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['browserScripts'],
+        message: 'browser scripts need a declared session page and a separate resource host',
+      });
+    }
     if (redirectHops === undefined) return;
     const triples = new Set(
       redirectHops.map(({ source, via, destination, pathPrefix }) =>

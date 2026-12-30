@@ -1,6 +1,6 @@
 {
   "name": "@trickstarr/provider-testing",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Fakes and conformance checks for Trickstarr providers",
   "license": "MIT",
   "homepage": "https://github.com/jfxdev/trickstarr/tree/main/packages/provider-testing#readme",

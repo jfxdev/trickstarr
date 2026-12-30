@@ -52,6 +52,18 @@ Unrequested popups are closed. The session never follows a magnet through this A
 still approve trusted plugin code and its declared hosts and transport. Debug diagnostics
 record only a declared host, HTTP status, step number, phase and aggregate refusal counts.
 
+SDK 0.2.5 lets a plugin declare exact external JavaScript assets in `browserScripts`. Each
+entry names a declared top-level page host and an asset on a separate host. Plugin approval
+shows every entry. The exception is useful when a page's published steps depend on an
+asset that the ordinary host scope or ad filters would refuse. Adding that host to the
+general allowlist would also authorize documents, frames, and ordinary scraper calls.
+
+The renderer registers a one-use permit for an exact queryless GET from the top-level page.
+The proxy consumes it only for a browser script request, forwards a minimal header set
+without session credentials, and accepts a non-redirect JavaScript response without cookies.
+The dialer, HTTPS, and the session's connection, request and byte limits still apply.
+Requests from child frames and all other asset types keep the ordinary policy.
+
 Existing `fetch` and `render` contracts stay available. A provider using the new capability
 must declare an SDK range that starts at 0.2.1 or later. Providers already declaring
 `^0.2.0` can run on these patch releases. A provider using `via` requires at least 0.2.2.

@@ -1,4 +1,4 @@
-import type { Clock } from '@trickstarr/sdk';
+import type { AdHost, BrowserScript, Clock } from '@trickstarr/sdk';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
@@ -10,7 +10,7 @@ import { Secret } from '../secrets.js';
 import { abortable, HTTPS_PORT, type Dialer } from './dialer.js';
 import { exchange } from './exchange.js';
 import { readSingleRedirect } from './http-client.js';
-import { isReadMethod } from './target.js';
+import { isAllowedUrl, isReadMethod } from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
 
@@ -44,6 +44,8 @@ export interface EgressProxyOptions {
   readonly onExhausted: (reason: Error) => void;
   /** Interactive sessions pass only cookies the browser scoped to the exact destination. */
   readonly session?: {
+    readonly scripts?: readonly BrowserScript[];
+    readonly adHosts?: readonly AdHost[];
     cookies(url: string, signal: AbortSignal): Promise<ReadonlySet<string>>;
     onDocumentDenied(reason: PolicyViolation): void;
   };
@@ -57,6 +59,10 @@ export interface EgressProxy {
   access(): { readonly server: string; readonly username: string; readonly password: string };
   /** How many requests and tunnels our policy refused. */
   readonly denied: number;
+  /** Permits one exact browser GET after its initiating frame and resource type were checked. */
+  approveScript(url: URL): boolean;
+  /** Permits one browser subresource GET to a declared ad host after the renderer vetted it. */
+  approveAd(url: URL): boolean;
   /** Core-only operation. Uses the same request and byte budgets, outside Chromium's allowlist. */
   redirectOnce(url: URL, host: string, clock: Clock, userAgent: string): Promise<URL>;
   /** Resolves once every connection is closed and no request is left running. */
@@ -80,6 +86,7 @@ const HOP_BY_HOP = new Set([
 const DROPPED_FROM_REQUESTS = new Set([...HOP_BY_HOP, 'host']);
 // Playwright answers any challenge with the credentials of the proxy, so no source may pose one.
 const DROPPED_FROM_RESPONSES = new Set([...HOP_BY_HOP, 'www-authenticate']);
+const SCRIPT_DROPPED_HEADERS = new Set([...DROPPED_FROM_RESPONSES, 'set-cookie', 'set-cookie2']);
 const SESSION_DROPPED_HEADERS = new Set([
   ...DROPPED_FROM_REQUESTS,
   'accept-encoding',
@@ -123,6 +130,13 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   const pending = new Map<Duplex, NodeJS.Timeout>();
   const running = new Set<Promise<void>>();
   const usedRedirects = new Set<string>();
+  const scriptHosts = [...new Set((session?.scripts ?? []).map(({ host }) => host))];
+  const approvedScripts = new Set<string>();
+  const adSuffixes = [...new Set((session?.adHosts ?? []).map(({ suffix }) => suffix))];
+  const approvedAds = new Set<string>();
+  const matchesAd = (host: string): boolean =>
+    adSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  type Lane = 'host' | 'script' | 'ad';
   let requests = 0;
   let received = 0;
   let denied = 0;
@@ -178,7 +192,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   }
 
   /** Opens a verified connection to the source, within a time of its own, and asks it. */
-  async function ask(host: string, request: IncomingMessage, signal: AbortSignal) {
+  async function ask(host: string, request: IncomingMessage, signal: AbortSignal, lane: Lane) {
     const late = new AbortController();
     const timer = setTimeout(() => {
       late.abort(new Error('The source took too long to connect'));
@@ -186,8 +200,23 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     const bounded = AbortSignal.any([signal, late.signal]);
     let socket: Socket | undefined;
     try {
-      const headers = await requestHeaders(host, request, bounded);
-      socket = await dialer.dial(host, allowedHosts, bounded);
+      const userAgent = request.headers['user-agent'] ?? 'Trickstarr';
+      // Script and ad lanes never carry the session's cookies or auth to a third-party host.
+      const headers =
+        lane === 'script'
+          ? ['Accept-Encoding', 'identity', 'User-Agent', userAgent]
+          : lane === 'ad'
+            ? [
+                'Accept-Encoding',
+                request.headers['accept-encoding'] ?? 'identity',
+                'Accept',
+                request.headers['accept'] ?? '*/*',
+                'User-Agent',
+                userAgent,
+              ]
+            : await requestHeaders(host, request, bounded);
+      const hosts = lane === 'script' ? scriptHosts : lane === 'ad' ? [host] : allowedHosts;
+      socket = await dialer.dial(host, hosts, bounded);
       const upstream = await exchange(
         socket,
         {
@@ -217,6 +246,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     host: string,
     request: IncomingMessage,
     response: ServerResponse,
+    lane: Lane,
   ): Promise<void> {
     const gone = new AbortController();
     response.once('close', () => {
@@ -230,10 +260,34 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       if (!signal.aborted) onExhausted(error as Error);
       throw error;
     }
-    const { socket, upstream } = await ask(host, request, signal);
+    const { socket, upstream } = await ask(host, request, signal, lane);
     try {
       const encoding = upstream.headers['content-encoding']?.trim().toLowerCase();
-      if (session !== undefined && encoding !== undefined && encoding !== 'identity') {
+      receive(Buffer.byteLength(upstream.rawHeaders.join('')));
+      if (lane === 'script') {
+        const contentType = upstream.headers['content-type']
+          ?.split(';', 1)[0]
+          ?.trim()
+          .toLowerCase();
+        if (
+          upstream.statusCode !== 200 ||
+          (encoding !== undefined && encoding !== 'identity') ||
+          !/^(?:application|text)\/(?:x-)?javascript$/u.test(contentType ?? '')
+        ) {
+          // Refuse just this script with an empty 502 so the browser fires `onerror` and the page
+          // carries on; we do not follow its redirect or pass a non-JS body to the renderer.
+          denied += 1;
+          response.writeHead(502, { 'content-length': '0', connection: 'close' });
+          response.end();
+          return;
+        }
+      }
+      if (
+        lane !== 'ad' &&
+        session !== undefined &&
+        encoding !== undefined &&
+        encoding !== 'identity'
+      ) {
         onExhausted(
           new SourceFailure(
             'UNAVAILABLE',
@@ -244,13 +298,12 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
         stop.abort();
         return;
       }
-      receive(upstream.rawHeaders.join('').length);
       upstream.on('data', (chunk: Buffer) => {
         receive(chunk.byteLength);
       });
       response.sendDate = false;
       response.writeHead(upstream.statusCode ?? 0, upstream.statusMessage, [
-        ...copyHeaders(upstream, DROPPED_FROM_RESPONSES),
+        ...copyHeaders(upstream, lane === 'host' ? DROPPED_FROM_RESPONSES : SCRIPT_DROPPED_HEADERS),
         // One request per tunnel. Chromium silently repeats one that fails on a reused connection.
         ...['Connection', 'close'],
       ]);
@@ -282,17 +335,33 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     const deniedDocument = (reason: PolicyViolation) => {
       if (request.headers['sec-fetch-dest'] === 'document') session?.onDocumentDenied(reason);
     };
+    const target = request.url ?? '';
+    const onAllowed = allowedHosts.includes(host);
+    const approvedScript =
+      !onAllowed &&
+      request.method === 'GET' &&
+      request.headers['sec-fetch-dest'] === 'script' &&
+      !hasBody(request) &&
+      approvedScripts.delete(host + target);
+    const approvedAd =
+      !onAllowed &&
+      !approvedScript &&
+      isReadMethod(request.method ?? '') &&
+      !hasBody(request) &&
+      matchesAd(host) &&
+      approvedAds.delete(host + target);
+    const lane: Lane = approvedScript ? 'script' : approvedAd ? 'ad' : 'host';
     if (
-      !allowedHosts.includes(host) ||
+      (!onAllowed && !approvedScript && !approvedAd) ||
       !isReadMethod(request.method ?? '') ||
       hasBody(request) ||
-      !(request.url ?? '').startsWith('/')
+      !target.startsWith('/')
     ) {
       deniedDocument(new PolicyViolation('The page tried a request that is not allowed'));
       deny(client);
       return;
     }
-    const work = forward(host, request, response)
+    const work = forward(host, request, response, lane)
       .catch((error: unknown) => {
         if (error instanceof PolicyViolation) {
           denied += 1;
@@ -363,7 +432,16 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       return;
     }
     const target = request.url ?? '';
-    if (!allowedHosts.some((host) => target === `${host}:${String(HTTPS_PORT)}`)) {
+    const suffix = `:${String(HTTPS_PORT)}`;
+    const connectHost = target.endsWith(suffix) ? target.slice(0, -suffix.length) : '';
+    if (
+      connectHost === '' ||
+      !(
+        allowedHosts.includes(connectHost) ||
+        scriptHosts.includes(connectHost) ||
+        matchesAd(connectHost)
+      )
+    ) {
       denied += 1;
       answer(client, '403 Forbidden');
       return;
@@ -394,6 +472,23 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     access: () => ({ server: `http://127.0.0.1:${String(port)}`, username: USERNAME, password }),
     get denied() {
       return denied;
+    },
+    approveScript: (url) => {
+      if (
+        !isAllowedUrl(url, scriptHosts) ||
+        url.search !== '' ||
+        url.hash !== '' ||
+        !session?.scripts?.some(({ host, path }) => host === url.hostname && path === url.pathname)
+      ) {
+        return false;
+      }
+      approvedScripts.add(url.hostname + url.pathname);
+      return true;
+    },
+    approveAd: (url) => {
+      if (!matchesAd(url.hostname) || url.hash !== '') return false;
+      approvedAds.add(url.hostname + url.pathname + url.search);
+      return true;
     },
     redirectOnce: async (url, host, clock, userAgent) => {
       stop.signal.throwIfAborted();

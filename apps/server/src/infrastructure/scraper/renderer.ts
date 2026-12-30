@@ -1,5 +1,7 @@
 import {
   ProviderError,
+  type AdHost,
+  type BrowserScript,
   type BrowserStep,
   type Clock,
   type InteractiveRequest,
@@ -35,9 +37,12 @@ export interface RendererOptions {
 
 export interface RenderCall extends Attempt {
   readonly allowedHosts: readonly string[];
+  readonly browserScripts?: readonly BrowserScript[];
+  readonly adHosts?: readonly AdHost[];
   /** Told what a finished render refused, for diagnostics. */
   readonly onBlocked: (counts: { readonly ads: number; readonly denied: number }) => void;
   readonly onDocument?: (step: number, host: string, status: number) => void;
+  readonly onScript?: (host: string, path: string, status: number) => void;
   readonly onStepFailure?: (step: number, phase: 'load' | 'wait' | 'click' | 'destination') => void;
 }
 
@@ -113,11 +118,73 @@ export function createRenderer(options: RendererOptions): Renderer {
     traffic: Traffic,
     call: RenderCall,
     interactive: boolean,
+    proxy: EgressProxy,
   ): Promise<void> {
     const request = route.request();
     const url = new URL(request.url());
     const type = request.resourceType();
     const topNavigation = topDocument(request);
+    const scripts = call.browserScripts;
+    if (
+      interactive &&
+      scripts !== undefined &&
+      type === 'script' &&
+      request.method() === 'GET' &&
+      request.redirectedFrom() === null &&
+      !request.isNavigationRequest() &&
+      url.search === '' &&
+      url.hash === ''
+    ) {
+      const frame = request.frame();
+      const document = new URL(frame.url());
+      if (
+        frame.parentFrame() === null &&
+        scripts.some(
+          ({ pageHost, host, path }) =>
+            isAllowedUrl(document, [pageHost]) &&
+            isAllowedUrl(url, [host]) &&
+            url.pathname === path,
+        )
+      ) {
+        if ((traffic.requests += 1) <= maxRequests && proxy.approveScript(url)) {
+          await route.continue();
+        } else {
+          await route.abort('blockedbyclient');
+        }
+        return;
+      }
+    }
+    const adHosts = call.adHosts;
+    if (
+      interactive &&
+      adHosts !== undefined &&
+      !topNavigation &&
+      isReadMethod(request.method()) &&
+      url.hash === ''
+    ) {
+      let mainHost: string | undefined;
+      try {
+        const page = owner(request);
+        mainHost = page === undefined ? undefined : new URL(page.mainFrame().url()).hostname;
+      } catch {
+        mainHost = undefined;
+      }
+      if (
+        mainHost !== undefined &&
+        adHosts.some(
+          ({ pageHost, suffix }) =>
+            pageHost === mainHost &&
+            (url.hostname === suffix || url.hostname.endsWith(`.${suffix}`)),
+        )
+      ) {
+        if ((traffic.requests += 1) <= maxRequests && proxy.approveAd(url)) {
+          await route.continue();
+        } else {
+          await route.abort('blockedbyclient');
+        }
+        return;
+      }
+    }
     if (
       interactive &&
       topNavigation &&
@@ -167,9 +234,12 @@ export function createRenderer(options: RendererOptions): Renderer {
     traffic: Traffic,
     call: RenderCall,
     interactive: boolean,
+    proxy: EgressProxy,
   ): Promise<Page> {
     await context.route('**/*', (route) =>
-      filter(route, traffic, call, interactive).catch(() => route.abort().catch(() => undefined)),
+      filter(route, traffic, call, interactive, proxy).catch(() =>
+        route.abort().catch(() => undefined),
+      ),
     );
     await context.routeWebSocket(/.*/, (socket) => socket.close());
     await context.addInitScript({ content: DISABLE_PEER_APIS });
@@ -185,8 +255,19 @@ export function createRenderer(options: RendererOptions): Renderer {
     });
     context.on('response', (response) => {
       const status = response.status();
-      if (!topDocument(response.request())) return;
-      const { hostname } = new URL(response.url());
+      const url = new URL(response.url());
+      if (!topDocument(response.request())) {
+        if (
+          response.request().resourceType() === 'script' &&
+          call.browserScripts?.some(
+            ({ host, path }) => host === url.hostname && path === url.pathname,
+          )
+        ) {
+          call.onScript?.(url.hostname, url.pathname, status);
+        }
+        return;
+      }
+      const { hostname } = url;
       if (interactive && call.allowedHosts.includes(hostname)) {
         call.onDocument?.(traffic.failedStep, hostname, status);
       }
@@ -511,6 +592,8 @@ export function createRenderer(options: RendererOptions): Renderer {
       ...(interactive
         ? {
             session: {
+              ...(call.browserScripts === undefined ? {} : { scripts: call.browserScripts }),
+              ...(call.adHosts === undefined ? {} : { adHosts: call.adHosts }),
               cookies: async (url, signal) => {
                 if (opened === undefined) return new Set();
                 const { hostname } = new URL(url);
@@ -540,7 +623,7 @@ export function createRenderer(options: RendererOptions): Renderer {
         async (context) => {
           opened = context;
           try {
-            let page = await prepare(context, traffic, call, interactive);
+            let page = await prepare(context, traffic, call, interactive, proxy);
             let rendered = await load(page, url, request, traffic, timeout);
             let expected = (current: URL) =>
               isAllowedUrl(current, [url.hostname]) && current.pathname === url.pathname;
