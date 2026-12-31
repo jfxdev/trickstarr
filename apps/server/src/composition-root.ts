@@ -5,9 +5,11 @@ import type { buildApp } from './api/app.js';
 import { createAcquisition } from './acquisition-composition.js';
 import { createApi } from './api-composition.js';
 import {
+  claimDataDirectory,
   createGardarrRuntime,
   hasGardarrToken,
   loadGardarrAccess,
+  type DataDirectory,
   type GardarrAccess,
 } from './gardarr-composition.js';
 import { createProviderCaches } from './application/cache/provider-caches.js';
@@ -125,7 +127,7 @@ interface Foundation {
   /** Holds tokens. Only what acquires plugins may get it. */
   readonly registries: readonly RegistryAccess[];
   /** Holds a token, too. Only the client of Gardarr may get it. */
-  readonly gardarr: GardarrAccess | undefined;
+  readonly gardarr: { readonly access: GardarrAccess; readonly data: DataDirectory } | undefined;
   readonly clock: Clock;
   readonly root: ReturnType<typeof createRootLogger>;
   readonly correlation: Correlation;
@@ -138,7 +140,7 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
   const secrets = loadSecrets(env);
   const configured = loadSettings(env);
   const registries = loadRegistryAccess(env, configured.registries);
-  const gardarr = loadGardarrAccess(env, configured.gardarr);
+  const gardarrAccess = loadGardarrAccess(env, configured.gardarr);
   const root = createRootLogger(configured.logging.level, options.logDestination);
 
   if (
@@ -150,14 +152,22 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
   }
   const correlation = createCorrelation();
   const logger = createScopedLogger(root, undefined, correlation.current);
-  if (gardarr === undefined && hasGardarrToken(env)) {
+  if (gardarrAccess === undefined && hasGardarrToken(env)) {
     logger.warn('there is a token for Gardarr, but no section gardarr in the configuration file');
   }
+  const gardarr =
+    gardarrAccess === undefined
+      ? undefined
+      : {
+          access: gardarrAccess,
+          data: await claimDataDirectory(configured.pluginStore.dataDirectory, logger),
+        };
   const startup = await preparePlugins({
     settings: configured,
     clock,
     logger,
     network: options.network,
+    ownership: gardarr?.data.ownership,
     registries,
     register: (source, settings, locate) =>
       registerProviders({
@@ -166,6 +176,9 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
         validator: ajvConfigValidator,
         logger,
       }),
+  }).catch((error: unknown) => {
+    gardarr?.data.release();
+    throw error;
   });
   let registration: ProviderRegistration | undefined;
   try {
@@ -191,6 +204,7 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
     // Nobody gets an application to stop, and the next attempt needs the store.
     await registration?.close();
     await startup.close();
+    gardarr?.data.release();
     throw error;
   }
 }
@@ -353,7 +367,8 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
     foundation.gardarr === undefined
       ? undefined
       : createGardarrRuntime({
-          access: foundation.gardarr,
+          ...foundation.gardarr,
+          settings,
           network: options.network,
           clock,
           logger: scopedLogger(),
@@ -442,7 +457,7 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
     await app.ready();
   } catch (error) {
     // Nobody gets an application to stop, so what has been started must end here.
-    gardarr?.close();
+    await gardarr?.close();
     searching.refuse();
     calls.close();
     searching.dispose();
@@ -464,7 +479,7 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
     start: () => app.listen({ host: settings.server.host, port: settings.server.port }),
     stop: async () => {
       ready = false;
-      gardarr?.close();
+      const closed = gardarr?.close();
       searching.refuse();
       calls.close();
       // Both drain at once, so that a long request cannot use up the whole shutdown limit.
@@ -475,11 +490,14 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
         .close(DRAIN_GRACE_MS)
         .then(() => network?.close(Math.max(0, DRAIN_GRACE_MS - (performance.now() - started))));
       // All finish even if one fails, so nothing is still running when this settles.
-      const results = await Promise.allSettled([app.close(), drained, acquisition?.close()]);
+      const results = await Promise.allSettled([
+        ...[app.close(), drained, acquisition?.close(), closed],
+      ]);
       searching.dispose();
       // Last, because an acquisition that is complete still has to reach the store, and because then
       // the next server may own it and remove what this one has run.
       results.push(...(await Promise.allSettled([plugins?.close()])));
+      foundation.gardarr?.data.release();
       // In manual mode nobody else does it.
       results.push(...(await Promise.allSettled([runner.close()])));
       for (const result of results) {

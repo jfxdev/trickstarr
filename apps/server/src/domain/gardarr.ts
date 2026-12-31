@@ -1,4 +1,4 @@
-import { sanitizeText, type Category } from '@trickstarr/sdk';
+import { CATEGORIES, sanitizeText, type Category } from '@trickstarr/sdk';
 import { AppError } from './errors.js';
 
 /** A node of Gardarr, which it calls a worker: one qBittorrent. */
@@ -20,7 +20,38 @@ export interface GardarrCategory {
   readonly mediaType: Category | null;
 }
 
+/** A place by its ID, with the name that it had when it was last seen. */
+export interface NamedReference {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** What the operator enters. */
+export interface PresetDraft {
+  readonly name: string;
+  /** For what kind of release it is offered first. */
+  readonly mediaType: Category | null;
+  readonly nodeId: string;
+  readonly categoryId: string;
+  readonly tags: readonly string[];
+  /** Absent: Gardarr uses the first directory of the category. */
+  readonly directory: string | null;
+}
+
+/** Choices for sending a torrent, registered by the operator. Holds no secret. */
+export interface GardarrPreset {
+  readonly id: string;
+  readonly name: string;
+  readonly mediaType: Category | null;
+  readonly node: NamedReference;
+  readonly category: NamedReference;
+  readonly tags: readonly string[];
+  readonly directory: string | null;
+}
+
 export const PRESET_LIMITS = Object.freeze({
+  presets: 50,
+  nameLength: 60,
   tags: 20,
   tagLength: 64,
   directoryLength: 512,
@@ -51,6 +82,74 @@ export const isDirectory = (value: unknown): value is string =>
   value.startsWith('/') &&
   !value.split('/').some((segment) => segment === '..' || segment === '.');
 
+const isUnique = (values: readonly string[]): boolean => new Set(values).size === values.length;
+
+const isReference = (value: unknown): value is NamedReference => {
+  if (typeof value !== 'object' || value === null) return false;
+  const { id, name, ...rest } = value as Record<string, unknown>;
+  return (
+    isPlainText(id, PRESET_LIMITS.referenceLength) &&
+    isPlainText(name, PRESET_LIMITS.referenceLength) &&
+    Object.keys(rest).length === 0
+  );
+};
+
+/** Names of the fields that are not as they should be. For the operator, and without the values. */
+export function problemsOfChoices(
+  choices: Readonly<Record<'tags' | 'directory', unknown>>,
+): readonly string[] {
+  const { tags, directory } = choices;
+  const areTags = Array.isArray(tags) && tags.length <= PRESET_LIMITS.tags && tags.every(isTag);
+  return [
+    ...(areTags && isUnique(tags) ? [] : ['tags']),
+    ...(directory === null || isDirectory(directory) ? [] : ['directory']),
+  ];
+}
+
+export function problemsOfDescription(
+  description: Readonly<Record<'name' | 'mediaType', unknown>>,
+): readonly string[] {
+  const { name, mediaType } = description;
+  return [
+    ...(isPlainText(name, PRESET_LIMITS.nameLength) ? [] : ['name']),
+    ...(mediaType === null || CATEGORIES.includes(mediaType as Category) ? [] : ['mediaType']),
+  ];
+}
+
+/** Names are compared as people read them. */
+export const nameKey = (name: string): string => name.toLowerCase();
+
+/** Reads one preset from a file. Accepts exactly the documented fields. */
+function readPreset(value: unknown): GardarrPreset | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { id, name, mediaType, node, category, tags, directory, ...rest } = value as Record<
+    string,
+    unknown
+  >;
+  const isValid =
+    Object.keys(rest).length === 0 &&
+    isNodeId(id) &&
+    isReference(node) &&
+    isNodeId(node.id) &&
+    isReference(category) &&
+    problemsOfDescription({ name, mediaType }).length === 0 &&
+    problemsOfChoices({ tags, directory }).length === 0;
+  return isValid
+    ? ({ id, name, mediaType, node, category, tags, directory } as GardarrPreset)
+    : undefined;
+}
+
+/** The presets of a file or of an import, or `undefined` if anything about them is wrong. */
+export function readPresets(value: unknown): readonly GardarrPreset[] | undefined {
+  if (!Array.isArray(value) || value.length > PRESET_LIMITS.presets) return undefined;
+  const presets = value.flatMap((item) => readPreset(item) ?? []);
+  const isComplete =
+    presets.length === value.length &&
+    isUnique(presets.map(({ id }) => id)) &&
+    isUnique(presets.map(({ name }) => nameKey(name)));
+  return isComplete ? presets : undefined;
+}
+
 export type GardarrReason =
   /** It did not answer, or its answer says that it cannot. */
   | 'GARDARR_UNAVAILABLE'
@@ -59,7 +158,19 @@ export type GardarrReason =
   /** The answer is not one that this version understands. */
   | 'GARDARR_ANSWER_INVALID'
   /** Too many things are waiting, or the server is stopping. */
-  | 'GARDARR_BUSY';
+  | 'GARDARR_BUSY'
+  | 'GARDARR_NODE_UNKNOWN'
+  | 'GARDARR_CATEGORY_UNKNOWN'
+  | 'PRESET_INVALID'
+  | 'PRESET_UNKNOWN'
+  | 'PRESET_NAME_TAKEN'
+  | 'PRESET_LIMIT_REACHED'
+  /** Somebody has changed them since they were read. */
+  | 'PRESETS_CHANGED'
+  /** The file is damaged, or of a newer version. */
+  | 'PRESETS_UNREADABLE'
+  /** Nothing can be written. */
+  | 'PRESETS_READ_ONLY';
 
 /** Raised by the integration with Gardarr. Messages contain no answer, address, hash or magnet link. */
 export class GardarrError extends AppError {

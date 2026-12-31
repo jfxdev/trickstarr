@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { ApiErrorBody } from '../../src/contract.js';
+import type { ApiErrorBody, GardarrPresetsDto } from '../../src/contract.js';
 import { API_KEY, PASSWORD } from '../../../../tests/support/env.js';
 import { fakeRelease } from '../../../../tests/support/fake-executor.js';
 import { basic, createApiHarness, KEY, type FakeSource } from '../support/api.js';
@@ -78,7 +78,7 @@ describe('a server without Gardarr', () => {
   it('has no route for it, asks nobody, and says that a token is of no use', async () => {
     const { ask, logs } = await start({ settings: {} });
     expect((await ask('status')).json()).toMatchObject({ gardarr: false });
-    for (const path of ['options', 'tags']) {
+    for (const path of ['options', 'tags', 'presets']) {
       expect((await ask(`gardarr/${path}`)).statusCode, path).toBe(404);
     }
     expect(network.received).toEqual([]);
@@ -119,6 +119,18 @@ describe('Gardarr in the web UI', () => {
     }
     expect((await get('/openapi.json', basic())).body).not.toMatch(/gardarr/i);
     expect(network.received).toEqual([]);
+  });
+
+  it('shows presets, but changes none without a data directory', async () => {
+    const { ask } = await start();
+    const presets = (await ask('gardarr/presets')).json<GardarrPresetsDto>();
+    expect(presets).toEqual({
+      ...{ condition: 'ready', revision: 'none', readOnly: 'unavailable' },
+      ...{ earlier: null, presets: [] },
+    });
+    const response = await ask('gardarr/presets/import', { revision: 'none', presets: [] });
+    expect(response.statusCode).toBe(409);
+    expect(codeOf(response)).toBe('PRESETS_READ_ONLY');
   });
 
   it('answers with the status that belongs to the problem', async () => {

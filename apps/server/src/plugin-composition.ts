@@ -27,6 +27,7 @@ import { BACKUP_SCHEMA_VERSION } from './infrastructure/plugin-store/backup.js';
 import { LEGACY_LOCKFILE_VERSION } from './infrastructure/plugin-store/lockfile.js';
 import { describePlugins } from './infrastructure/plugins/discover-plugin-files.js';
 import { openFilesystemPluginStore } from './infrastructure/plugin-store/filesystem-plugin-store.js';
+import type { Ownership } from './infrastructure/plugin-store/ownership.js';
 import type { RegistryAccess } from './infrastructure/registry-access.js';
 import type { NetworkOverrides } from './infrastructure/scraper/network-runtime.js';
 
@@ -63,6 +64,8 @@ export interface PluginStartupOptions<Registration extends Closable> {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly network?: NetworkOverrides | undefined;
+  /** Of the data directory, if somebody else keeps something there as well. */
+  readonly ownership?: Ownership | undefined;
   /** Used by a declaration only. The manager gets plugins from somebody else. */
   readonly registries: readonly RegistryAccess[];
   readonly register: (
@@ -182,7 +185,11 @@ export async function preparePlugins<Registration extends Closable>(
 
   let store: Awaited<ReturnType<typeof openFilesystemPluginStore>>;
   try {
-    store = await openFilesystemPluginStore({ directory, logger, mode });
+    const { ownership } = options;
+    store = await openFilesystemPluginStore({
+      ...{ directory, logger, mode },
+      ...(ownership === undefined ? {} : { ownership }),
+    });
   } catch (error) {
     if (!safeMode || !(error instanceof PluginManagementError)) throw error;
     logger.warn('cannot open the plugin store in safe mode', { reason: error.reason });

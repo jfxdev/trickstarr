@@ -16,7 +16,8 @@ between the committed set and the declaration is reported because preflight cann
 transition. Match ID, desired version, enabled state and both content digests.
 
 Backup format v1 contains a checksummed lockfile and all the exact manifest and artifact bytes it references.
-It excludes the mounted YAML, provider settings, environment, secrets, sessions and caches. Protect backups
+It excludes the mounted YAML, provider settings, environment, secrets, sessions, caches and the presets for
+Gardarr, which have an export of their own ([ADR 041](041-gardarr-integration.md)). Protect backups
 because plugin code may contain confidential material. Restore is an explicitly authorized safe-mode write
 under the store's existing ownership and change queue. It checks archive framing, quotas, pins and startup
 compatibility, stages files on the same filesystem and replaces the lockfile atomically. The snapshot mode

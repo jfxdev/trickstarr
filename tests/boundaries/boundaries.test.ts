@@ -107,6 +107,7 @@ describe('the integration with Gardarr', () => {
     'infrastructure/gardarr/access',
     'infrastructure/gardarr/client',
     'infrastructure/gardarr/destination',
+    'infrastructure/gardarr/preset-file',
     'api/gardarr/services',
     'gardarr-composition',
   ];
@@ -143,7 +144,7 @@ describe('the integration with Gardarr', () => {
     await expect(broken(`${src}/${root}`, imports(root, 'gardarr-composition'))).resolves.toEqual(
       [],
     );
-    for (const file of [root, 'infrastructure/gardarr/answers.ts']) {
+    for (const file of [root, 'infrastructure/gardarr/preset-file.ts']) {
       for (const part of ['client', 'access', 'destination']) {
         const code = imports(file, `infrastructure/gardarr/${part}`);
         await expect(broken(`${src}/${file}`, code)).resolves.toEqual(['local/boundaries']);

@@ -3,6 +3,15 @@ import type { Problem } from '../errors.js';
 
 /** As for sources, a refusal by Gardarr is never a 401 or 403, which would be about the session of the operator. */
 const STATUS: Readonly<Record<GardarrReason, number>> = {
+  PRESET_INVALID: 400,
+  PRESET_UNKNOWN: 404,
+  PRESETS_CHANGED: 409,
+  PRESETS_READ_ONLY: 409,
+  PRESETS_UNREADABLE: 409,
+  PRESET_LIMIT_REACHED: 409,
+  PRESET_NAME_TAKEN: 409,
+  GARDARR_CATEGORY_UNKNOWN: 422,
+  GARDARR_NODE_UNKNOWN: 422,
   GARDARR_ANSWER_INVALID: 502,
   GARDARR_TOKEN_REFUSED: 502,
   GARDARR_UNAVAILABLE: 502,
