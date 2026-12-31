@@ -275,9 +275,9 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
 ## Where decisions live
 
 - **Workspace, SDK, versions:** [001](docs/adr/001-monorepo.md), [002](docs/adr/002-provider-sdk.md), [008](docs/adr/008-compatibility.md), [027](docs/adr/027-npm-scope.md)
-- **Scraper and network:** [003](docs/adr/003-scraper-lifecycle.md), [006](docs/adr/006-network-security.md), [011](docs/adr/011-scraper-requests.md), [034](docs/adr/034-interactive-browser-sessions.md), [036](docs/adr/036-session-hops-navigation-and-subresources.md)
+- **Scraper and network:** [003](docs/adr/003-scraper-lifecycle.md), [006](docs/adr/006-network-security.md), [011](docs/adr/011-scraper-requests.md), [034](docs/adr/034-interactive-browser-sessions.md), [036](docs/adr/036-session-hops-navigation-and-subresources.md), [038](docs/adr/038-session-values-and-results.md)
 - **Search and metadata:** [004](docs/adr/004-search-and-cache.md), [005](docs/adr/005-pagination.md), [009](docs/adr/009-normalization.md), [014](docs/adr/014-ranking.md)
-- **Execution and resolution:** [013](docs/adr/013-provider-execution.md), [015](docs/adr/015-artifact-resolution.md), [017](docs/adr/017-release-identity.md)
+- **Execution and resolution:** [013](docs/adr/013-provider-execution.md), [015](docs/adr/015-artifact-resolution.md), [017](docs/adr/017-release-identity.md), [037](docs/adr/037-resolution-deadlines.md)
 - **Plugins:** [010](docs/adr/010-plugin-format.md), [016](docs/adr/016-plugin-store.md), [019](docs/adr/019-plugin-artifact-sources.md),
   [022](docs/adr/022-plugin-lifecycle.md), [024](docs/adr/024-declarative-plugins.md), [026](docs/adr/026-plugin-recovery.md), [032](docs/adr/032-private-registries.md),
   [033](docs/adr/033-registry-version-listing.md), [035](docs/adr/035-plugin-processes.md)

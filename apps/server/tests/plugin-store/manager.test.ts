@@ -61,7 +61,7 @@ describe('inspecting', () => {
     ['an ID that is a path', { id: '../secret-value' }, 'MANIFEST_INVALID'],
     ['a version that is a path', { version: '../secret-value' }, 'MANIFEST_INVALID'],
     ['an endless version', { version: `1.0.0-${'x'.repeat(200)}` }, 'MANIFEST_INVALID'],
-    ['an endless SDK range', { sdk: `^0.4.0 ${'|| ^0.4.0 '.repeat(40)}` }, 'MANIFEST_INVALID'],
+    ['an endless SDK range', { sdk: `^0.5.0 ${'|| ^0.5.0 '.repeat(40)}` }, 'MANIFEST_INVALID'],
     ['another SDK', { sdk: '^9.0.0' }, 'SDK_INCOMPATIBLE'],
     ['an oversized manifest', { manifest: Buffer.alloc(128 * 1024 + 1) }, 'TOO_LARGE'],
     ['an oversized artifact', { artifact: Buffer.alloc(10 * 1024 * 1024 + 1) }, 'TOO_LARGE'],
@@ -101,7 +101,7 @@ describe('installing', () => {
             {
               generation: 1,
               version: '1.0.0',
-              sdk: '^0.4.0',
+              sdk: '^0.5.0',
               ...digests,
               manifestBytes: expect.any(Number) as number,
               artifactBytes: expect.any(Number) as number,
@@ -326,10 +326,10 @@ describe('the desired state', () => {
   it('never points to a version that this server cannot run, but lets go of one', async () => {
     const { manager } = await data.open();
     await manager.install(v('1.0.0'));
-    await manager.install(installRequest({ version: '2.0.0', sdk: '>=0.4.0 <0.6.0' }));
+    await manager.install(installRequest({ version: '2.0.0', sdk: '>=0.5.0 <0.7.0' }));
     await manager.enable('sample');
 
-    const { manager: upgraded } = await data.open({ sdkVersion: '0.5.0' });
+    const { manager: upgraded } = await data.open({ sdkVersion: '0.6.0' });
     await expect(upgraded.status()).resolves.toMatchObject({
       plugins: [{ versions: [{ compatible: false }, { compatible: true }] }],
     });

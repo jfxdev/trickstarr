@@ -1,4 +1,5 @@
-// Build once with the oldest SDK, then run the same files through each released host's loader.
+// Builds a plugin once with the oldest SDK, then runs the same files through the loader of each released host and of
+// the workspace, which needs `pnpm build` first.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,12 +20,14 @@ import { buildSync } from 'esbuild';
 import { createWorld } from '../tests/support/external-acceptance.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-// Published 2026.12.29.4 and 2026.12.31, pinned so a new workspace SDK cannot replace either.
-const MATRIX = [
+// Published 2026.12.29.4 and 2026.12.31, pinned so a new workspace SDK cannot replace either. When the workspace
+// moves on to another SDK, add the last release with its present one.
+const RELEASED = [
   ['0.3.0', '8f3bdaab316f0bde7612cff596af92f2782e7ceb'],
   ['0.4.0', '3194d9cba760cbf9c8addf1a85dc89e65d213b43'],
 ];
-const SDK_RANGE = '>=0.3.0 <0.5.0';
+const SDK_RANGE = '>=0.3.0 <0.6.0';
+const FORMER_RANGE = '>=0.3.0 <0.5.0';
 const work = mkdtempSync(join(tmpdir(), 'trickstarr-sdk-matrix-'));
 const consumer = join(work, 'consumer');
 const dependencies = join(consumer, 'node_modules');
@@ -106,7 +109,7 @@ async function testHost(checkout, version, bundle) {
   typecheck();
   run(process.execPath, ['check.mjs'], consumer);
 
-  const directory = join(checkout, 'matrix');
+  const directory = join(work, `plugins-${version}`);
   mkdirSync(directory);
   const world = createWorld({
     server,
@@ -147,6 +150,7 @@ async function testHost(checkout, version, bundle) {
       );
     };
     await rejected('version', { sdk: '^9.0.0' }, 'requires SDK');
+    if (version === '0.5.0') await rejected('former', { sdk: FORMER_RANGE }, 'requires SDK');
     if (version === '0.3.0') {
       await rejected(
         'field',
@@ -172,10 +176,13 @@ async function testHost(checkout, version, bundle) {
 }
 
 try {
-  const checkouts = await Promise.all(MATRIX.map(([version, revision]) => host(version, revision)));
-  const bundle = buildConsumer(checkouts[0]);
-  for (const [index, [version]] of MATRIX.entries())
-    await testHost(checkouts[index], version, bundle);
+  const released = await Promise.all(
+    RELEASED.map(async ([version, revision]) => [version, await host(version, revision)]),
+  );
+  const bundle = buildConsumer(released[0][1]);
+  const { version: current } = json(join(ROOT, 'packages/sdk/package.json'));
+  for (const [version, checkout] of [...released, [current, ROOT]])
+    await testHost(checkout, version, bundle);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

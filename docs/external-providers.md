@@ -64,6 +64,8 @@ The [SDK reference](../packages/sdk/README.md) describes the manifest, data and 
   resolved outside Chromium; the jump document never loads in Chromium), declarative `navigate`
   steps inside `allowedHosts`, and manifest-declared `browserScripts`/`adHosts` subresources. All
   three are visible to the operator during plugin approval and require `"sdk": "^0.4.0"`.
+  SDK `0.5.0` ([ADR 038](adr/038-session-values-and-results.md)) adds paths into nested JSON, attributes of
+  the document as values, and a final document as JSON or text.
   See [ADR 034](adr/034-interactive-browser-sessions.md) and
   [ADR 036](adr/036-session-hops-navigation-and-subresources.md).
 - Return one bounded page per call. Do not retry, schedule or start background work.
@@ -129,7 +131,7 @@ pipeline that publishes to Forgejo.
 ## Compatibility
 
 `sdk` in the manifest is the range you have tested, with an upper bound. While the SDK is `0.x`, each
-minor version may break providers. For a single SDK line, use a range such as `^0.4.0`.
+minor version may break providers. For a single SDK line, use a range such as `^0.5.0`.
 The server refuses an incompatible plugin
 before running it. With an enabled one it starts without it in managed mode, and not at all in the others. Release a version for a new SDK early, because
 operators need it [when they upgrade](runbook.md#when-the-sdk-changes). See [ADR 008](adr/008-compatibility.md).
@@ -137,7 +139,7 @@ operators need it [when they upgrade](runbook.md#when-the-sdk-changes). See [ADR
 ### Test a range across SDK lines
 
 An HTTP-only provider can claim `>=0.3.0 <0.5.0` if the same `manifest.json` and `plugin.mjs` work on
-both hosts. Pin each released host commit in CI and build the packages from its lockfile when npm
+both hosts, and `<0.6.0` once they also work on a host with SDK 0.5. Pin each released host commit in CI and build the packages from its lockfile when npm
 does not carry them. Build the plugin once against the oldest SDK you claim. Share the resulting two
 files, with their digests, across the CI jobs for each host.
 
@@ -148,7 +150,7 @@ identical between jobs. If a field or capability needs a newer host, raise the l
 remaining range. The manifest and transport schemas are still enforced by each host.
 
 Run `pnpm test:sdk-matrix` in a full Trickstarr clone for the HTTP fixture example. Its
-[matrix script](../scripts/sdk-matrix.mjs) builds the two released hosts and checks one artifact on both.
+[matrix script](../scripts/sdk-matrix.mjs) builds the released hosts and checks one artifact on them and on the workspace.
 
 ## Install a plugin
 

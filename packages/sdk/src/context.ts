@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { ProviderError } from './errors.js';
-import { readBoundedJson, type JsonLimits, type JsonObject, type JsonValue } from './json.js';
+import {
+  isPrototypeKey,
+  readBoundedJson,
+  type JsonLimits,
+  type JsonObject,
+  type JsonValue,
+} from './json.js';
 import { HTTP_METHODS, isExactHostname, redirectPathPrefixSchema } from './manifest.js';
 
 function isScraperPath(path: string): boolean {
@@ -87,6 +93,19 @@ export const MAX_BROWSER_SESSION_STEPS = 8;
 export const MAX_BROWSER_STEP_DELAY_MS = 30_000;
 /** Highest zero-based DOM index accepted when selecting a non-unique control. */
 export const MAX_BROWSER_STEP_INDEX = 24;
+/** Limit on the keys and positions in one path into a JSON document. */
+export const MAX_BROWSER_JSON_PATH_DEPTH = 8;
+/** Limit on the body of a final document that is returned as JSON or text. */
+export const MAX_BROWSER_RESULT_BYTES = 1024 * 1024;
+
+/** What a session reads of a JSON document, whether to go on with it or to return it. */
+export const BROWSER_JSON_LIMITS: JsonLimits = Object.freeze({
+  maxDepth: 12,
+  maxKeys: 2000,
+  maxArrayLength: 1000,
+  maxStringLength: MAX_BROWSER_RESULT_BYTES,
+  maxBytes: MAX_BROWSER_RESULT_BYTES,
+});
 
 const cssSelector = z
   .string()
@@ -108,16 +127,57 @@ const browserRouteSchema = z.strictObject({
   pathPrefix: target.path.optional(),
 });
 
+const PROTOTYPE_KEY_ISSUE = 'must not be a prototype key';
+
+/** One literal key of the root object. A dot in it is part of the key. */
 const jsonField = z
   .string()
   .max(100)
-  .regex(/^[A-Za-z0-9_.-]+$/, 'must be a JSON object key');
+  .regex(/^[A-Za-z0-9_.-]+$/, 'must be a JSON object key')
+  .refine((key) => !isPrototypeKey(key), PROTOTYPE_KEY_ISSUE);
 
-/** A query value taken as written, from the current URL path, or from the last JSON document. */
+/** Own keys of objects and positions in arrays, from the root to one string. */
+const jsonPath = z.strictObject({
+  path: z
+    .array(
+      z.union([
+        z
+          .string()
+          .max(100)
+          .regex(/^\P{Cc}+$/u, 'must be a JSON object key')
+          .refine((key) => !isPrototypeKey(key), PROTOTYPE_KEY_ISSUE),
+        z
+          .int()
+          .min(0)
+          .max(BROWSER_JSON_LIMITS.maxArrayLength - 1),
+      ]),
+    )
+    .min(1)
+    .max(MAX_BROWSER_JSON_PATH_DEPTH)
+    .readonly(),
+});
+
+const fromJson = z.strictObject({ fromJson: z.union([jsonField, jsonPath]) });
+export type BrowserJsonSource = z.output<typeof fromJson>['fromJson'];
+
+/** An attribute of the only element of the current document that matches a selector. */
+const fromSelector = z.strictObject({
+  fromSelector: cssSelector,
+  attribute: z
+    .string()
+    .max(100)
+    .regex(/^(?:href|content|data-[a-z0-9_.-]+)$/, 'must be href, content or data-*'),
+});
+
+/**
+ * A query value taken as written, from the current URL path, from the last JSON document, or from
+ * an attribute in the current document.
+ */
 export const browserValueSchema = z.union([
   z.string().max(2048),
   z.strictObject({ fromUrl: z.literal('pathname') }),
-  z.strictObject({ fromJson: jsonField }),
+  fromJson,
+  fromSelector,
 ]);
 export type BrowserValue = z.output<typeof browserValueSchema>;
 
@@ -128,7 +188,8 @@ export const browserNavigateSchema = z.union([
     path: target.path,
     query: z.record(z.string(), browserValueSchema).optional(),
   }),
-  z.strictObject({ fromJson: jsonField }),
+  fromJson,
+  fromSelector,
 ]);
 export type BrowserNavigate = z.output<typeof browserNavigateSchema>;
 
@@ -173,9 +234,18 @@ export const browserStepSchema = z
   );
 export type BrowserStep = z.output<typeof browserStepSchema>;
 
+const browserResultSchema = z.strictObject({
+  type: z.enum(['json', 'text']),
+  /** Lowers the limit on the body. */
+  maxBytes: z.int().min(1).max(MAX_BROWSER_RESULT_BYTES).optional(),
+});
+export type BrowserResult = z.output<typeof browserResultSchema>;
+
 /** A bounded sequence of actions in a single isolated browser context. */
 export const interactiveRequestSchema = renderRequestSchema.extend({
   steps: z.array(browserStepSchema).min(1).max(MAX_BROWSER_SESSION_STEPS).readonly(),
+  /** Returns the body of the final document as `content`, instead of its markup as `html`. */
+  result: browserResultSchema.optional(),
 });
 export type InteractiveRequest = z.output<typeof interactiveRequestSchema>;
 
@@ -185,9 +255,46 @@ export interface ScraperResponse {
   readonly body: Uint8Array;
 }
 
+export type BrowserContent =
+  | { readonly type: 'json'; readonly value: JsonValue }
+  | { readonly type: 'text'; readonly text: string };
+
 export interface RenderedPage {
   readonly status: number;
+  /** The markup. Empty if the request asked for `content`. */
   readonly html: string;
+  /** Only for a session with `result`. */
+  readonly content?: BrowserContent;
+}
+
+const RESULT_TYPES: Readonly<Record<BrowserResult['type'], RegExp>> = {
+  json: /^application\/(?:[a-z0-9.+-]+\+)?json$/,
+  text: /^text\/plain$/,
+};
+
+/** Reads the final document of a session as what it was asked for, or throws `PARSE_FAILED`. */
+export function readBrowserContent(
+  { type, maxBytes = MAX_BROWSER_RESULT_BYTES }: BrowserResult,
+  contentType: string | undefined,
+  body: Uint8Array,
+): BrowserContent {
+  const refuse = (reason: string) =>
+    new ProviderError('PARSE_FAILED', `The final document ${reason}`);
+  const mediaType = contentType?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  if (!RESULT_TYPES[type].test(mediaType)) throw refuse(`is not ${type}`);
+  if (body.byteLength > maxBytes) throw refuse('is too large');
+  let text: string;
+  let parsed: unknown;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    if (type === 'text') return { type, text };
+    parsed = JSON.parse(text);
+  } catch {
+    throw refuse('is malformed');
+  }
+  const result = readBoundedJson(parsed, BROWSER_JSON_LIMITS);
+  if (!result.ok) throw refuse('has JSON outside the limits');
+  return { type, value: result.value };
 }
 
 /**

@@ -39,7 +39,7 @@ const synthetic = (id) =>
       manifestVersion: 1,
       id,
       version: '1.0.0',
-      sdk: '^0.4.0',
+      sdk: '^0.5.0',
       categories: ['movie'],
       capabilities: { transports: ['http'], pagination: { mode: 'none' }, searchFields: [] },
       allowedHosts: ['files.bench.example'],

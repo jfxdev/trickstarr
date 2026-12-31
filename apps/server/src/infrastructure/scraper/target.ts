@@ -1,6 +1,7 @@
 import { PolicyViolation } from './violation.js';
 
-const MAX_TARGET_LENGTH = 8192;
+/** Fits, with cookies and other headers, into the 16 KiB that Node.js reads as the head of a request. */
+export const MAX_TARGET_LENGTH = 8192;
 
 /** Builds the URL of a request. The host cannot change: paths start with one slash. */
 export function targetUrl(

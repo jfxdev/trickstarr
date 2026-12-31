@@ -260,7 +260,7 @@ async function seen(application: Application) {
 }
 
 /** Fits the server before as well as the present one. */
-const BOTH = '>=0.2.0 <0.5.0';
+const BOTH = '>=0.2.0 <0.6.0';
 const FORMER = '0.2.0';
 const whole = (...names: string[]) => ({ names, partial: false, failures: [] });
 

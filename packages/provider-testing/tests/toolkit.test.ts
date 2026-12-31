@@ -423,3 +423,38 @@ describe('fixture scraper scoped session extensions', () => {
     expect(scraper.requests).toHaveLength(3);
   });
 });
+
+describe('results of a fixture session', () => {
+  const scraper = createFixtureScraper({
+    manifest: {
+      allowedHosts: ['site.example'],
+      capabilities: {
+        transports: ['browser-session'],
+        httpMethods: ['GET'],
+        pagination: { mode: 'none' },
+        searchFields: [],
+      },
+    },
+    routes: [
+      {
+        ...{ path: '/', transport: 'browser-session', body: '{"a":1}' },
+        headers: { 'Content-Type': 'application/json' },
+      },
+    ],
+  });
+  const ask = (result?: { type: 'json' | 'text' }) =>
+    scraper.interact?.({
+      ...{ host: 'site.example', path: '/' },
+      steps: [{ click: '#a', destination: { host: 'site.example' } }],
+      ...(result === undefined ? {} : { result }),
+    });
+
+  it('are data only if asked for, and only of the right type', async () => {
+    await expect(ask()).resolves.toEqual({ status: 200, html: '{"a":1}' });
+    await expect(ask({ type: 'json' })).resolves.toEqual({
+      ...{ status: 200, html: '' },
+      content: { type: 'json', value: { a: 1 } },
+    });
+    await expect(ask({ type: 'text' })).rejects.toMatchObject({ code: 'PARSE_FAILED' });
+  });
+});

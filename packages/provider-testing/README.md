@@ -27,7 +27,8 @@ challenges and `401`, `403`, `429`, `451` and `5xx` routes as the runtime does, 
 `Retry-After`. A route may set `method` and
 `requestBody` to match a `POST`. It does not run pages: a `browser` or `browser-session` route
 returns its body as the rendered HTML, and `interact` enforces `interactiveRequestSchema`, declared
-transports and declared hosts for both the initial target and every step destination.
+transports and declared hosts for both the initial target and every step destination. With `result`, the
+body of the route is read as the runtime does, so the route needs a `content-type`.
 
 Also exported: `createFakeContext`, `createFixtureScraper`, `createFakeClock`, `createFakeLogger`,
 `createFakeCache`, `readFixture` and `validateConfig`.

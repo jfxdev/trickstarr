@@ -31,10 +31,11 @@ The SDK in the application decides. The notes of a release name it, and the web 
 | 0.2.x                  | `^0.2.0`           | 1                 | 1                | From the first one on       |
 | 0.3.x                  | `^0.3.0`           | 1                 | 1                | Interactive sessions        |
 | 0.4.x                  | `^0.4.0`           | 1                 | 1                | Session hops and navigation |
+| 0.5.x                  | `^0.5.0`           | 1                 | 1                | Session values and results  |
 
 The SDK column is the host version. The ranges shown are examples for packages targeting one line.
-For example, the HTTP-only fixture in `pnpm test:sdk-matrix` declares `>=0.3.0 <0.5.0` and runs on
-both released hosts. An SDK upgrade can still reject packages that use a field or capability that
+For example, the HTTP-only fixture in `pnpm test:sdk-matrix` declares `>=0.3.0 <0.6.0` and runs on
+both released hosts and on the workspace, which refuses the same plugin with `>=0.3.0 <0.5.0`. An SDK upgrade can still reject packages that use a field or capability that
 the host's schema does not know, even when the declared range includes that host.
 
 `@trickstarr/provider-testing` depends on the exact version of the SDK that it was tested with.
