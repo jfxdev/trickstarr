@@ -27,6 +27,7 @@ releases, magnet links and torrent files. You are responsible for being authoriz
 - Plugins from npm, a private registry, GitHub releases or a file, with updates and rollback
 - Declarative plugin configuration for GitOps
 - Backup, restore and a safe mode that starts without plugins
+- Optional: [hand magnet links to Gardarr](docs/gardarr.md), with presets for node, category and tags
 - Optional Redis cache; no database
 
 ## Quick start
@@ -121,6 +122,7 @@ A provider is one JavaScript module for one source. Start with the [minimal prov
 
 - **Run it:** [deployment](docs/container.md), [configuration](docs/configuration.md), [reverse proxy](docs/reverse-proxy.md)
 - **Use it:** [web interface](docs/web-ui.md), [search](docs/search.md), [REST API](docs/api.md), [Torznab](docs/torznab.md)
+- **Hand over:** [send to Gardarr](docs/gardarr.md)
 - **Plugins:** [management](docs/plugin-management.md), [GitOps](docs/plugin-management.md#declarative-mode-gitops),
   [private registries](docs/private-registries.md), [recovery](docs/plugin-management.md#recover)
 - **Look after it:** [metrics and logs](docs/observability.md), [runbook](docs/runbook.md)

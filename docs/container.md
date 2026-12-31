@@ -36,15 +36,15 @@ To rotate a secret, change `docker/.env` and run `up -d` again. A missing, short
 container with exit code 1 and names the variable, never its value. Compose then starts it again and again, so look at
 `docker compose -f docker/compose.yaml logs` if `up --wait` fails.
 
-| Path       | Mount                 | Purpose                                                                    |
-| ---------- | --------------------- | -------------------------------------------------------------------------- |
-| `/data`    | volume                | The [plugin store](plugin-management.md), in managed and declarative modes |
-| `/plugins` | bind mount, read-only | [Plugins](external-providers.md), readable by user 10001                   |
-| `/tmp`     | tmpfs                 | Browser profiles and shared memory. Counts towards `memory`                |
+| Path       | Mount                 | Purpose                                                             |
+| ---------- | --------------------- | ------------------------------------------------------------------- |
+| `/data`    | volume                | The [plugin store](plugin-management.md), and [presets](gardarr.md) |
+| `/plugins` | bind mount, read-only | [Plugins](external-providers.md), readable by user 10001            |
+| `/tmp`     | tmpfs                 | Browser profiles and shared memory. Counts towards `memory`         |
 
 The service runs as user and group 10001. A directory you mount at `/data` must be writable for it.
 
-In managed and declarative modes, one container owns `/data` for as long as it runs. A second one with the same volume ends with
+In managed and declarative modes, and with [Gardarr](gardarr.md), one container owns `/data` for as long as it runs. A second one with the same volume ends with
 `STORE_BUSY`, so stop the old container before you start its successor. The volume must be on a local file system of a
 Linux machine; NFS, SMB, FUSE and directories of macOS or Windows are refused with `STORE_UNSUPPORTED`
 ([details](plugin-management.md#turn-on-managed-mode)).
@@ -70,7 +70,8 @@ docker compose -f docker/compose.yaml -f docker/compose.secrets.yaml up -d --wai
 - `compose.secrets.yaml` needs Compose 2.24 or later.
 
 Without Compose, mount the files and name them with `TRICKSTARR_PASSWORD_FILE`, `TRICKSTARR_API_KEY_FILE` and
-`TRICKSTARR_REDIS_URL_FILE`. The token of a private registry [works the same way](private-registries.md#tell-trickstarr).
+`TRICKSTARR_REDIS_URL_FILE`. The tokens of a private registry and of Gardarr work the same way:
+[Tell Trickstarr](private-registries.md#tell-trickstarr), [Send to Gardarr](gardarr.md#set-it-up).
 Setting both a variable and its file is refused. See
 [ADR 007](adr/007-configuration-and-persistence.md#secrets).
 

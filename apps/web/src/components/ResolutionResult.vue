@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import type { ResolutionDto } from '@trickstarr/server/contract';
-import { Copy, Download, ExternalLink } from '@lucide/vue';
+import { Copy, Download, ExternalLink, Send } from '@lucide/vue';
 import { computed, ref, useId, useTemplateRef } from 'vue';
+import { hasGardarr } from '../app/features.js';
 import { fileName, formatBytes, formatTime, formatValue, UNKNOWN } from '../app/format.js';
 import { IDENTITY_TEXT, identityLabel } from '../discovery/release.js';
+import GardarrSend from './GardarrSend.vue';
 import StatusTag from './StatusTag.vue';
 
-const { resolution } = defineProps<{ resolution: ResolutionDto }>();
+const { resolution, releaseId } = defineProps<{
+  resolution: ResolutionDto;
+  /** With which the server can get it again. */
+  releaseId: string;
+}>();
 const id = useId();
 const field = useTemplateRef('field');
 const copied = ref<'yes' | 'by-hand'>();
@@ -18,6 +24,17 @@ const magnet = computed(() =>
     ? artifact.value.uri
     : undefined,
 );
+
+const isSending = ref(false);
+const sentTo = ref<string>();
+/** What Gardarr can take: a magnet link with a v1 hash, by which it can be asked about the torrent. */
+const sendable = computed(() => {
+  const infoHash = resolution.infoHashes.v1;
+  if (magnet.value === undefined || infoHash === null) return undefined;
+  const { category, metadata } = artifact.value;
+  const { name, attributes } = metadata;
+  return { releaseId, infoHash, name, category, quality: attributes['quality'] };
+});
 
 async function copy(text: string): Promise<void> {
   try {
@@ -53,12 +70,21 @@ function save(contentBase64: string): void {
         <a v-if="magnet" class="button" :href="magnet">
           <ExternalLink :size="15" aria-hidden="true" /> Open in your client
         </a>
+        <button
+          v-if="hasGardarr && sendable"
+          type="button"
+          class="button"
+          @click="isSending = true"
+        >
+          <Send :size="15" aria-hidden="true" /> Send to Gardarr
+        </button>
       </div>
       <p role="status" class="muted">
         <template v-if="copied === 'yes'">Copied.</template>
         <template v-else-if="copied === 'by-hand'">
           The browser does not allow copying here. The link is selected, so press Ctrl+C or ⌘C.
         </template>
+        <template v-if="sentTo"> Sent to {{ sentTo }}.</template>
       </p>
     </template>
     <div v-else class="actions">
@@ -67,6 +93,16 @@ function save(contentBase64: string): void {
       </button>
       <span class="muted">{{ formatBytes(artifact.sizeBytes) }} of torrent metadata</span>
     </div>
+
+    <p v-if="hasGardarr && !sendable" class="muted">
+      Gardarr takes only magnet links with a v1 info hash, so this one cannot be sent.
+    </p>
+    <GardarrSend
+      v-if="isSending && sendable"
+      :release="sendable"
+      @close="isSending = false"
+      @sent="sentTo = $event"
+    />
 
     <dl class="facts">
       <dt>Identity</dt>

@@ -3,6 +3,8 @@ import type {
   GardarrPresetDraftDto,
   GardarrPresetDto,
   GardarrPresetsDto,
+  GardarrSendRequestDto,
+  GardarrSendResponseDto,
   GardarrTagsDto,
 } from '@trickstarr/server/contract';
 import { request } from './client.js';
@@ -11,6 +13,8 @@ export type Options = GardarrOptionsDto;
 export type Preset = GardarrPresetDto;
 export type Presets = GardarrPresetsDto;
 export type PresetDraft = GardarrPresetDraftDto;
+export type SendRequest = GardarrSendRequestDto;
+export type SendOutcome = GardarrSendResponseDto;
 
 export const fetchOptions = (signal?: AbortSignal) =>
   request<Options>('gardarr/options', { signal });
@@ -40,3 +44,9 @@ export const importPresets = (presets: readonly unknown[], revision: string) =>
   post('/import', { revision, presets });
 export const recoverPresets = (from: 'earlier' | 'nothing', revision: string) =>
   post('/recover', { revision, from });
+
+/** Names the release and never the magnet link, which the server gets and checks again. */
+export const sendToGardarr = (body: SendRequest) =>
+  request<SendOutcome>('gardarr/torrents', { method: 'POST', body });
+export const checkTorrent = (nodeId: string, infoHash: string) =>
+  request<SendOutcome>('gardarr/torrents/check', { method: 'POST', body: { nodeId, infoHash } });

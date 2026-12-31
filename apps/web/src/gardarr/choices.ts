@@ -1,4 +1,5 @@
 import type { Options, Preset, PresetDraft } from '../api/gardarr.js';
+import type { Category } from '../api/endpoints.js';
 
 /** What the operator edits. Tags are one text, because Gardarr allows no comma in them. */
 export interface Choices {
@@ -98,4 +99,44 @@ export function missingFrom({ node, category }: Preset, options: Options): reado
       ? []
       : [`category ${category.name}`]),
   ];
+}
+
+export interface PresetGroups {
+  readonly fitting: readonly Preset[];
+  readonly general: readonly Preset[];
+  readonly others: readonly Preset[];
+}
+
+/** Those for the kind of the release come first, but all can be chosen. */
+export const groupFor = (presets: readonly Preset[], category: Category): PresetGroups => ({
+  fitting: presets.filter(({ mediaType }) => mediaType === category),
+  general: presets.filter(({ mediaType }) => mediaType === null),
+  others: presets.filter(({ mediaType }) => mediaType !== null && mediaType !== category),
+});
+
+/** The only one that fits, or none, because then somebody has to choose. */
+export function obviousOf({ fitting, general }: PresetGroups): Preset | undefined {
+  const candidates = [...fitting, ...general];
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+const QUALITIES: readonly (readonly [name: string, pattern: RegExp])[] = [
+  ['2160p', /\b(2160p|4k|uhd)\b/i],
+  ['1080p', /\b1080p\b/i],
+  ['720p', /\b720p\b/i],
+  ['480p', /\b480p\b/i],
+];
+const qualitiesIn = (text: string): readonly string[] =>
+  QUALITIES.flatMap(([name, pattern]) => (pattern.test(text) ? [name] : []));
+
+/** A hint for the operator, from words. Decides nothing. */
+export function qualityConflict(
+  preset: Preset,
+  quality: unknown,
+): { readonly preset: string; readonly release: string } | undefined {
+  const [release] = typeof quality === 'string' ? qualitiesIn(quality) : [];
+  const wanted = qualitiesIn([preset.name, preset.directory, ...preset.tags].join(' '));
+  return release === undefined || wanted.length === 0 || wanted.includes(release)
+    ? undefined
+    : { preset: wanted.join(' or '), release };
 }

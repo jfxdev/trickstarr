@@ -21,6 +21,7 @@ The works and sources in the pictures are invented.
 | **Providers**   | What each provider can do and how its source behaves                                              |
 | **Plugins**     | Install, change and remove what is in the [plugin store](plugin-management.md), and see what runs |
 | **Diagnostics** | Check provider manifests, probe health, test search and inspect errors and metrics                |
+| **Presets**     | Only with [Gardarr](gardarr.md): where to send torrents, registered beforehand                    |
 
 ## Discover
 
@@ -32,7 +33,7 @@ The works and sources in the pictures are invented.
 - **Declared** is an info hash that the source states and nobody has checked. **Verified** means that Trickstarr has
   computed it from torrent metadata. Neither says that the content is safe or what its name promises.
 - _Get the artifact_ resolves the release, and then offers the magnet link or the `.torrent` file. Trickstarr never
-  downloads content.
+  downloads content. With Gardarr in the configuration, it can [hand over the magnet link](gardarr.md#send).
 - Artwork is not loaded, because that would tell its server about you. Its address is shown as text.
 - The search is not part of the address and is not stored. It stays while you look at other pages, and a reload or
   signing out forgets it.
@@ -142,6 +143,7 @@ pnpm --filter @trickstarr/web dev    # the UI, on port 5173, with /ui/api passed
 | `apps/web/src/app`               | Session, theme, shortcuts, formats and words for states         |
 | `apps/web/src/discovery`         | The form, the search and what is known about a release          |
 | `apps/web/src/plugins`           | Words for the states of plugins, and what each operation does   |
+| `apps/web/src/gardarr`           | Choices for sending, words for errors, export and import        |
 | `apps/web/src/styles/tokens.css` | Every color, distance and font size                             |
 | `apps/web/tests/components`      | The application against fake answers. Fast                      |
 | `apps/web/tests/browser`         | The compiled application with the real server in a real browser |

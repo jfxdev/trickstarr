@@ -92,7 +92,7 @@ take half a second longer: restart it, or take it out as [described](container.m
    ```
 
 3. Start the present version in safe mode, [download a backup](plugin-management.md#back-up-and-restore) and note the versions of your plugins. Keep a
-   copy of `docker/.env` and the configuration as well: the backup has neither.
+   copy of `docker/.env` and the configuration as well: the backup has neither. With Gardarr, also export the [presets](gardarr.md#register-presets).
 4. Start the new version in safe mode. _Check next startup_ says whether your plugins fit. If it asks for a migration of the
    lockfile, do it there. The old one is kept.
 5. Leave safe mode, and run a test search.
@@ -145,5 +145,6 @@ You need two things, because **the backup from the web UI contains only plugins:
 2. In manual mode, put the plugin files in place and start. The rest is for the other two modes.
 3. Start the same version with an empty volume and `TRICKSTARR_SAFE_MODE=true`.
 4. Restore the backup under _Plugins_, check the next startup, and leave safe mode.
+5. With Gardarr, import the [presets](gardarr.md#register-presets) that you have exported.
 
 With the same API key, applications recognize their releases. Cache and sessions are not kept.

@@ -389,7 +389,8 @@ directory. Change those files outside Trickstarr if a manual plugin prevents nor
 In managed or declarative safe mode, **Download backup** makes one versioned snapshot of the committed
 lockfile and all referenced artifacts, including disabled and previous versions. Keep a backup
 before upgrading or replacing plugin state. It excludes the YAML file, provider settings,
-password, API key, tokens of registries, other environment variables, secret files, sessions and cache. Back up the
+password, API key, tokens of registries, other environment variables, secret files, sessions, cache and
+[presets for Gardarr](gardarr.md#register-presets). Back up the
 deployment configuration and secrets separately through your normal secure backup system.
 Plugins are trusted code and may include data of their own. Protect the backup as you protect the
 plugin store.
