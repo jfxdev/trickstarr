@@ -18,9 +18,9 @@ import { startRuntime } from '../support/runtime.js';
 
 const CODE = `export default {
   manifest: {},
-  async search({ steps, path = '/' }, context) {
+  async search({ steps, path = '/', result }, context) {
     try {
-      const page = await context.scraper.interact({ host: '${SITE}', path, steps });
+      const page = await context.scraper.interact({ host: '${SITE}', path, steps, ...(result && { result }) });
       return { page };
     } catch (error) {
       return { code: error.code, retry: error.retry, aborted: context.signal.aborted };
@@ -87,6 +87,32 @@ it('gets the document at the end of its steps', async () => {
   });
   expect(network.paths(SITE)).toEqual(['/', '/next']);
   expect(active()).toBe(0);
+});
+
+it('gets data at the end of a session that goes through nested JSON', async () => {
+  const json = { 'content-type': 'application/json' };
+  const next = `https://${SITE}/result?signature=${'a'.repeat(2000)}`;
+  network.routes.set(`${SITE}/config`, reply(200, JSON.stringify({ data: [{ next }] }), json));
+  network.routes.set(`${SITE}/result`, reply(200, '{"links":["one"]}', json));
+  const visit = (fromJson: unknown) =>
+    provider.search(
+      {
+        steps: [
+          { navigate: { host: SITE, path: '/config' }, destination: { host: SITE } },
+          { navigate: { fromJson }, destination: { host: SITE, pathPrefix: '/result' } },
+        ],
+        result: { type: 'json' },
+      },
+      contextOf(),
+    );
+  await expect(visit({ path: ['data', 0, 'next'] })).resolves.toEqual({
+    page: { status: 200, html: '', content: { type: 'json', value: { links: ['one'] } } },
+  });
+  network.received.length = 0;
+  await expect(visit({ path: ['data', '__proto__'] })).resolves.toMatchObject({
+    code: 'ACCESS_DENIED',
+  });
+  expect(network.received).toEqual([]);
 });
 
 it.each([

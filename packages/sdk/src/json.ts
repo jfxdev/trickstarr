@@ -28,6 +28,11 @@ export type JsonResult =
 
 const PROTOTYPE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
+/** Whether a key could reach the prototype of an object instead of its data. */
+export function isPrototypeKey(key: string): boolean {
+  return PROTOTYPE_KEYS.has(key);
+}
+
 class JsonIssue extends Error {}
 
 function isPlainObject(value: object): boolean {
@@ -93,7 +98,7 @@ export function readBoundedJson(
     let first = true;
     for (const key of Object.keys(value)) {
       if (++keys > limits.maxKeys) throw new JsonIssue('too many keys');
-      if (PROTOTYPE_KEYS.has(key)) throw new JsonIssue(`key "${key}" is not allowed`);
+      if (isPrototypeKey(key)) throw new JsonIssue(`key "${key}" is not allowed`);
       const issue = rules.keyIssue?.(key, depth);
       if (issue !== undefined) throw new JsonIssue(issue);
       // The key, its colon, and a comma between two entries.

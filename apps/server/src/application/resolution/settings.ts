@@ -1,4 +1,6 @@
 export interface ResolutionSettings {
+  /** Explicit resolve deadline, including admission. Undefined selects a transport default. */
+  readonly providerTimeoutMs?: number;
   /** How long the ID of a release can be resolved. */
   readonly referenceTtlSeconds: number;
 }
@@ -9,6 +11,9 @@ export const DEFAULT_RESOLUTION: ResolutionSettings = Object.freeze({
 });
 
 /** The most an operator may configure. */
-export const RESOLUTION_CEILINGS: ResolutionSettings = Object.freeze({
+export const RESOLUTION_CEILINGS = Object.freeze({
+  providerTimeoutMs: 60_000,
   referenceTtlSeconds: 604_800,
 });
+
+export const DEFAULT_BROWSER_RESOLUTION_TIMEOUT_MS = 50_000;

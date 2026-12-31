@@ -36,7 +36,10 @@ const everywhere = (behavior: Behavior, id = 'sample'): FakeProvider => ({
   health: behavior,
 });
 
-function start(limits: Partial<typeof DEFAULT_SEARCH>, ...providers: readonly FakeProvider[]) {
+function start(
+  limits: Partial<typeof DEFAULT_SEARCH> & { resolveTimeoutMs?: number },
+  ...providers: readonly FakeProvider[]
+) {
   const executor = createFakeExecutor(...providers);
   const counters = createCounters();
   const calls = createProviderCalls({
@@ -44,6 +47,7 @@ function start(limits: Partial<typeof DEFAULT_SEARCH>, ...providers: readonly Fa
     clock: { now: () => Date.now() },
     instrumentation: counters,
     limits: { ...DEFAULT_SEARCH, ...limits },
+    resolveTimeoutMs: limits.resolveTimeoutMs,
   });
   const run = (
     operation: Operation,
@@ -133,6 +137,50 @@ describe('concurrency', () => {
 });
 
 describe('deadlines and cancellation', () => {
+  const session = {
+    ...everywhere(untilEnded, 'other'),
+    manifest: {
+      id: 'other',
+      capabilities: {
+        transports: ['browser-session'],
+        pagination: { mode: 'none' },
+        searchFields: [],
+      },
+    },
+  } satisfies FakeProvider;
+
+  it('gives browser-session resolution extra time while HTTP, search and health keep their defaults', async () => {
+    const { run } = start({}, everywhere(untilEnded), session);
+    const ordinary = [run('resolve'), run('search', OTHER), run('health')];
+    const longer = run('resolve', OTHER);
+    const finished = vi.fn();
+    void longer.then(finished);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(codes(await Promise.all(ordinary))).toEqual(['TIMEOUT', 'TIMEOUT', 'TIMEOUT']);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(codes([await longer])).toEqual(['TIMEOUT']);
+  });
+
+  it('uses the independent timeout for queued resolution and still honours earlier cancellation', async () => {
+    const { run, reached } = start(
+      { concurrency: 1, providerTimeoutMs: 100, resolveTimeoutMs: 150 },
+      everywhere(() => after(80, () => ({ items: [] }))),
+      session,
+    );
+    const search = run('search');
+    const resolve = run('resolve', OTHER);
+    const caller = new AbortController();
+    const cancelled = run('resolve', OTHER, caller.signal);
+    await vi.advanceTimersByTimeAsync(80);
+    caller.abort();
+    expect(codes([await search, await cancelled])).toEqual(['ok', 'CANCELLED']);
+    expect(reached()).toEqual(['sample search', 'other resolve']);
+    await vi.advanceTimersByTimeAsync(70);
+    expect(codes([await resolve])).toEqual(['TIMEOUT']);
+    expect(Date.now()).toBe(NOW + 150);
+  });
+
   it.each(OPERATIONS)('counts the wait for a slot in the time for a %s', async (name) => {
     const { run, reached } = start(
       { concurrency: 1, providerTimeoutMs: 100 },

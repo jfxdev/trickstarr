@@ -10,6 +10,7 @@ import { failure } from './execution/failure.js';
 import type { ExecutionErrorCode, ExecutionOutcome } from './execution/provider-executor.js';
 import type { ApplicationEvent, Counters, ProviderOperation } from './instrumentation.js';
 import type { Governor } from './network/governor.js';
+import type { SessionEvent } from './network/session-timeline.js';
 import type { ProviderCalls } from './provider-calls.js';
 
 export const DIAGNOSTIC_PAGE_SIZE = 5;
@@ -47,7 +48,11 @@ interface DiagnosticsOptions {
   readonly calls: Pick<ProviderCalls, 'providers' | 'health' | 'search' | 'hasPending'>;
   readonly counters: Pick<Counters, 'snapshot'>;
   readonly history: Pick<ReturnType<typeof createDiagnosticHistory>, 'errors'>;
-  readonly network: Pick<Governor, 'status' | 'resetCircuit'> | undefined;
+  readonly network:
+    | (Pick<Governor, 'status' | 'resetCircuit'> & {
+        timeline(providerId: string): readonly SessionEvent[] | undefined;
+      })
+    | undefined;
 }
 
 export type DiagnosticAction =
@@ -103,6 +108,7 @@ export function createProviderDiagnostics({
           return { operation, count, succeeded: counts[`${key}/ok`] ?? 0, totalMs, maxMs };
         }),
         errors: [...history.errors(id)],
+        session: [...(network?.timeline(id) ?? [])],
       };
     },
     async run(id: string, command: DiagnosticAction, signal: AbortSignal) {

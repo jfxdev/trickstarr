@@ -126,6 +126,7 @@ describe('diagnostics', () => {
     circuit: { state: 'closed', retryAfterMs: null, active: 0, queued: 0 },
     metrics: [],
     errors: [],
+    session: [],
   };
 
   it('explains when there are no providers, and retries a list failure', async () => {
@@ -159,6 +160,29 @@ describe('diagnostics', () => {
     expect(page.text()).toContain('Invalid or incompatible');
     expect(page.button('Probe health').disabled).toBe(true);
     expect(page.button('Reset circuit').disabled).toBe(true);
+  });
+
+  it('shows the last browser session as text, and only if there was one', async () => {
+    server.routes['GET v1/providers'] = { providers: [provider('one'), provider('two')] };
+    server.routes['GET diagnostics/one'] = detail;
+    const event = { step: 0, phase: 'load', host: 'a.example', status: 200, durationMs: 120 };
+    server.routes['GET diagnostics/two'] = {
+      ...detail,
+      session: [
+        { ...event, url: 'https://a.example/x?token=secret' },
+        { ...event, step: 1, phase: 'click', host: '<b id="x">', status: null, durationMs: 5000 },
+      ],
+    };
+    const page = await openApp('/diagnostics');
+    await page.fill('Provider', 'one');
+    expect(page.text()).toContain('No errors.');
+    expect(page.text()).not.toContain('Last browser session');
+    await page.fill('Provider', 'two');
+    expect(page.text()).toContain('Last browser session');
+    expect(page.text()).toContain('Step 0 · load · a.example · 200 · 120 ms');
+    expect(page.text()).toContain('Step 1 · click · <b id="x"> · failed · 5000 ms');
+    expect(page.all('#x')).toHaveLength(0);
+    expect(page.text()).not.toContain('secret');
   });
 
   it('clears the previous provider details while the new selection loads and if it fails', async () => {

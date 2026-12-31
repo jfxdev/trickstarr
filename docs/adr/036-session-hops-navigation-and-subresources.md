@@ -4,7 +4,7 @@ Status: accepted (issue #74, requested by the maintainer, without a separate fea
 as an exception to the feature freeze of the MVP); SDK 0.4.0. Extends
 [ADR 034](034-interactive-browser-sessions.md), [ADR 003](003-scraper-lifecycle.md),
 [ADR 006](006-network-security.md), [ADR 008](008-compatibility.md) and
-[ADR 035](035-plugin-processes.md).
+[ADR 035](035-plugin-processes.md). Budgets and pacing of subresources are amended by [ADR 039](039-session-budgets.md).
 
 ## Context
 

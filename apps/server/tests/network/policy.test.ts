@@ -6,6 +6,7 @@ import {
   createGovernor,
   type Attempt,
   type GovernedCall,
+  type RequestLane,
 } from '../../src/application/network/governor.js';
 import { DEFAULT_LIMITS, type NetworkLimits } from '../../src/application/network/limits.js';
 import {
@@ -18,6 +19,10 @@ import {
   createSourceState,
   FAILURE_THRESHOLD,
 } from '../../src/application/network/source-state.js';
+import {
+  createSessionTimelines,
+  SESSION_EVENT_LIMIT,
+} from '../../src/application/network/session-timeline.js';
 import { createRateLimiter } from '../../src/application/network/token-bucket.js';
 
 const clock = { now: () => Date.now() };
@@ -487,6 +492,22 @@ describe('governor', () => {
     expect(governor.status('a').health).toBe('degraded');
   });
 
+  it.each([
+    [5000, 3000, 3000],
+    [3000, 5000, 3000],
+  ])(
+    'uses the earlier of the selected scraper timeout %d and provider time left %d',
+    async (timeoutMs, remaining, expected) => {
+      const governor = build({ deadlineMs: 2000 });
+      const start = Date.now();
+      const result = governor.run(
+        call({ kind: 'browser', timeoutMs, deadline: start + remaining }),
+        ({ deadline }) => Promise.resolve(deadline),
+      );
+      await expect(result).resolves.toBe(start + expected);
+    },
+  );
+
   it('retries transient failures with backoff', async () => {
     const governor = build();
     const task = vi.fn().mockRejectedValueOnce(transient()).mockResolvedValue('ok');
@@ -643,6 +664,93 @@ describe('governor', () => {
       await Promise.all([page, other]);
       expect(order.slice(0, 3)).toEqual(['page', 'page', 'other']);
       expect(order).toHaveLength(11);
+    });
+
+    it('lets documents go ahead of what a page loads', async () => {
+      const governor = build();
+      const sent: string[] = [];
+      const page = governor.run(call({ kind: 'browser', policy: quick }), (attempt) => {
+        const ask = async (name: string, lane: RequestLane) => {
+          await attempt.pace('a.example', undefined, lane);
+          sent.push(name);
+        };
+        return Promise.all([
+          ...[1, 2, 3].map((n) => ask(`resource ${String(n)}`, 'resource')),
+          ask('document 1', 'document'),
+          ask('document 2', 'document'),
+        ]);
+      });
+      await vi.advanceTimersByTimeAsync(4000);
+      await page;
+      // The first was already on its way. The others keep their order.
+      expect(sent).toEqual(['resource 1', 'document 1', 'document 2', 'resource 2', 'resource 3']);
+    });
+
+    it('paces scripts and ads apart from the source, at no more than its rate', async () => {
+      const governor = build();
+      const start = Date.now();
+      const sent: Record<string, number[]> = { source: [], other: [] };
+      const page = governor.run(call({ kind: 'browser', policy: quick }), (attempt) => {
+        const ask = async (host: string, lane: RequestLane, kind: 'source' | 'other') => {
+          await attempt.pace(host, undefined, lane);
+          sent[kind]?.push(Date.now() - start);
+        };
+        return Promise.all([
+          ...['x', 'y', 'z'].map((name) => ask(`${name}.ads.example`, 'ad', 'other')),
+          ask('js.example', 'script', 'other'),
+          ask('a.example', 'document', 'source'),
+          ask('a.example', 'resource', 'source'),
+        ]);
+      });
+      await vi.advanceTimersByTimeAsync(4000);
+      await page;
+      expect(sent).toEqual({ source: [0, 1000], other: [0, 1000, 2000, 3000] });
+    });
+
+    it('keeps scripts and ads within the global rate', async () => {
+      const governor = build({ globalRequestsPerSecond: 1, globalBurst: 1 });
+      const start = Date.now();
+      const sent: number[] = [];
+      const page = governor.run(call({ kind: 'browser', policy: quick }), (attempt) =>
+        Promise.all(
+          (['ad', 'document', 'script'] as const).map(async (lane) => {
+            await attempt.pace(`${lane}.example`, undefined, lane);
+            sent.push(Date.now() - start);
+          }),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(3000);
+      await page;
+      expect(sent).toEqual([0, 1000, 2000]);
+    });
+
+    it('ends every wait at once when the call is cancelled, and frees its place', async () => {
+      const governor = build();
+      const gate = new AbortController();
+      const outcomes: string[] = [];
+      const page = governor.run(
+        call({ kind: 'browser', policy: quick, signal: gate.signal }),
+        (attempt) =>
+          Promise.all(
+            (['document', 'ad', 'resource', 'script', 'document', 'ad'] as const).map((lane) =>
+              attempt.pace(`${lane}.example`, undefined, lane).then(
+                () => outcomes.push('sent'),
+                (error: unknown) => {
+                  outcomes.push((error as ProviderError).code);
+                  throw error;
+                },
+              ),
+            ),
+          ),
+      );
+      const cancelled = expect(page).rejects.toMatchObject({ code: 'CANCELLED' });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(outcomes).toEqual(['sent', 'sent']);
+      gate.abort();
+      await cancelled;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outcomes).toEqual(['sent', 'sent', ...Array<string>(4).fill('CANCELLED')]);
+      expect(governor.status('a')).toMatchObject({ health: 'healthy', active: 0, queued: 0 });
     });
 
     it('drops only the request that was given up', async () => {
@@ -838,5 +946,38 @@ describe('governor', () => {
     await vi.advanceTimersByTimeAsync(100);
     await aborted;
     await closing;
+  });
+});
+
+describe('session timelines', () => {
+  const event = {
+    step: 1,
+    phase: 'click',
+    host: 'a.example',
+    status: 200,
+    durationMs: 1.4,
+  } as const;
+
+  it('keep the latest entries of the last session, with nothing else in them', () => {
+    const timelines = createSessionTimelines();
+    expect(timelines.of('a')).toBeUndefined();
+    timelines.record('a', [event]);
+    timelines.record(
+      'a',
+      Array.from({ length: SESSION_EVENT_LIMIT + 3 }, (_, step) => ({
+        ...{ ...event, step, durationMs: -5 },
+        ...{ url: 'https://a.example/?token=secret' },
+      })),
+    );
+    const kept = timelines.of('a');
+    expect(kept).toHaveLength(SESSION_EVENT_LIMIT);
+    expect(kept?.[0]).toEqual({ ...event, step: 3, durationMs: 0 });
+  });
+
+  it('are kept for a limited number of providers', () => {
+    const timelines = createSessionTimelines();
+    for (let i = 0; i < 101; i += 1) timelines.record(`p${String(i)}`, [event]);
+    expect(timelines.of('p0')).toBeUndefined();
+    expect(timelines.of('p1')).toEqual([{ ...event, durationMs: 1 }]);
   });
 });

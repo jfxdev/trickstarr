@@ -6,6 +6,7 @@ import {
   OPERATIONS,
   RECENT_FAILURE_LIMIT,
 } from '../../application/provider-diagnostics.js';
+import { SESSION_EVENT_LIMIT, SESSION_PHASES } from '../../application/network/session-timeline.js';
 import { named } from '../schema.js';
 
 const count = z.int().min(0);
@@ -49,6 +50,20 @@ export const diagnosticStatus = named(
       )
       .max(RECENT_FAILURE_LIMIT)
       .describe('Newest first. Timestamps are Unix milliseconds.'),
+    session: z
+      .array(
+        z.object({
+          step: count,
+          phase: z.enum(SESSION_PHASES),
+          host: z.string().max(253),
+          status: z.int().min(100).max(599).nullable(),
+          durationMs: count,
+        }),
+      )
+      .max(SESSION_EVENT_LIMIT)
+      .describe(
+        'Documents of the last browser session, oldest first, or empty. Durations count from the one before. A `null` status is where it failed.',
+      ),
   }),
 );
 export type DiagnosticStatusDto = z.output<typeof diagnosticStatus>;

@@ -1,4 +1,4 @@
-import type { AdHost, BrowserScript, Clock } from '@trickstarr/sdk';
+import { ProviderError, type AdHost, type BrowserScript, type Clock } from '@trickstarr/sdk';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
@@ -6,12 +6,14 @@ import type { AddressInfo, Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { SourceFailure } from '../../application/network/failure.js';
+import type { RequestLane } from '../../application/network/governor.js';
 import { Secret } from '../secrets.js';
 import { abortable, HTTPS_PORT, type Dialer } from './dialer.js';
 import { exchange } from './exchange.js';
 import { readSingleRedirect } from './http-client.js';
 import { SCANNED_CHARACTERS, type Answer } from './outcome.js';
-import { isAllowedUrl, isReadMethod } from './target.js';
+import { sessionBudget } from './session-budget.js';
+import { coversAdHost, isAllowedUrl, isReadMethod } from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
 
@@ -37,14 +39,14 @@ export interface EgressProxyOptions {
   readonly allowedHosts: readonly string[];
   /** Exact script assets a session page may load from a separate host, as subresources only. */
   readonly scripts?: readonly BrowserScript[];
-  /** Ad-host suffixes a session page may load as subresources only, never as navigation. */
+  /** Ad hosts a session page may load as subresources only, never as navigation. */
   readonly adHosts?: readonly AdHost[];
   /** Requests that may be made, and bytes that may be received, by all hosts together. */
   readonly maxRequests: number;
   readonly maxBytes: number;
   readonly signal: AbortSignal;
   /** Waits until a request may leave, or rejects if it may not. */
-  readonly admit: (host: string, signal: AbortSignal) => Promise<void>;
+  readonly admit: (host: string, signal: AbortSignal, lane: RequestLane) => Promise<void>;
   /** Told when the page has used up what it may, so nothing it still wants will be sent. */
   readonly onExhausted: (reason: Error) => void;
   /** Interactive sessions pass only host-scoped cookies and exact-origin referers. */
@@ -64,6 +66,8 @@ export interface EgressProxy {
   access(): { readonly server: string; readonly username: string; readonly password: string };
   /** How many requests and tunnels our policy refused. */
   readonly denied: number;
+  /** Whether a session may load anything more than documents. */
+  readonly hasRoom: boolean;
   /** Permits one exact browser GET after its initiating frame and resource type were checked. */
   approveScript(url: URL): boolean;
   /** Permits one browser subresource GET to a declared ad host after the renderer vetted it. */
@@ -184,11 +188,10 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   const judgements = new Set<Promise<void>>();
   const scriptHosts = [...new Set((options.scripts ?? []).map(({ host }) => host))];
   const approvedScripts = new Map<string, number>();
-  const adSuffixes = [...new Set((options.adHosts ?? []).map(({ suffix }) => suffix))];
   const approvedAds = new Map<string, number>();
   const usedRedirects = new Set<string>();
   const matchesAd = (host: string): boolean =>
-    adSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+    (options.adHosts ?? []).some((ad) => coversAdHost(ad, host));
   const addToken = (map: Map<string, number>, key: string): void => {
     map.set(key, (map.get(key) ?? 0) + 1);
   };
@@ -199,7 +202,25 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     else map.set(key, count - 1);
     return true;
   };
-  type Lane = 'host' | 'script' | 'ad';
+  const budget = sessionBudget(maxRequests, maxBytes);
+  /** What the scripts and ads of a session have used. */
+  const spent = {
+    script: { requests: 0, bytes: 0, inFlight: 0 },
+    ad: { requests: 0, bytes: 0, inFlight: 0 },
+  };
+  type ForeignLane = keyof typeof spent;
+  const loadsOfScript = new Map<string, number>();
+  let resources = 0;
+  const hasRoom = () => session === undefined || resources < budget.resources;
+
+  /** Whether a lane may load one more. It counts from here on, whether the browser asks for it or not. */
+  function allot(lane: ForeignLane): boolean {
+    const used = spent[lane];
+    const { requests: most, bytes } = budget[lane];
+    if (!hasRoom() || used.requests >= most || used.bytes >= bytes) return false;
+    used.requests += 1;
+    return true;
+  }
   let requests = 0;
   let received = 0;
   let denied = 0;
@@ -223,6 +244,26 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     if (received <= maxBytes) return;
     onExhausted(new SourceFailure('UNAVAILABLE', 'The page is too large', { impact: 'failure' }));
     stop.abort();
+  }
+
+  /** Counts what an answer brings. One that goes over its share is cut off, and the session goes on. */
+  function meter(upstream: IncomingMessage, lane: ForeignLane): void {
+    const used = spent[lane];
+    const most = lane === 'script' ? budget.script.each.bytes : budget.ad.bytes;
+    let size = 0;
+    const count = (bytes: number) => {
+      size += bytes;
+      used.bytes += bytes;
+      receive(bytes);
+      if (size > most || used.bytes > budget[lane].bytes) {
+        denied += 1;
+        upstream.destroy(new Error('The resource is too large'));
+      }
+    };
+    upstream.on('data', (chunk: Buffer) => {
+      count(chunk.byteLength);
+    });
+    count(Buffer.byteLength(upstream.rawHeaders.join('')));
   }
 
   async function requestHeaders(
@@ -263,7 +304,12 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   }
 
   /** Opens a verified connection to the source, within a time of its own, and asks it. */
-  async function ask(host: string, request: IncomingMessage, signal: AbortSignal, lane: Lane) {
+  async function ask(
+    host: string,
+    request: IncomingMessage,
+    signal: AbortSignal,
+    lane: RequestLane,
+  ) {
     const late = new AbortController();
     const timer = setTimeout(() => {
       late.abort(new Error('The source took too long to connect'));
@@ -317,7 +363,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     host: string,
     request: IncomingMessage,
     response: ServerResponse,
-    lane: Lane,
+    lane: RequestLane,
   ): Promise<void> {
     const gone = new AbortController();
     response.once('close', () => {
@@ -325,16 +371,19 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     });
     const signal = AbortSignal.any([stop.signal, gone.signal]);
     try {
-      await admit(host, signal);
+      await admit(host, signal, lane);
     } catch (error) {
-      // Unless the browser gave up on it, no later request will be admitted either.
-      if (!signal.aborted) onExhausted(error as Error);
+      // Unless the browser gave up on it, no later request will be admitted either. That there is no time
+      // for one more script or ad says nothing about the documents, which have a rate of their own.
+      const optional = lane === 'script' || lane === 'ad';
+      const late = error instanceof ProviderError && error.code === 'TIMEOUT';
+      if (!signal.aborted && !(optional && late)) onExhausted(error as Error);
       throw error;
     }
     const { socket, upstream } = await ask(host, request, signal, lane);
     try {
       if (lane === 'script') {
-        receive(Buffer.byteLength(upstream.rawHeaders.join('')));
+        meter(upstream, lane);
         signal.throwIfAborted();
         const contentType = upstream.headers['content-type']
           ?.split(';', 1)[0]
@@ -353,9 +402,6 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
           response.end();
           return;
         }
-        upstream.on('data', (chunk: Buffer) => {
-          receive(chunk.byteLength);
-        });
         response.sendDate = false;
         response.writeHead(upstream.statusCode ?? 0, upstream.statusMessage, [
           ...copyHeaders(upstream, SCRIPT_DROPPED_HEADERS),
@@ -365,10 +411,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
         return;
       }
       if (lane === 'ad') {
-        receive(Buffer.byteLength(upstream.rawHeaders.join('')));
-        upstream.on('data', (chunk: Buffer) => {
-          receive(chunk.byteLength);
-        });
+        meter(upstream, lane);
         response.sendDate = false;
         response.writeHead(upstream.statusCode ?? 0, upstream.statusMessage, [
           ...copyHeaders(upstream, SCRIPT_DROPPED_HEADERS),
@@ -443,10 +486,6 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   function handle(request: IncomingMessage, response: ServerResponse): void {
     const client = request.socket;
     const host = request.headers.host ?? '';
-    if (reserve() !== undefined) {
-      client.destroy();
-      return;
-    }
     const deniedDocument = (reason: PolicyViolation) => {
       if (isDocument(request)) session?.onDocumentDenied(reason);
     };
@@ -469,7 +508,21 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       fetchDest !== 'frame' &&
       matchesAd(host) &&
       takeToken(approvedAds, host + target);
-    const lane: Lane = approvedScript ? 'script' : approvedAd ? 'ad' : 'host';
+    const foreign = approvedScript ? 'script' : approvedAd ? 'ad' : undefined;
+    const lane: RequestLane = foreign ?? (isDocument(request) ? 'document' : 'resource');
+    if (session !== undefined && lane !== 'document') {
+      // Before it counts, or a page could spend on these what its documents need.
+      const full = foreign !== undefined && spent[foreign].inFlight >= budget[foreign].inFlight;
+      if (full || !hasRoom()) {
+        deny(client);
+        return;
+      }
+      resources += 1;
+    }
+    if (reserve() !== undefined) {
+      client.destroy();
+      return;
+    }
     if (
       (!onAllowed && !approvedScript && !approvedAd) ||
       !isReadMethod(request.method ?? '') ||
@@ -480,6 +533,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       deny(client);
       return;
     }
+    if (foreign !== undefined) spent[foreign].inFlight += 1;
     const work = forward(host, request, response, lane)
       .catch((error: unknown) => {
         if (error instanceof PolicyViolation) {
@@ -488,7 +542,10 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
         }
         client.destroy();
       })
-      .finally(() => running.delete(work));
+      .finally(() => {
+        if (foreign !== undefined) spent[foreign].inFlight -= 1;
+        running.delete(work);
+      });
     running.add(work);
   }
 
@@ -592,6 +649,9 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     get denied() {
       return denied;
     },
+    get hasRoom() {
+      return hasRoom();
+    },
     approveScript: (url) => {
       if (
         !isAllowedUrl(url, scriptHosts) ||
@@ -603,11 +663,15 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       ) {
         return false;
       }
-      addToken(approvedScripts, url.hostname + url.pathname);
+      const asset = url.hostname + url.pathname;
+      const loads = loadsOfScript.get(asset) ?? 0;
+      if (loads >= budget.script.each.requests || !allot('script')) return false;
+      loadsOfScript.set(asset, loads + 1);
+      addToken(approvedScripts, asset);
       return true;
     },
     approveAd: (url) => {
-      if (!matchesAd(url.hostname) || url.hash !== '') return false;
+      if (!matchesAd(url.hostname) || url.hash !== '' || !allot('ad')) return false;
       addToken(approvedAds, url.hostname + url.pathname + url.search);
       return true;
     },
@@ -619,7 +683,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       usedRedirects.add(url.href);
       const exhausted = reserve();
       if (exhausted !== undefined) throw exhausted;
-      await admit(host, stop.signal);
+      await admit(host, stop.signal, 'document');
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(handshakeMs)]);
       return readSingleRedirect(url, host, {
         dialer,

@@ -254,7 +254,7 @@ const fileSchema = z.strictObject({
     MAY_BE_ZERO,
     new Set(['requestsPerSecond', 'globalRequestsPerSecond']),
   ),
-  search: limitsSchema(SEARCH_CEILINGS, new Set(['queueSize'])),
+  search: limitsSchema<keyof SearchSettings>(SEARCH_CEILINGS, new Set(['queueSize'])),
   ranking: z.strictObject({ weights: weightsSchema }).default({ weights: {} }),
   torznab: z
     .strictObject({
@@ -310,7 +310,7 @@ export interface Settings {
   readonly server: ServerSettings;
   readonly api: ApiSettings;
   readonly logging: { readonly level: LogLevel };
-  readonly scraper: NetworkLimits;
+  readonly scraper: NetworkLimits & { readonly resolutionSessionDeadlineMs: number };
   readonly search: SearchSettings;
   readonly ranking: RankingSettings;
   readonly torznab: { readonly feed: FeedSettings };
@@ -450,11 +450,17 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
       level:
         fromEnvironment(env, 'TRICKSTARR_LOG_LEVEL', levelSchema) ?? file.logging.level ?? 'info',
     },
-    scraper: withDefaults(DEFAULT_LIMITS, file.scraper),
+    scraper: {
+      ...withDefaults(DEFAULT_LIMITS, file.scraper),
+      resolutionSessionDeadlineMs: file.scraper.deadlineMs ?? LIMIT_CEILINGS.deadlineMs,
+    },
     search: withDefaults(DEFAULT_SEARCH, file.search),
     ranking: { weights: withDefaults(DEFAULT_RANKING.weights, file.ranking.weights) },
     torznab: { feed: withDefaults(NO_FEED, file.torznab.feed) },
-    resolution: withDefaults(DEFAULT_RESOLUTION, file.resolution),
+    resolution: withDefaults(DEFAULT_RESOLUTION, {
+      ...file.resolution,
+      providerTimeoutMs: file.resolution.providerTimeoutMs ?? file.search.providerTimeoutMs,
+    }),
     cache: withDefaults(DEFAULT_CACHE, file.cache),
     plugins,
     pluginStore: {

@@ -42,7 +42,7 @@ const local = { type: 'local' } as const;
 const version = {
   ...extra,
   generation: 7,
-  sdk: '^0.4.0',
+  sdk: '^0.5.0',
   compatible: true,
   manifestSha256: 'm',
   artifactSha256: 'a',
@@ -95,7 +95,7 @@ const report = (
         ...extra,
         id: 'one',
         version: '1.0.0',
-        sdk: '^0.4.0',
+        sdk: '^0.5.0',
         categories: ['movie'],
         capabilities: { ...extra, transports: ['http'], httpMethods: ['GET'] },
         allowedHosts: ['a.example'],
@@ -150,7 +150,7 @@ describe('what leaves the server', () => {
             },
           ].map((entry, index) => ({
             version: `${String(index + 1)}.0.0`,
-            sdk: '^0.4.0',
+            sdk: '^0.5.0',
             compatible: true,
             manifestSha256: 'm',
             artifactSha256: 'a',
@@ -182,7 +182,7 @@ describe('what leaves the server', () => {
       plugin: {
         id: 'one',
         version: '1.0.0',
-        sdk: '^0.4.0',
+        sdk: '^0.5.0',
         categories: ['movie'],
         transports: ['http'],
         httpMethods: ['GET'],
@@ -360,7 +360,10 @@ describe('session declarations in preview mapping', () => {
             { source: 'a.example', via: 'a.example', destination: 'b.example', pathPrefix: '/go' },
           ],
           browserScripts: [{ pageHost: 'a.example', host: 'js.example', path: '/a.js' }],
-          adHosts: [{ pageHost: 'a.example', suffix: 'ads.example' }],
+          adHosts: [
+            { pageHost: 'a.example', suffix: 'ads.example' },
+            { pageHost: 'a.example', host: 'ad.example' },
+          ],
         },
       },
       installation: 'new',
@@ -373,6 +376,9 @@ describe('session declarations in preview mapping', () => {
     expect(mapped.browserScripts).toEqual([
       { pageHost: 'a.example', host: 'js.example', path: '/a.js' },
     ]);
-    expect(mapped.adHosts).toEqual([{ pageHost: 'a.example', suffix: 'ads.example' }]);
+    expect(mapped.adHosts).toEqual([
+      { pageHost: 'a.example', suffix: 'ads.example' },
+      { pageHost: 'a.example', host: 'ad.example' },
+    ]);
   });
 });

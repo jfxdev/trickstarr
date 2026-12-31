@@ -20,7 +20,7 @@ if (outcome.ok) {
 ```
 
 - `resolve` never rejects. It accepts the `id` of a release or of an alternative, and nothing else.
-- Abort `signal` to give up. A call takes at most `search.providerTimeoutMs`, waiting included.
+- Abort `signal` to give up. The [resolve deadline](#settings) includes waiting for a provider slot.
 - `error.message` is safe to show.
 - **Do not log or store an artifact.** Its trackers may carry the credentials of a user of the source.
 - **Trackers, web seeds and peers in an artifact are untrusted.** Do not open them.
@@ -47,8 +47,19 @@ The server log names the rule behind an `INVALID_ARTIFACT`, never the value.
 
 ```yaml
 resolution:
+  providerTimeoutMs: 50000 # optional override, accepts 1 to 60000 ms
   referenceTtlSeconds: 86400 # 604800, how long the ID of a release can be resolved
 ```
+
+REST, the UI and Torznab downloads use the same resolution deadline, including calls into a plugin process.
+If the override is absent, an explicit `search.providerTimeoutMs` in an existing file still applies to resolve.
+Without either setting, resolution gets 50 seconds for providers declaring `browser-session` and 25 seconds
+for other providers. Search has a separate whole-search deadline.
+
+The scraper uses the shorter of the time still available to the provider and its own request or session deadline,
+which includes its network queue. Its default is 30 seconds, with up to 60 seconds for `interact` during resolve.
+An explicit `scraper.deadlineMs` caps every transport. The caller can cancel sooner, including by disconnecting.
+Client and reverse-proxy timeouts apply independently. See [ADR 037](adr/037-resolution-deadlines.md).
 
 IDs survive a restart. Rotating `TRICKSTARR_API_KEY` ends all of them, and so does updating a plugin for its own.
 

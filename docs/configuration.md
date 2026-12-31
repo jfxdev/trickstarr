@@ -59,6 +59,7 @@ refuse `plugins.allow`, `plugins.directory`, `TRICKSTARR_PLUGIN_DIR` and `provid
 If nothing is left below `plugins:`, remove that line too: an empty one stops the start.
 Both modes can also install from [private registries](private-registries.md), which `plugins.registries` lists.
 [Searching](search.md) describes `search:` and the cache.
+[Resolving releases](resolution.md#settings) describes `resolution:` and its provider deadline.
 
 ## Scraper
 
@@ -71,5 +72,7 @@ scraper: { requestsPerSecond: 0.5, browserContexts: 1 }
 ```
 
 - Each request of a rendered page is rate limited like any other, so pages with many of them are slow.
+- In a browser session, scripts and ads of other hosts get [fixed shares](adr/039-session-budgets.md) of `renderMaxRequests`
+  and `renderMaxBytes`, and never hold up its documents.
 - A source that limits, refuses or challenges is left alone for a cooldown period. That affects neither `/healthz` nor
   `/readyz`.

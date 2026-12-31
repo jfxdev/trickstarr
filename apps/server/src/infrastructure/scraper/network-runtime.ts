@@ -18,7 +18,11 @@ import {
 } from '../../application/network/governor.js';
 import type { RecordOperation } from '../../application/instrumentation.js';
 import type { NetworkLimits } from '../../application/network/limits.js';
-import type { ScraperFactory } from '../../application/ports.js';
+import {
+  createSessionTimelines,
+  type SessionEvent,
+} from '../../application/network/session-timeline.js';
+import type { ScraperCall, ScraperFactory } from '../../application/ports.js';
 import { createAdBlocker } from './ad-blocker.js';
 import { createBrowserPool } from './browser-pool.js';
 import { createDialer, systemNetworkIo, type NetworkIo } from './dialer.js';
@@ -37,7 +41,7 @@ export interface NetworkOverrides {
 }
 
 export interface NetworkRuntimeOptions extends NetworkOverrides {
-  readonly limits: NetworkLimits;
+  readonly limits: NetworkLimits & { readonly resolutionSessionDeadlineMs?: number };
   readonly clock: Clock;
   readonly logger: Logger;
   readonly env: NodeJS.ProcessEnv;
@@ -47,6 +51,8 @@ export interface NetworkRuntimeOptions extends NetworkOverrides {
 export interface NetworkRuntime {
   readonly scrapers: ScraperFactory;
   status(providerId: string): SourceStatus;
+  /** The last browser session of a provider, if there was one. */
+  timeline(providerId: string): readonly SessionEvent[] | undefined;
   readonly load: Governor['load'];
   readonly resetCircuit: Governor['resetCircuit'];
   close(graceMs: number): Promise<void>;
@@ -120,6 +126,8 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
     },
   });
 
+  const timelines = createSessionTimelines();
+
   /** Records what our own policy refused, which usually means a provider needs attention. */
   async function reporting<T>(providerId: string, work: () => Promise<T>): Promise<T> {
     try {
@@ -132,10 +140,7 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
     }
   }
 
-  function create(
-    manifest: ProviderManifest,
-    call: { readonly signal: AbortSignal; readonly deadline: number },
-  ): ScopedScraper {
+  function create(manifest: ProviderManifest, call: ScraperCall): ScopedScraper {
     const { id: providerId, allowedHosts, ratePolicy: policy } = manifest;
     const base = { providerId, policy, signal: call.signal, deadline: call.deadline };
     const active = () => {
@@ -203,7 +208,9 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
           ) {
             throw new PolicyViolation('A session step is not limited to declared hosts');
           }
-          return governor.run(browserCall, (attempt) =>
+          const timeoutMs =
+            call.operation === 'resolve' ? limits.resolutionSessionDeadlineMs : undefined;
+          return governor.run({ ...browserCall, timeoutMs }, (attempt) =>
             render.interact(request, {
               ...attempt,
               allowedHosts,
@@ -214,6 +221,9 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
               onBlocked,
               onDocument: (step, host, status) => {
                 logger.debug('browser session document', { providerId, step, host, status });
+              },
+              onSession: (events) => {
+                timelines.record(providerId, events);
               },
               onScript: (host, path, status) => {
                 logger.debug('browser approved script', { providerId, host, path, status });
@@ -230,6 +240,7 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
   return Object.freeze({
     scrapers: Object.freeze({ create }),
     status: (providerId: string) => governor.status(providerId),
+    timeline: (providerId: string) => timelines.of(providerId),
     load: () => governor.load(),
     resetCircuit: (providerId: string) => governor.resetCircuit(providerId),
     close: async (graceMs: number) => {

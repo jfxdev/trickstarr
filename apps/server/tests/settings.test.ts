@@ -282,7 +282,7 @@ describe('settings', () => {
       },
       api: DEFAULT_API,
       logging: { level: 'info' },
-      scraper: DEFAULT_LIMITS,
+      scraper: { ...DEFAULT_LIMITS, resolutionSessionDeadlineMs: 60_000 },
       search: DEFAULT_SEARCH,
       ranking: DEFAULT_RANKING,
       torznab: { feed: NO_FEED },
@@ -321,7 +321,7 @@ describe('settings', () => {
       },
       api: DEFAULT_API,
       logging: { level: 'debug' },
-      scraper: DEFAULT_LIMITS,
+      scraper: { ...DEFAULT_LIMITS, resolutionSessionDeadlineMs: 60_000 },
       search: DEFAULT_SEARCH,
       ranking: DEFAULT_RANKING,
       torznab: { feed: NO_FEED },
@@ -407,6 +407,27 @@ describe('settings', () => {
     expect(read(60)).toBe(60);
     expect(() => read(0)).toThrow('resolution.referenceTtlSeconds');
     expect(() => read(604_801)).toThrow('resolution.referenceTtlSeconds');
+  });
+
+  it('keeps legacy deadlines and accepts an explicit independent resolve deadline', () => {
+    const legacy =
+      'version: 1\nsearch: { deadlineMs: 60000, providerTimeoutMs: 60000 }\n' +
+      'scraper: { deadlineMs: 60000 }\n';
+    const read = (config: string) => loadSettings(file('deadlines.yaml', config));
+    expect(read(legacy)).toMatchObject({
+      search: { deadlineMs: 60_000, providerTimeoutMs: 60_000 },
+      scraper: { deadlineMs: 60_000, resolutionSessionDeadlineMs: 60_000 },
+      resolution: { providerTimeoutMs: 60_000 },
+    });
+    expect(read(`${legacy}resolution: { providerTimeoutMs: 45000 }`)).toMatchObject({
+      search: { deadlineMs: 60_000, providerTimeoutMs: 60_000 },
+      resolution: { providerTimeoutMs: 45_000 },
+    });
+    for (const invalid of [0, 60_001, 1.5]) {
+      expect(() => read(`${legacy}resolution: { providerTimeoutMs: ${String(invalid)} }`)).toThrow(
+        'resolution.providerTimeoutMs',
+      );
+    }
   });
 
   it('lets operators in without TLS only if told so explicitly', () => {
@@ -621,6 +642,7 @@ describe('settings', () => {
       queueSize: 0,
       requestsPerSecond: 0.5,
       deadlineMs: 1000,
+      resolutionSessionDeadlineMs: 1000,
     });
   });
 

@@ -1,6 +1,8 @@
+import type { AdHost } from '@trickstarr/sdk';
 import { PolicyViolation } from './violation.js';
 
-const MAX_TARGET_LENGTH = 8192;
+/** Fits, with cookies and other headers, into the 16 KiB that Node.js reads as the head of a request. */
+export const MAX_TARGET_LENGTH = 8192;
 
 /** Builds the URL of a request. The host cannot change: paths start with one slash. */
 export function targetUrl(
@@ -23,6 +25,13 @@ export function isAllowedUrl(url: URL, allowedHosts: readonly string[], port = 4
     url.password === '' &&
     allowedHosts.includes(url.hostname)
   );
+}
+
+/** Whether an approval covers a host: exactly the one it names, or a suffix and what is below it. */
+export function coversAdHost(ad: AdHost, hostname: string): boolean {
+  return 'host' in ad
+    ? hostname === ad.host
+    : hostname === ad.suffix || hostname.endsWith(`.${ad.suffix}`);
 }
 
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);

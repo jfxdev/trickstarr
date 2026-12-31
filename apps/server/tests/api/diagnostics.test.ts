@@ -220,4 +220,85 @@ describe('diagnostics HTTP entry points', () => {
       await network.close();
     }
   });
+
+  it('shows where the last browser session went, and nothing that it saw', async () => {
+    const network = await startFixtureNetwork();
+    const secret = 'fixture-private-token';
+    const magnet = 'magnet:?xt=urn:btih:';
+    try {
+      network.routes.set(
+        `${SAMPLE_HOST}/start`,
+        reply(200, `<a id="next" href="/${secret}/jump?signature=${secret}">${magnet}</a>`),
+      );
+      network.routes.set(
+        `${SAMPLE_HOST}/${secret}/jump`,
+        reply(302, '', { location: `/${secret}/end?signature=${secret}` }),
+      );
+      network.routes.set(
+        `${SAMPLE_HOST}/${secret}/end`,
+        reply(200, `<p>${magnet}${secret}</p>`, { 'set-cookie': `session=${secret}` }),
+      );
+      let waitForSelector = 'p';
+      const { app, get, post, logs } = await start({
+        network: network.overrides,
+        uiDirectory: files.directory,
+        settings: { scraper: { requestsPerSecond: 10, burst: 20, deadlineMs: 5000 } },
+        sources: [
+          {
+            id: 'sample',
+            capabilities: {
+              transports: ['browser-session'],
+              pagination: { mode: 'none' },
+              searchFields: [],
+            },
+            ratePolicy: { requestsPerSecond: 10, burst: 20, maxConcurrency: 1 },
+            find: async (_query, { scraper }) => {
+              await scraper.interact?.({
+                host: SAMPLE_HOST,
+                path: '/start',
+                query: { q: secret },
+                steps: [{ click: '#next', destination: { host: SAMPLE_HOST, waitForSelector } }],
+              });
+              return { items: [] };
+            },
+          },
+        ],
+      });
+      const auth = { ...basic(), ...CSRF };
+      expect((await get(API, basic())).json<DiagnosticStatusDto>().session).toEqual([]);
+      expect((await post(API, SEARCH, auth)).json()).toMatchObject({ kind: 'search' });
+      const document = {
+        host: SAMPLE_HOST,
+        status: 200,
+        durationMs: expect.any(Number) as number,
+      };
+      const visited = [
+        { ...document, step: 0, phase: 'load' },
+        { ...document, step: 1, phase: 'click', status: 302 },
+        { ...document, step: 1, phase: 'click' },
+      ];
+      const first = await get(API, basic());
+      expect(first.json<DiagnosticStatusDto>().session).toEqual(visited);
+
+      waitForSelector = '#never';
+      expect((await post(API, SEARCH, auth)).json()).toMatchObject({ code: 'TIMEOUT' });
+      const { read } = await signedIn(app);
+      const second = await get(UI, read);
+      expect(second.json<DiagnosticStatusDto>().session).toEqual([
+        ...visited,
+        { ...document, step: 1, phase: 'destination', status: null },
+      ]);
+
+      expect((await get(API, KEY)).statusCode).toBe(401);
+      expect((await get(UI, KEY)).statusCode).toBe(401);
+      for (const text of [first.body, second.body, logs.text()]) {
+        for (const hidden of [secret, magnet, 'signature', '/start']) {
+          expect(text).not.toContain(hidden);
+        }
+      }
+    } finally {
+      await stop();
+      await network.close();
+    }
+  });
 });

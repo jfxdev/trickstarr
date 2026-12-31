@@ -1,27 +1,40 @@
 import {
+  BROWSER_JSON_LIMITS,
+  MAX_BROWSER_RESULT_BYTES,
   ProviderError,
   readBoundedJson,
+  readBrowserContent,
   type AdHost,
+  type BrowserJsonSource,
   type BrowserNavigate,
+  type BrowserResult,
   type BrowserScript,
   type BrowserStep,
   type BrowserValue,
   type Clock,
   type InteractiveRequest,
   type JsonObject,
+  type JsonValue,
   type RenderedPage,
   type RenderRequest,
 } from '@trickstarr/sdk';
 import type { BrowserContext, Page, Request, Response, Route } from 'playwright-core';
 import { sleep, SourceFailure } from '../../application/network/failure.js';
 import type { Attempt } from '../../application/network/governor.js';
+import type { SessionEvent, SessionPhase } from '../../application/network/session-timeline.js';
 import { followActivatedAnchor } from './activated-anchor.js';
 import type { AdBlocker } from './ad-blocker.js';
 import type { BrowserPool } from './browser-pool.js';
 import { abortable, type Dialer } from './dialer.js';
 import { openEgressProxy, type EgressProxy } from './egress-proxy.js';
 import { failureOf } from './outcome.js';
-import { isAllowedUrl, isReadMethod, targetUrl } from './target.js';
+import {
+  coversAdHost,
+  isAllowedUrl,
+  isReadMethod,
+  MAX_TARGET_LENGTH,
+  targetUrl,
+} from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
 
@@ -39,8 +52,6 @@ export interface RendererOptions {
   readonly maxBytes: number;
 }
 
-export type SessionPhase = 'load' | 'wait' | 'click' | 'destination';
-
 export interface RenderCall extends Attempt {
   readonly allowedHosts: readonly string[];
   readonly browserScripts?: readonly BrowserScript[];
@@ -48,6 +59,8 @@ export interface RenderCall extends Attempt {
   /** Told what a finished render refused, for diagnostics. */
   readonly onBlocked: (counts: { readonly ads: number; readonly denied: number }) => void;
   readonly onDocument?: (step: number, host: string, status: number) => void;
+  /** Told how a session went, whether it succeeded or not. */
+  readonly onSession?: (events: readonly SessionEvent[]) => void;
   readonly onScript?: (host: string, path: string, status: number) => void;
   readonly onStepFailure?: (step: number, phase: SessionPhase) => void;
 }
@@ -69,14 +82,8 @@ const DISABLE_PEER_APIS = `for (const name of
 // How long to wait for the body of a refusal, which may show that it is a challenge.
 const REFUSAL_WAIT_MS = 2000;
 
-// Session responses may be configuration documents larger than a normal API body.
-const SESSION_JSON_LIMITS = Object.freeze({
-  maxDepth: 12,
-  maxKeys: 2000,
-  maxArrayLength: 1000,
-  maxStringLength: 1024 * 1024,
-  maxBytes: 1024 * 1024,
-});
+/** Longest value taken from a document for one query parameter. A whole URL has the limit of any other target. */
+const MAX_QUERY_VALUE_LENGTH = 400;
 
 interface Traffic {
   /** Requests the page was seen to ask for. The proxy has its own count, which is complete. */
@@ -96,6 +103,13 @@ interface Traffic {
   openingDocument: Response | undefined;
   step: number;
   phase: SessionPhase;
+  /** The declared host that a document was last requested from. */
+  host: string;
+  /** Whether the call got as far as a page. */
+  opened: boolean;
+  readonly events: SessionEvent[];
+  /** When the last event was, or the start. */
+  since: number;
 }
 
 function tooLarge(): SourceFailure {
@@ -112,6 +126,12 @@ export function createRenderer(options: RendererOptions): Renderer {
     traffic.ending ??= reason;
     traffic.stop.abort();
     void context?.close().catch(() => undefined);
+  }
+
+  function note(traffic: Traffic, host: string, status: number | null): void {
+    const { step, phase, since } = traffic;
+    traffic.since = clock.now();
+    traffic.events.push({ step, phase, host, status, durationMs: traffic.since - since });
   }
 
   function judge(response: Response, text: string): SourceFailure | undefined {
@@ -194,7 +214,7 @@ export function createRenderer(options: RendererOptions): Renderer {
               url.pathname === path,
           )
         ) {
-          if ((traffic.requests += 1) <= maxRequests && proxy.approveScript(url)) {
+          if (proxy.approveScript(url)) {
             await route.continue();
           } else {
             traffic.denied += 1;
@@ -219,13 +239,9 @@ export function createRenderer(options: RendererOptions): Renderer {
         url.hash === '' &&
         mainHost !== undefined &&
         !call.allowedHosts.includes(url.hostname) &&
-        call.adHosts.some(
-          ({ pageHost, suffix }) =>
-            pageHost === mainHost &&
-            (url.hostname === suffix || url.hostname.endsWith(`.${suffix}`)),
-        )
+        call.adHosts.some((ad) => ad.pageHost === mainHost && coversAdHost(ad, url.hostname))
       ) {
-        if ((traffic.requests += 1) <= maxRequests && proxy.approveAd(url)) {
+        if (proxy.approveAd(url)) {
           await route.continue();
         } else {
           traffic.denied += 1;
@@ -245,13 +261,16 @@ export function createRenderer(options: RendererOptions): Renderer {
       return;
     }
 
+    // The proxy of a session has the count, and keeps enough of it for the documents.
+    const full = () =>
+      interactive ? !topNavigation && !proxy.hasRoom : (traffic.requests += 1) > maxRequests;
     if (
       url === undefined ||
       !isAllowedUrl(url, call.allowedHosts) ||
       !isReadMethod(request.method())
     ) {
       traffic.denied += 1;
-    } else if (UNNEEDED_TYPES.has(type) || (traffic.requests += 1) > maxRequests) {
+    } else if (UNNEEDED_TYPES.has(type) || full()) {
       // Not counted as ads or refusals.
     } else if (
       !topNavigation &&
@@ -293,6 +312,7 @@ export function createRenderer(options: RendererOptions): Renderer {
         // Interception has refused the request. A render goes on without it, a session cannot.
         (!interactive || isReadMethod(request.method()))
       ) {
+        traffic.host = url.hostname;
         return;
       }
       // What is left of the page is not what was asked for, so the render ends here.
@@ -312,6 +332,7 @@ export function createRenderer(options: RendererOptions): Renderer {
       }
       const url = parseUrl(response.url());
       if (interactive && url !== undefined && call.allowedHosts.includes(url.hostname)) {
+        note(traffic, url.hostname, status);
         call.onDocument?.(traffic.step, url.hostname, status);
       }
       if (status >= 300 && status < 400) {
@@ -406,8 +427,14 @@ export function createRenderer(options: RendererOptions): Renderer {
     });
   }
 
+  /** Markup, and the document it belongs to. */
+  interface Rendered {
+    readonly source: Response;
+    readonly html: string;
+  }
+
   /** The markup now in the page, unless the source refused the document it belongs to. */
-  async function read(page: Page, traffic: Traffic, first: Response) {
+  async function read(page: Page, traffic: Traffic, first: Response): Promise<Rendered> {
     let source: Response;
     let html: string;
     do {
@@ -416,7 +443,7 @@ export function createRenderer(options: RendererOptions): Renderer {
     } while (source !== (traffic.documents.get(page) ?? first));
     const refused = judge(source, html);
     if (refused !== undefined) throw refused;
-    return { status: source.status(), html };
+    return { source, html };
   }
 
   async function load(
@@ -527,7 +554,7 @@ export function createRenderer(options: RendererOptions): Renderer {
           linkMustLeadTo !== undefined &&
           destination(redirect)(resolved) &&
           resolved.hash === '' &&
-          resolved.href.length <= 8192
+          resolved.href.length <= MAX_TARGET_LENGTH
         ) {
           await followActivatedAnchor(
             page,
@@ -629,9 +656,9 @@ export function createRenderer(options: RendererOptions): Renderer {
   async function jsonDocument(response: Response): Promise<JsonObject | undefined> {
     if (!response.headers()['content-type']?.includes('application/json')) return undefined;
     const text = await response.text();
-    if (Buffer.byteLength(text) > SESSION_JSON_LIMITS.maxBytes) return undefined;
+    if (Buffer.byteLength(text) > BROWSER_JSON_LIMITS.maxBytes) return undefined;
     try {
-      const result = readBoundedJson(JSON.parse(text), SESSION_JSON_LIMITS);
+      const result = readBoundedJson(JSON.parse(text), BROWSER_JSON_LIMITS);
       if (
         !result.ok ||
         result.value === null ||
@@ -646,72 +673,145 @@ export function createRenderer(options: RendererOptions): Renderer {
     }
   }
 
-  function resolveValue(
-    value: BrowserValue,
-    current: URL,
-    lastJson: JsonObject | undefined,
-  ): string {
+  /** What the documents of a session offer to the next navigation. */
+  interface Published {
+    readonly page: Page;
+    /** Whether the page still has the document where the last step ended. Its URL alone does not say so. */
+    readonly unchanged: () => boolean;
+    readonly lastJson: JsonObject | undefined;
+    readonly timeout: () => number;
+  }
+
+  const unusable = () =>
+    new ProviderError('PARSE_FAILED', 'The session did not publish a usable value');
+
+  function usable(value: unknown, maxLength: number): string {
+    if (typeof value !== 'string' || value.length === 0 || value.length > maxLength) {
+      throw unusable();
+    }
+    return value;
+  }
+
+  /** Follows own keys and positions only. A string is one literal key, also with dots in it. */
+  function jsonValue(document: JsonObject | undefined, source: BrowserJsonSource): unknown {
+    let value: JsonValue | undefined = document;
+    for (const part of typeof source === 'string' ? [source] : source.path) {
+      if (typeof value !== 'object' || value === null) return undefined;
+      if (Array.isArray(value) !== (typeof part === 'number')) return undefined;
+      if (!Object.hasOwn(value, part)) return undefined;
+      value = (value as Readonly<Record<string | number, JsonValue>>)[part];
+    }
+    return value;
+  }
+
+  /** An attribute as written, and what a relative URL in it refers to. */
+  async function attributeOf(
+    { page, unchanged, timeout }: Published,
+    selector: string,
+    attribute: string,
+  ) {
+    const matched = page.locator(`css=${selector}`);
+    await matched.first().waitFor({ state: 'attached', timeout: timeout() });
+    if ((await matched.count()) > 1) {
+      throw new ProviderError('PARSE_FAILED', 'The source of a value is not unique');
+    }
+    const element = await matched.elementHandle({ timeout: timeout() });
+    try {
+      // The wait goes on in the next document if the page moves, but the element belongs to only one.
+      if (!unchanged()) throw unusable();
+      return await element.evaluate(
+        (node, name) => ({ value: node.getAttribute(name), base: node.baseURI }),
+        attribute,
+      );
+    } finally {
+      await element.dispose().catch(() => undefined);
+    }
+  }
+
+  async function resolveValue(value: BrowserValue, from: Published): Promise<string> {
     if (typeof value === 'string') return value;
     if ('fromUrl' in value) {
+      const { pathname } = new URL(from.page.url());
       let path: string;
       try {
-        path = decodeURIComponent(current.pathname);
+        path = decodeURIComponent(pathname);
       } catch {
-        path = current.pathname;
+        path = pathname;
       }
       return path.replace(/^\/+|\/+$/g, '');
     }
-    const field = lastJson?.[value.fromJson];
-    if (typeof field !== 'string' || field.length === 0 || field.length > 400) {
-      throw new ProviderError(
-        'PARSE_FAILED',
-        'The session response did not publish a usable value',
-      );
-    }
-    return field;
+    const found =
+      'fromJson' in value
+        ? jsonValue(from.lastJson, value.fromJson)
+        : (await attributeOf(from, value.fromSelector, value.attribute)).value;
+    return usable(found, MAX_QUERY_VALUE_LENGTH);
   }
 
-  function resolveNavigate(
+  async function resolveNavigate(
     navigate: BrowserNavigate,
-    current: URL,
-    lastJson: JsonObject | undefined,
+    from: Published,
     allowedHosts: readonly string[],
-  ): URL {
-    if ('fromJson' in navigate) {
-      const published = resolveValue({ fromJson: navigate.fromJson }, current, lastJson);
-      if (!URL.canParse(published)) throw escaped();
-      const url = new URL(published);
-      if (!isAllowedUrl(url, allowedHosts)) throw escaped();
-      return url;
+  ): Promise<URL> {
+    let url: URL;
+    if ('host' in navigate) {
+      const query: Record<string, string> = {};
+      for (const [key, value] of Object.entries(navigate.query ?? {})) {
+        query[key] = await resolveValue(value, from);
+      }
+      url = targetUrl(
+        navigate.host,
+        navigate.path,
+        navigate.query === undefined ? undefined : query,
+      );
+    } else {
+      // Only a document has something that a relative URL can refer to.
+      const { value, base } =
+        'fromJson' in navigate
+          ? { value: jsonValue(from.lastJson, navigate.fromJson), base: undefined }
+          : await attributeOf(from, navigate.fromSelector, navigate.attribute);
+      const published = usable(value, MAX_TARGET_LENGTH);
+      if (!URL.canParse(published, base)) throw escaped();
+      url = new URL(published, base);
+      // Encoding may have made it longer.
+      if (url.href.length > MAX_TARGET_LENGTH) throw unusable();
     }
-    const query =
-      navigate.query === undefined
-        ? undefined
-        : Object.fromEntries(
-            Object.entries(navigate.query).map(([key, value]) => [
-              key,
-              resolveValue(value, current, lastJson),
-            ]),
-          );
-    const url = targetUrl(navigate.host, navigate.path, query);
     if (!isAllowedUrl(url, allowedHosts)) throw escaped();
     return url;
   }
 
   async function navigateStep(
-    page: Page,
     step: BrowserNavigate,
+    from: Published,
     allowedHosts: readonly string[],
-    timeout: () => number,
-    lastJson: JsonObject | undefined,
   ): Promise<JsonObject | undefined> {
-    const url = resolveNavigate(step, new URL(page.url()), lastJson, allowedHosts);
+    const { page, timeout } = from;
+    const url = await resolveNavigate(step, from, allowedHosts);
     const response = await page.goto(url.href, { waitUntil: 'commit', timeout: timeout() });
     if (response === null) throw new Error('No response');
     const refused = await refusal(response);
     if (refused !== undefined) throw refused;
     await page.waitForLoadState('load', { timeout: timeout() });
     return jsonDocument(response);
+  }
+
+  /** The body of the final document, instead of the markup that the browser shows it with. */
+  async function contentOf(
+    page: Page,
+    traffic: Traffic,
+    { source }: Rendered,
+    { type, maxBytes = maxResponseBytes }: BrowserResult,
+  ): Promise<RenderedPage> {
+    // Another document may have followed, and its body does not belong to the one that was judged.
+    if (traffic.documents.get(page) !== source || !committed(page, traffic, undefined)) {
+      throw unusable();
+    }
+    const limit = Math.min(maxBytes, maxResponseBytes, MAX_BROWSER_RESULT_BYTES);
+    const content = readBrowserContent(
+      { type, maxBytes: limit },
+      source.headers()['content-type'],
+      await source.body(),
+    );
+    return { status: source.status(), html: '', content };
   }
 
   async function passIntermediate(
@@ -785,7 +885,9 @@ export function createRenderer(options: RendererOptions): Renderer {
     step: BrowserStep,
     traffic: Traffic,
     timeout: () => number,
-  ): Promise<RenderedPage> {
+    /** Whether the markup is what the provider gets. The body of a result has a limit of its own. */
+    returnsMarkup: boolean,
+  ): Promise<Rendered> {
     const { waitForSelector } = step.destination;
     const atDestination = destination(step.destination);
 
@@ -805,7 +907,7 @@ export function createRenderer(options: RendererOptions): Renderer {
     const rendered = await read(page, traffic, response);
     const current = parseUrl(page.url());
     if (current === undefined || !atDestination(current)) throw escaped();
-    if (Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
+    if (returnsMarkup && Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
     return rendered;
   }
 
@@ -831,6 +933,10 @@ export function createRenderer(options: RendererOptions): Renderer {
       openingDocument: undefined,
       step: 0,
       phase: 'load',
+      host: request.host,
+      opened: false,
+      events: [],
+      since: clock.now(),
     };
     let opened: BrowserContext | undefined;
     const proxy = await openEgressProxy({
@@ -841,7 +947,7 @@ export function createRenderer(options: RendererOptions): Renderer {
       maxRequests,
       maxBytes,
       signal: call.signal,
-      admit: (host, signal) => call.pace(host, signal),
+      admit: (host, signal, lane) => call.pace(host, signal, lane),
       onExhausted: (reason) => {
         end(opened, traffic, reason);
       },
@@ -886,12 +992,14 @@ export function createRenderer(options: RendererOptions): Renderer {
           opened = context;
           try {
             let page = await prepare(context, traffic, call, interactive, proxy);
+            traffic.opened = true;
             const first = await load(page, url, request, traffic, timeout);
             const { landed } = first;
             let { rendered } = first;
             let expected = (current: URL) =>
               isAllowedUrl(current, [landed.hostname]) && current.pathname === landed.pathname;
             let lastJson: JsonObject | undefined;
+            const result = 'steps' in request ? request.result : undefined;
             for (const step of steps ?? []) {
               traffic.step += 1;
               if (step.minDelayMs !== undefined && step.minDelayMs > 0) {
@@ -909,34 +1017,55 @@ export function createRenderer(options: RendererOptions): Renderer {
                 page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
                 lastJson = undefined;
               } else {
+                const { source } = rendered;
+                const unchanged = () => {
+                  const current = parseUrl(previous.url());
+                  return (
+                    traffic.documents.get(previous) === source &&
+                    current !== undefined &&
+                    expected(current)
+                  );
+                };
                 lastJson = await navigateStep(
-                  page,
                   step.navigate,
+                  { page, unchanged, lastJson, timeout },
                   call.allowedHosts,
-                  timeout,
-                  lastJson,
                 );
               }
               traffic.phase = 'destination';
               await passIntermediate(page, step, traffic, call, proxy, timeout);
               traffic.phase = 'destination';
-              rendered = await finishStep(page, step, traffic, timeout);
+              rendered = await finishStep(
+                page,
+                step,
+                traffic,
+                timeout,
+                result === undefined || step !== steps?.at(-1),
+              );
               expected = destination(step.destination);
               if (page !== previous) await previous.close();
             }
+            const answer: RenderedPage =
+              result === undefined
+                ? { status: rendered.source.status(), html: rendered.html }
+                : await contentOf(page, traffic, rendered, result);
             await proxy.judged();
             // Either may have happened after the page had loaded.
             if (traffic.ending !== undefined) throw traffic.ending;
-            return rendered;
+            return answer;
           } catch (error) {
             throw explain(error, traffic, proxy);
           }
         },
       );
     } catch (error) {
-      if (interactive) call.onStepFailure?.(traffic.step, traffic.phase);
+      if (interactive) {
+        note(traffic, traffic.host, null);
+        call.onStepFailure?.(traffic.step, traffic.phase);
+      }
       throw error;
     } finally {
+      if (interactive && traffic.opened) call.onSession?.(traffic.events);
       call.onBlocked({ ads: traffic.ads, denied: traffic.denied + proxy.denied });
       await proxy.close();
     }

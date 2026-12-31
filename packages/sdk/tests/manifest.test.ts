@@ -19,16 +19,19 @@ describe('SDK version', () => {
   });
 
   it.each([
-    ['^0.4.0', true],
-    ['~0.4', true],
+    ['^0.5.0', true],
+    ['~0.5', true],
+    ['>=0.3.0 <0.6.0', true],
+    ['>=0.3.0 <0.5.0', false],
+    ['^0.4.0', false],
     ['^0.3.0', false],
     ['^0.2.0', false],
     ['^0.1.0', false],
-    ['^0.5.0', false],
+    ['^0.6.0', false],
     ['^1.0.0', false],
     ['*', false],
     ['', false],
-    ['>=0.4.0', false],
+    ['>=0.5.0', false],
     ['latest', false],
   ])('range %j is compatible: %s', (range, expected) => {
     expect(isSdkCompatible(range)).toBe(expected);
@@ -152,6 +155,32 @@ describe('manifest session hops and subresources', () => {
         redirectHops: [redirectHops[1], { ...redirectHops[1], pathPrefix: '/other' }],
       }).success,
     ).toBe(true);
+  });
+
+  it('takes an ad host exactly or by suffix, and never both', () => {
+    const pageHost = 'site.fixture.example';
+    const ads = (...entries: object[]) =>
+      sessionParse({ adHosts: entries.map((entry) => ({ pageHost, ...entry })) }).success;
+    expect(ads({ host: 'ads.example' }, { suffix: 'ads.example' })).toBe(true);
+    // Covers no host below it, so it may be the parent of a declared one.
+    expect(ads({ host: 'fixture.example' })).toBe(true);
+    expect(ads({ host: 'cdn.fixture.example' })).toBe(false);
+    expect(ads({ host: 'ads.example' }, { host: 'ads.example' })).toBe(false);
+    expect(ads({ host: 'ads.example', suffix: 'ads.example' })).toBe(false);
+    expect(ads({})).toBe(false);
+    for (const host of [
+      '*.ads.example',
+      '.ads.example',
+      'ADS.example',
+      'ads.example:443',
+      '10.0.0.1',
+    ]) {
+      expect(ads({ host })).toBe(false);
+      expect(ads({ suffix: host })).toBe(false);
+    }
+    expect(
+      sessionParse({ adHosts: [{ pageHost: 'x.example', host: 'ads.example' }] }).success,
+    ).toBe(false);
   });
 
   it('requires browser-session for every new manifest field', () => {

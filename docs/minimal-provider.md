@@ -16,7 +16,7 @@ Plain data, shipped next to the bundle. The [SDK reference](../packages/sdk/READ
   "manifestVersion": 1,
   "id": "minimal",
   "version": "1.0.0",
-  "sdk": "^0.4.0",
+  "sdk": "^0.5.0",
   "categories": ["movie"],
   "capabilities": {
     "transports": ["http"],

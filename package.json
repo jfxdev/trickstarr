@@ -28,6 +28,7 @@
     "bench:ranking": "node scripts/bench-ranking.mjs",
     "bench:plugins": "node scripts/bench-plugins.mjs",
     "test:pack": "node scripts/pack-smoke.mjs",
+    "test:sdk-matrix": "node scripts/sdk-matrix.mjs",
     "test:interop": "node scripts/interop.mjs",
     "container:build": "scripts/container-build.sh",
     "container:smoke": "node scripts/container-smoke.mjs",

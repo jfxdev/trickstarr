@@ -1,10 +1,13 @@
 import {
   interactiveRequestSchema,
+  MAX_BROWSER_JSON_PATH_DEPTH,
+  MAX_BROWSER_RESULT_BYTES,
   MAX_BROWSER_SESSION_STEPS,
   MAX_BROWSER_STEP_DELAY_MS,
   MAX_BROWSER_STEP_INDEX,
   MAX_SCRAPER_BODY_BYTES,
   providerManifestSchema,
+  readBrowserContent,
   renderRequestSchema,
   scraperRequestSchema,
 } from '@trickstarr/sdk';
@@ -115,6 +118,116 @@ describe('scraper requests', () => {
     ).toBe(false);
     expect(parse({ steps: [{ ...step, unexpected: true }] })).toBe(false);
     expect(parse({ method: 'POST' })).toBe(false);
+  });
+});
+
+describe('values and results of a session', () => {
+  const host = 'files.sample.example';
+  const navigate = (value: unknown) =>
+    interactiveRequestSchema.safeParse({
+      ...{ host, path: '/start' },
+      steps: [{ navigate: value, destination: { host } }],
+    }).success;
+  const query = (value: unknown) => navigate({ host, path: '/api', query: { value } });
+
+  it.each([
+    [['data', 'items', 0, 'signed url'], true],
+    [['data.url'], true],
+    [Array.from({ length: MAX_BROWSER_JSON_PATH_DEPTH }, () => 'a'), true],
+    [Array.from({ length: MAX_BROWSER_JSON_PATH_DEPTH + 1 }, () => 'a'), false],
+    [[], false],
+    [[''], false],
+    [['a\n'], false],
+    [['a'.repeat(101)], false],
+    [[-1], false],
+    [[1.5], false],
+    [[1000], false],
+    [['data', '__proto__'], false],
+    [['constructor', 'name'], false],
+    [['prototype'], false],
+    ['data.url', false],
+  ])('accepts the JSON path %j: %s', (path, expected) => {
+    expect(navigate({ fromJson: { path } })).toBe(expected);
+    expect(query({ fromJson: { path } })).toBe(expected);
+  });
+
+  it('keeps a string as one literal key, but none of a prototype', () => {
+    expect(navigate({ fromJson: 'data.url' })).toBe(true);
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      expect(navigate({ fromJson: key })).toBe(false);
+    }
+  });
+
+  it.each([
+    ['href', true],
+    ['content', true],
+    ['data-signed-url', true],
+    ['data-', false],
+    ['onclick', false],
+    ['innerHTML', false],
+    ['src', false],
+    [undefined, false],
+  ])('reads the attribute %s: %s', (attribute, expected) => {
+    expect(navigate({ fromSelector: 'a.next', attribute })).toBe(expected);
+    expect(query({ fromSelector: 'a.next', attribute })).toBe(expected);
+  });
+
+  it('takes one CSS selector and nothing else', () => {
+    for (const fromSelector of ['a >> b', ' ', 'a\n', 'a'.repeat(501)]) {
+      expect(navigate({ fromSelector, attribute: 'href' })).toBe(false);
+    }
+    expect(navigate({ fromSelector: 'a', attribute: 'href', script: 'x' })).toBe(false);
+    expect(navigate({ fromSelector: 'a', attribute: 'href', fromJson: 'url' })).toBe(false);
+  });
+
+  it('bounds the result', () => {
+    const result = (value: unknown) =>
+      interactiveRequestSchema.safeParse({
+        ...{ host, path: '/start', result: value },
+        steps: [{ click: '#a', destination: { host } }],
+      }).success;
+    expect(result(undefined)).toBe(true);
+    expect(result({ type: 'json' })).toBe(true);
+    expect(result({ type: 'text', maxBytes: MAX_BROWSER_RESULT_BYTES })).toBe(true);
+    expect(result({ type: 'text', maxBytes: MAX_BROWSER_RESULT_BYTES + 1 })).toBe(false);
+    expect(result({ type: 'text', maxBytes: 0 })).toBe(false);
+    expect(result({ type: 'html' })).toBe(false);
+  });
+
+  const bytes = (text: string) => new TextEncoder().encode(text);
+
+  it.each([
+    ['application/json', '[{"a":1}]', { type: 'json', value: [{ a: 1 }] }],
+    ['Application/Problem+JSON; charset=utf-8', '"x"', { type: 'json', value: 'x' }],
+    ['text/plain; charset=utf-8', ' olá\n', { type: 'text', text: ' olá\n' }],
+  ] as const)('reads %s', (contentType, body, expected) => {
+    expect(readBrowserContent({ type: expected.type }, contentType, bytes(body))).toEqual(expected);
+  });
+
+  it.each([
+    ['another type', 'json', 'text/html', '{}'],
+    ['a type that only looks alike', 'json', 'application/jsonp', '{}'],
+    ['a type in a parameter', 'json', 'text/html; x=application/json', '{}'],
+    ['JSON that was asked for as text', 'text', 'application/json', '{}'],
+    ['no type', 'text', undefined, 'x'],
+    ['malformed JSON', 'json', 'application/json', '{'],
+    ['a prototype key', 'json', 'application/json', '{"__proto__":{}}'],
+    ['deep JSON', 'json', 'application/json', `${'['.repeat(13)}${']'.repeat(13)}`],
+    ['too much', 'text', 'text/plain', 'x'.repeat(21)],
+  ] as const)('refuses %s', (_name, type, contentType, body) => {
+    expect(() =>
+      readBrowserContent(
+        { type, maxBytes: 20 + (type === 'json' ? 20 : 0) },
+        contentType,
+        bytes(body),
+      ),
+    ).toThrow(expect.objectContaining({ code: 'PARSE_FAILED' }) as Error);
+  });
+
+  it('refuses text that is not UTF-8', () => {
+    expect(() =>
+      readBrowserContent({ type: 'text' }, 'text/plain', Uint8Array.of(0xff, 0xfe)),
+    ).toThrow('malformed');
   });
 });
 

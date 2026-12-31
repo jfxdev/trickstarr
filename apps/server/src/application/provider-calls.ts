@@ -24,6 +24,7 @@ import type {
   RecordOperation,
 } from './instrumentation.js';
 import { createScheduler, type SchedulerLoad } from './network/scheduler.js';
+import { DEFAULT_BROWSER_RESOLUTION_TIMEOUT_MS } from './resolution/settings.js';
 
 /**
  * Calls of one provider whose code has not returned: those still awaited and those given up. Any
@@ -45,6 +46,7 @@ export interface ProviderCallsOptions {
     readonly queueSize: number;
     readonly providerTimeoutMs: number;
   };
+  readonly resolveTimeoutMs?: number | undefined;
 }
 
 /**
@@ -115,6 +117,7 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
   type Run<T> = (options: ExecutionOptions) => Promise<ExecutionOutcome<T>>;
 
   async function admitted<T>(
+    operation: ProviderOperation,
     provider: ProviderIdentity,
     caller: AbortSignal,
     run: Run<T>,
@@ -131,11 +134,18 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
     if (status?.lifecycle !== 'ready') return run({ signal: caller, timeoutMs: 0 });
     if (status.abandoned >= MAX_UNRETURNED) return refuse();
 
-    const deadline = clock.now() + limits.providerTimeoutMs;
+    const timeoutMs =
+      operation === 'resolve'
+        ? (options.resolveTimeoutMs ??
+          (status.manifest.capabilities.transports.includes('browser-session')
+            ? DEFAULT_BROWSER_RESOLUTION_TIMEOUT_MS
+            : limits.providerTimeoutMs))
+        : limits.providerTimeoutMs;
+    const deadline = clock.now() + timeoutMs;
     const expiry = new AbortController();
     const timer = setTimeout(() => {
       expiry.abort(new DOMException('The deadline elapsed', 'TimeoutError'));
-    }, limits.providerTimeoutMs);
+    }, timeoutMs);
     const signal = AbortSignal.any([caller, expiry.signal]);
     try {
       const asked = clock.now();
@@ -177,7 +187,7 @@ export function createProviderCalls(options: ProviderCallsOptions): ProviderCall
     // become a new name among the counters.
     if (!isKnown(provider.id)) return run({ signal, timeoutMs: 0 });
     const startedAt = clock.now();
-    const outcome = await admitted(provider, signal, run);
+    const outcome = await admitted(operation, provider, signal, run);
     if (!outcome.ok && REFUSALS.has(outcome.error.code)) refusals.record(provider.id);
     instrumentation.record({
       type: 'provider-call',

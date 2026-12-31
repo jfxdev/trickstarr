@@ -28,7 +28,7 @@ const proxies: EgressProxy[] = [];
 const clients: Socket[] = [];
 
 beforeAll(async () => {
-  network = await startFixtureNetwork();
+  network = await startFixtureNetwork(['assets.fixture.example', 'pixel.ads.example']);
 });
 afterEach(async () => {
   for (const client of clients.splice(0)) client.destroy();
@@ -104,6 +104,124 @@ async function exchange(proxy: EgressProxy, message: string) {
 }
 const get = (path = '/', extra = '', host = SITE) =>
   `GET ${path} HTTP/1.1\r\nhost: ${host}\r\n${extra}\r\n`;
+
+describe('shares of a session', () => {
+  const ASSETS = 'assets.fixture.example';
+  const AD = 'pixel.ads.example';
+  const paths = ['/one.js', '/two.js'];
+  const session: EgressProxyOptions['session'] = {
+    cookies: () => Promise.resolve(new Set()),
+    refusal: () => undefined,
+    onDocumentDenied: () => undefined,
+  };
+  const start = (options: Partial<EgressProxyOptions> = {}) =>
+    open({
+      session,
+      scripts: paths.map((path) => ({ pageHost: SITE, host: ASSETS, path })),
+      adHosts: [{ pageHost: SITE, suffix: 'ads.example' }],
+      ...options,
+    });
+  const script = (path = '/one.js') => new URL(`https://${ASSETS}${path}`);
+  const ad = (path = '/') => new URL(`https://${AD}${path}`);
+  const times = (count: number, work: () => boolean) =>
+    Array.from({ length: count }, work).filter(Boolean).length;
+  const document = 'sec-fetch-dest: document\r\n';
+  const lanes = (admit: { readonly mock: { readonly calls: readonly unknown[][] } }) =>
+    admit.mock.calls.map(([, , lane]) => lane);
+
+  it('end for each kind on its own, and for each script', async () => {
+    const { proxy, onExhausted } = await start();
+    expect(times(100, () => proxy.approveScript(script()))).toBe(10);
+    expect(proxy.approveScript(script('/two.js'))).toBe(true);
+    expect(times(100, () => proxy.approveAd(ad()))).toBe(40);
+    expect(proxy.approveScript(script('/two.js'))).toBe(true);
+    expect(onExhausted).not.toHaveBeenCalled();
+  });
+
+  it('leave requests for documents, whatever a page loads', async () => {
+    const { proxy, admit, onExhausted } = await start({ maxRequests: 8 });
+    network.routes.set(`${SITE}/`, reply(200, 'ok'));
+    const answers: string[] = [];
+    for (let i = 0; i < 9; i += 1) answers.push(await (await exchange(proxy, get())).closed);
+    expect(answers.filter((answer) => answer.includes('200 OK'))).toHaveLength(6);
+    expect(proxy.hasRoom).toBe(false);
+    expect(proxy.approveAd(ad()) || proxy.approveScript(script())).toBe(false);
+    expect(onExhausted).not.toHaveBeenCalled();
+    for (let i = 0; i < 2; i += 1) {
+      expect(await (await exchange(proxy, get('/', document))).closed).toContain('200 OK');
+    }
+    // The limit of the whole still ends it.
+    expect(await (await exchange(proxy, get('/', document))).closed).toBe('');
+    expect(onExhausted).toHaveBeenCalledOnce();
+    expect(lanes(admit)).toEqual([...Array<string>(6).fill('resource'), 'document', 'document']);
+  });
+
+  it('refuse one more ad at once while enough of them wait, but no document', async () => {
+    const { proxy, onExhausted } = await start({
+      admit: vi.fn<EgressProxyOptions['admit']>((_host, signal, lane) =>
+        lane === 'document'
+          ? Promise.resolve()
+          : new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                reject(new ProviderError('CANCELLED', 'gone'));
+              });
+            }),
+      ),
+    });
+    network.routes.set(`${SITE}/`, reply(200, 'ok'));
+    const ask = async (n: number) => {
+      expect(proxy.approveAd(ad(`/${String(n)}`))).toBe(true);
+      return exchange(proxy, get(`/${String(n)}`, '', AD));
+    };
+    const waiting = await Promise.all(Array.from({ length: 16 }, (_, n) => ask(n)));
+    // Its connection is closed, and the others are still there.
+    expect(await (await ask(16)).closed).toBe('');
+    expect(waiting.every(({ tls }) => !tls.destroyed)).toBe(true);
+    expect(await (await exchange(proxy, get('/', document))).closed).toContain('200 OK');
+    // One that gives up makes room.
+    waiting[0]?.tls.destroy();
+    await vi.waitFor(async () => {
+      const { tls } = await ask(20);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(tls.destroyed).toBe(false);
+    });
+    expect(onExhausted).not.toHaveBeenCalled();
+    expect(network.received).toHaveLength(1);
+  });
+
+  it('cut off an ad that is too large, and go on', async () => {
+    const { proxy, onExhausted } = await start({ maxBytes: 100_000 });
+    network.routes.set(`${AD}/`, reply(200, 'x'.repeat(50_000)));
+    network.routes.set(`${SITE}/`, reply(200, 'y'.repeat(20_000)));
+    expect(proxy.approveAd(ad())).toBe(true);
+    expect((await (await exchange(proxy, get('/', '', AD))).closed).length).toBeLessThan(50_000);
+    expect(proxy.approveAd(ad())).toBe(false);
+    expect(proxy.approveScript(script())).toBe(true);
+    const page = await (await exchange(proxy, get('/', document))).closed;
+    expect(page.length).toBeGreaterThan(20_000);
+    expect(onExhausted).not.toHaveBeenCalled();
+  });
+
+  it('end the session for a rate limit only if it is about the source', async () => {
+    const late = new ProviderError('TIMEOUT', 'The rate limit leaves no time for the request');
+    const { proxy, onExhausted } = await start({ admit: () => Promise.reject(late) });
+    expect(proxy.approveAd(ad())).toBe(true);
+    expect(await (await exchange(proxy, get('/', '', AD))).closed).toBe('');
+    expect(onExhausted).not.toHaveBeenCalled();
+    expect(await (await exchange(proxy, get('/', document))).closed).toBe('');
+    expect(onExhausted).toHaveBeenCalledExactlyOnceWith(late);
+  });
+
+  it('do not hide that the source is suspended', async () => {
+    const suspended = new ProviderError('RATE_LIMITED', 'The source is cooling down');
+    const { proxy, onExhausted } = await start({ admit: () => Promise.reject(suspended) });
+    expect(proxy.approveAd(ad())).toBe(true);
+    await (
+      await exchange(proxy, get('/', '', AD))
+    ).closed;
+    expect(onExhausted).toHaveBeenCalledExactlyOnceWith(suspended);
+  });
+});
 
 describe('credentials', () => {
   it('are different for every context', async () => {
@@ -189,7 +307,7 @@ describe('tunnels', () => {
 
     const { closed } = await exchange(proxy, get());
     await vi.waitFor(() => {
-      expect(admit).toHaveBeenCalledWith(SITE, expect.any(AbortSignal));
+      expect(admit).toHaveBeenCalledWith(SITE, expect.any(AbortSignal), 'resource');
     });
     expect(network.connections).toEqual([]);
     release();

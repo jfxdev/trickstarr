@@ -2,6 +2,7 @@ import { isProviderError, ProviderError, type Clock, type RatePolicy } from '@tr
 import type { OperationalEvent, RecordOperation } from '../instrumentation.js';
 import { abortError, isTimeout, retryHint, sleep, SourceFailure, type Impact } from './failure.js';
 import type { NetworkLimits } from './limits.js';
+import { createRequestLine } from './request-line.js';
 import { backoffMs, createRetryBudget } from './retry.js';
 import { createScheduler, type SchedulerLoad, type SlotKind } from './scheduler.js';
 import {
@@ -20,19 +21,28 @@ export interface GovernedCall {
   readonly signal: AbortSignal;
   /** Epoch milliseconds. */
   readonly deadline: number;
+  /** Server-selected scraper timeout. Also includes the wait for a scraper slot. */
+  readonly timeoutMs?: number | undefined;
   /** Only an idempotent request may be tried again. A render never is: see ADR 003. */
   readonly idempotent: boolean;
 }
+
+/**
+ * What a request is for. Scripts and ads come from other hosts than the source, so they neither use up
+ * its rate nor hold up its requests. Documents and scripts go first among those that wait with them.
+ */
+export type RequestLane = 'document' | 'resource' | 'script' | 'ad';
 
 export interface Attempt {
   readonly signal: AbortSignal;
   readonly deadline: number;
   /**
    * Waits until a request to `host` is allowed. Call it before every request. Requests of one call
-   * take turns, so a page with many of them never holds more than one place at a time.
+   * take turns, so a page with many of them never holds more than one place at a time, and one more
+   * for what other hosts add to it.
    * @param signal ends the wait of this request alone.
    */
-  pace(host: string, signal?: AbortSignal): Promise<void>;
+  pace(host: string, signal?: AbortSignal, lane?: RequestLane): Promise<void>;
 }
 
 type Wait = Omit<Attempt, 'pace'>;
@@ -169,12 +179,12 @@ export function createGovernor(options: GovernorOptions): Governor {
       burst: limits.globalBurst,
     };
     let retrying = false;
-    const admit = async (host: string, wait: Wait) => {
+    const admit = async (host: string, wait: Wait, foreign: boolean) => {
       // It may have been given up while it stood in line.
       if (wait.signal.aborted) throw abortError(wait.signal);
       // The source's own buckets first: a slow source must not hold up the global one.
       const source = [
-        { key: `provider:${providerId}`, rate },
+        { key: `${foreign ? 'third-party' : 'provider'}:${providerId}`, rate },
         { key: `host:${host}`, rate },
       ];
       const shared = { key: 'global', rate: global };
@@ -192,21 +202,24 @@ export function createGovernor(options: GovernorOptions): Governor {
     };
     // Time spent waiting for our own limits says nothing about the source.
     let waiting = 0;
-    let line: Promise<void> = Promise.resolve();
+    const ownLine = createRequestLine();
+    const foreignLine = createRequestLine();
     const attempt: Attempt = {
       signal,
       deadline,
-      pace: async (host, own) => {
+      pace: async (host, own, lane = 'document') => {
         const wait = {
           signal: own === undefined ? signal : AbortSignal.any([signal, own]),
           deadline,
         };
         const asked = clock.now();
         waiting += 1;
-        const turn = line.then(() => admit(host, wait));
-        line = turn.catch(() => undefined);
+        const foreign = lane === 'script' || lane === 'ad';
+        const line = foreign ? foreignLine : ownLine;
         try {
-          await turn;
+          await line(lane === 'document' || lane === 'script', wait.signal, () =>
+            admit(host, wait, foreign),
+          );
         } finally {
           // A deadline that ended the wait is judged below, where it must still count as ours.
           if (!signal.aborted) waiting -= 1;
@@ -278,7 +291,7 @@ export function createGovernor(options: GovernorOptions): Governor {
         source(call.providerId).check();
       });
 
-      const deadline = Math.min(call.deadline, clock.now() + limits.deadlineMs);
+      const deadline = Math.min(call.deadline, clock.now() + (call.timeoutMs ?? limits.deadlineMs));
       const expiry = new AbortController();
       const timer = setTimeout(
         () => {

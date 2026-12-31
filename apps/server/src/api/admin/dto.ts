@@ -238,8 +238,16 @@ const report = {
       .describe('Exact external script assets approved only for the indicated session page.')
       .optional(),
     adHosts: z
-      .array(z.object({ pageHost: z.string(), suffix: z.string() }))
-      .describe('Ad-host suffixes loaded as subresources only under the indicated session page.')
+      .array(
+        z.object({
+          pageHost: z.string(),
+          suffix: z.string().optional(),
+          host: z.string().optional(),
+        }),
+      )
+      .describe(
+        'Ad hosts loaded as subresources only under the indicated session page: a `suffix` with all hosts below it, or exactly one `host`.',
+      )
       .optional(),
     maintainers: z
       .array(z.object({ name: z.string(), contact: z.string().nullable() }))

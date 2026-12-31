@@ -63,7 +63,9 @@ export function createInProcessExecutor(
     invoke: ({ entry: { executable }, request, signal, deadline }) => {
       if (executable === undefined) throw new Error('The provider has not been loaded');
       const { provider } = executable;
-      const context = withHandledRequests(createContext(executable, { signal, deadline }));
+      const context = withHandledRequests(
+        createContext(executable, { signal, deadline, operation: request.operation }),
+      );
       switch (request.operation) {
         case 'search':
           return provider.search(request.query, context);

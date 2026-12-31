@@ -2,6 +2,7 @@ import {
   assertActive,
   interactiveRequestSchema,
   ProviderError,
+  readBrowserContent,
   renderRequestSchema,
   scraperRequestSchema,
   type Clock,
@@ -239,8 +240,16 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
     interact: async (request) => {
       const route = await match('browser-session', request);
       const body = route.body ?? '';
+      const status = route.status ?? 200;
+      if (request.result !== undefined) {
+        const type = Object.entries(route.headers ?? {}).find(
+          ([name]) => name.toLowerCase() === 'content-type',
+        );
+        const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body;
+        return { status, html: '', content: readBrowserContent(request.result, type?.[1], bytes) };
+      }
       return {
-        status: route.status ?? 200,
+        status,
         html: typeof body === 'string' ? body : new TextDecoder().decode(body),
       };
     },
