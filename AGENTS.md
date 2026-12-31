@@ -10,7 +10,8 @@ Trickstarr is a self-hosted discovery service for **authorized** distribution so
 including metadata in Brazilian Portuguese. It searches through external providers, returns normalized releases, and
 resolves them to validated magnet links or torrent metadata. It serves one user, on hardware that this user owns.
 
-It never transfers payloads. It is no download client, media library, generic crawler or source catalog, and uses no LLM.
+It never transfers payloads. If the operator has configured Gardarr, it can hand a magnet link to it, when the operator asks for it
+([ADR 041](docs/adr/041-gardarr-integration.md)). It is no download client, media library, generic crawler or source catalog, and uses no LLM.
 It has no mandatory external service. It never bypasses CAPTCHAs, authentication or other access controls.
 
 **This repository and its image contain no real source integration,** no catalog of sources and no infringing content.
@@ -49,7 +50,8 @@ code. Lint and `pnpm check:deps` enforce this; never relax a boundary to make a 
 
 - **The application owns** contracts, lifecycle, domain model, orchestration and policies: caching, throttling, pagination,
   health, challenges. The core has no branch for a particular provider.
-- Only the shared scraper drives a browser, only the cache talks to Redis, and only one file imports plugin code, in the process of the plugin.
+- Only the shared scraper drives a browser, only the cache talks to Redis, only the client in `infrastructure/gardarr` talks to Gardarr, and only
+  one file imports plugin code, in the process of the plugin.
 - Prefer injected dependencies, small cohesive functions, explicit types, typed errors and immutable data. Avoid
   speculative abstractions and mutable global state.
 - Validate with runtime schemas at every trust boundary. Transport DTOs stay apart from the domain and the SDK.
@@ -135,8 +137,8 @@ that this is a sandbox or a security boundary, in code, UI or documentation. Dig
 - **All requests to sources go through the shared scraper.** HTTP first, Chromium only where it is necessary.
 - **The network policy fails closed** ([ADR 006](docs/adr/006-network-security.md)): HTTPS to declared hosts only, checked for
   every redirect and subresource. Private, link-local and metadata addresses and DNS rebinding are refused. No API takes an
-  arbitrary URL. The only exception: private addresses that the operator lists for a plugin registry. It never extends to the
-  scraper or a provider (ADR 032).
+  arbitrary URL. The only exceptions: private addresses that the operator lists for a plugin registry (ADR 032) or for Gardarr (ADR 041). They never
+  extend to the scraper or a provider.
 - **Chromium always runs in its sandbox,** with an isolated context for each render. No cookies survive, and no payload or
   executable is downloaded. Ad blocking is for safety and never a way around restrictions.
 - **Respect sources:** their terms, `Retry-After`, robots policies where they apply, and access restrictions. Retry only
@@ -161,6 +163,18 @@ that this is a sandbox or a security boundary, in code, UI or documentation. Dig
   stored, and metadata known from the search is kept, or its loss is stated
   ([ADR 015](docs/adr/015-artifact-resolution.md), [ADR 017](docs/adr/017-release-identity.md)).
 
+## Gardarr
+
+Optional, and absent without its section in the configuration ([ADR 041](docs/adr/041-gardarr-integration.md)).
+
+- **It belongs to the core.** SDK, provider context, process protocol and manifest know nothing of it. No plugin chooses a node, category,
+  tag or directory, or causes a request.
+- **Only a valid magnet link with the expected v1 hash is sent,** written anew by the server and checked in the function that sends it.
+- **Fixed operations only:** read nodes, categories, tags and one torrent, and add one. Never a general request, `PUT` or `DELETE`. Never add twice by itself:
+  what nobody confirmed is `uncertain`.
+- The token can also delete torrents, and a plugin without sandbox can read it. The maintainer has accepted this. Never claim that it is impossible.
+- Tests use a local fake and synthetic links, never a real Gardarr.
+
 ## API, authentication and secrets
 
 - **One user, two secrets:** `TRICKSTARR_API_KEY` for applications, `TRICKSTARR_PASSWORD` for the operator. Neither works in
@@ -177,7 +191,7 @@ that this is a sandbox or a security boundary, in code, UI or documentation. Dig
   | `/api/v1`, `/torznab`, `/metrics` | API key; Torznab also in the query, and signed links for downloads          |
   | `/docs`, `/openapi.json`          | HTTP Basic as `admin`, with the password                                    |
   | `/admin/v1`                       | The same, and a CSRF header for changes                                     |
-  | `/ui`                             | Static files; `/ui/api` takes a session from the password, and a CSRF token |
+  | `/ui`                             | Static files; `/ui/api` takes a session from the password, and a CSRF token. Gardarr is only here |
 
 - **Never log** secrets, cookies, signed URLs, queries, references, magnet links or raw pages. Redact at the source.
 - **OpenAPI comes from the route schemas.** Swagger UI is served from the image, without CDN, external validator or stored
@@ -260,7 +274,8 @@ Every push to `main` is released automatically once all gates pass
 
 **The MVP is issues #1 to #19 without #18, plus the hardening in #24 and the web UI in #39.** Its features are frozen: more needs
 explicit approval, and an ADR where it applies. The plugin system came from #10 (store), #11 (sources), #12 (administrative API),
-#13 (declarative mode), #14 (lifecycle) and #19 (recovery). [Final acceptance](docs/final-acceptance.md) has the evidence. The
+#13 (declarative mode), #14 (lifecycle) and #19 (recovery). [Final acceptance](docs/final-acceptance.md) has the evidence. The maintainer approved sending to Gardarr as an exception
+([ADR 041](docs/adr/041-gardarr-integration.md)). The
 packaging and release work in #8 and the final acceptance in #9 decide about the first public release.
 
 **After the MVP.** Do not start or prepare any of these without an assignment:
@@ -269,6 +284,7 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
 - `linux/arm64` images (#38)
 - Recent releases and search by external IDs in the SDK (#43)
 - Several replicas and distributed coordination
+- For Gardarr: sending from the REST API, several at once, progress, `.torrent` files
 - Isolation of plugins from each other and from the server, as in containers
 - External metadata services, progressive search (SSE), search profiles, and a plugin marketplace
 
@@ -283,5 +299,6 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
   [033](docs/adr/033-registry-version-listing.md), [035](docs/adr/035-plugin-processes.md)
 - **API, sessions, diagnostics:** [018](docs/adr/018-http-api.md), [021](docs/adr/021-operator-sessions.md), [023](docs/adr/023-administrative-api.md), [025](docs/adr/025-provider-diagnostics.md), [040](docs/adr/040-session-timeline-and-exact-ad-hosts.md)
 - **Web UI:** [020](docs/adr/020-web-ui.md)
+- **Gardarr:** [041](docs/adr/041-gardarr-integration.md)
 - **Deployment and operation:** [007](docs/adr/007-configuration-and-persistence.md), [012](docs/adr/012-container-distribution.md), [028](docs/adr/028-observability.md), [030](docs/adr/030-continuous-release.md), [031](docs/adr/031-corresponding-source.md)
 - **Name:** [029](docs/adr/029-project-name.md). Old spellings that remain there are intentional.
