@@ -1,3 +1,4 @@
+import type { AdHost } from '@trickstarr/sdk';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import {
   CDN,
@@ -46,11 +47,11 @@ const offer = reply(
    </script></body>`,
 );
 
-function scraper(withAds: boolean) {
+function scraper(withAds: boolean, declared: readonly AdHost[] = adHosts) {
   return under.scraper('scoped', {
     capabilities,
     allowedHosts: [SITE, CDN],
-    ...(withAds ? { adHosts } : {}),
+    ...(withAds ? { adHosts: [...declared] } : {}),
   });
 }
 
@@ -87,6 +88,22 @@ it('refuses the same ad-host subresource when no ad hosts are declared', async (
   });
   expect(result?.html).toContain('id="adfail"');
   expect(network.paths(AD)).toEqual([]);
+});
+
+it.each([
+  ['that host', AD, '#adok'],
+  ['a parent of it', SUFFIX, '#adfail'],
+])('loads from an ad host that is declared exactly only if it is %s', async (_name, host, seen) => {
+  network.routes.set(`${CDN}/offer`, offer);
+  const result = await scraper(true, [{ pageHost: CDN, host }]).interact?.({
+    host: SITE,
+    path: '/',
+    steps: [
+      { click: '#start', destination: { host: CDN, pathPrefix: '/offer', waitForSelector: seen } },
+    ],
+  });
+  expect(result?.html).toContain(`id="${seen.slice(1)}"`);
+  expect(network.paths(AD)).toEqual(host === AD ? ['/px'] : []);
 });
 
 it('drops ad Set-Cookie headers, ignores ad refusals for source cooldown, and refuses top-level ad navigation', async () => {

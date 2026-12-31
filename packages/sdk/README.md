@@ -83,7 +83,8 @@ approved redirect hop. All steps run in one disposable context under the same ho
 deadline and budgets, with no retries and no cross-host cookies or `Referer`.
 
 With SDK `^0.4.0`, a manifest may also declare `browserScripts` (`{ pageHost, host, path }`) and
-`adHosts` (`{ pageHost, suffix }`). They load **only as subresources** of declared `pageHost`
+`adHosts` (`{ pageHost, suffix }` for a host and all below it, or `{ pageHost, host }` for exactly one,
+SDK `^0.5.0`). They load **only as subresources** of declared `pageHost`
 pages in `interact` sessions — never as top-level documents, `fetch`/`render` targets or iframe
 documents. They carry no session cookies or `Referer`, drop `Set-Cookie`, and count against session
 request/byte budgets, of which scripts and ads get only a share ([ADR 039](../../docs/adr/039-session-budgets.md)). See [ADR 034](../../docs/adr/034-interactive-browser-sessions.md) and
@@ -91,22 +92,22 @@ request/byte budgets, of which scripts and ads get only a share ([ADR 039](../..
 
 ## Manifest
 
-| Field                       | Meaning                                                                                                              |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `manifestVersion`           | `1`                                                                                                                  |
-| `id`                        | Lowercase, hyphenated, at most 40 characters                                                                         |
-| `version`                   | Exact SemVer                                                                                                         |
-| `sdk`                       | Supported SDK range with an upper bound, such as `^0.5.0`                                                            |
-| `categories`                | `movie`, `series`, `game`                                                                                            |
-| `capabilities`              | `transports` (`http`, `browser`, `browser-session`), `httpMethods` (default `['GET']`), `pagination`, `searchFields` |
-| `allowedHosts`              | Exact hostnames; no wildcards, IP addresses or local names                                                           |
-| `redirectHops`              | Optional 1–8 approved `{ source, via, destination, pathPrefix? }` rules for `via.redirect` (`browser-session` only)  |
-| `browserScripts`            | Optional 1–8 `{ pageHost, host, path }` exact script URLs loadable as subresources on a `pageHost` session page      |
-| `adHosts`                   | Optional 1–12 `{ pageHost, suffix }` ad-host suffixes loadable as subresources only on a `pageHost` session page     |
-| `ratePolicy`, `cachePolicy` | Requests to the runtime, which enforces its own ceilings                                                             |
-| `configSchema`              | JSON Schema (2020-12) for an object; only local `$ref`                                                               |
-| `maintainers`               | At least one `{ name, contact? }`                                                                                    |
-| `deprecation`               | Optional `{ since, message, removalDate?, replacementId? }`                                                          |
+| Field                       | Meaning                                                                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `manifestVersion`           | `1`                                                                                                                              |
+| `id`                        | Lowercase, hyphenated, at most 40 characters                                                                                     |
+| `version`                   | Exact SemVer                                                                                                                     |
+| `sdk`                       | Supported SDK range with an upper bound, such as `^0.5.0`                                                                        |
+| `categories`                | `movie`, `series`, `game`                                                                                                        |
+| `capabilities`              | `transports` (`http`, `browser`, `browser-session`), `httpMethods` (default `['GET']`), `pagination`, `searchFields`             |
+| `allowedHosts`              | Exact hostnames; no wildcards, IP addresses or local names                                                                       |
+| `redirectHops`              | Optional 1–8 approved `{ source, via, destination, pathPrefix? }` rules for `via.redirect` (`browser-session` only)              |
+| `browserScripts`            | Optional 1–8 `{ pageHost, host, path }` exact script URLs loadable as subresources on a `pageHost` session page                  |
+| `adHosts`                   | Optional 1–12 `{ pageHost, suffix }` or `{ pageHost, host }` ad hosts loadable as subresources only on a `pageHost` session page |
+| `ratePolicy`, `cachePolicy` | Requests to the runtime, which enforces its own ceilings                                                                         |
+| `configSchema`              | JSON Schema (2020-12) for an object; only local `$ref`                                                                           |
+| `maintainers`               | At least one `{ name, contact? }`                                                                                                |
+| `deprecation`               | Optional `{ since, message, removalDate?, replacementId? }`                                                                      |
 
 Set `additionalProperties: false` in `configSchema` so that typos are rejected.
 

@@ -38,7 +38,10 @@ const extras = computed(() => {
     rows.push({
       label: 'Ad hosts',
       text: manifest.adHosts
-        .map(({ pageHost, suffix }) => `${pageHost} → ${suffix}, *.${suffix}`)
+        .map(
+          ({ pageHost, suffix, host }) =>
+            `${pageHost} → ${suffix ? `${suffix}, *.${suffix}` : (host ?? '')}`,
+        )
         .join(', '),
     });
   }

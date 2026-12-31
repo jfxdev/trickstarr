@@ -97,12 +97,12 @@ const browserScriptSchema = z
 
 export type BrowserScript = z.output<typeof browserScriptSchema>;
 
-const adHostSchema = z
-  .strictObject({
-    pageHost: exactHostname,
-    suffix: exactHostname,
-  })
-  .readonly();
+const adHostSchema = z.union([
+  /** The host and everything below it. */
+  z.strictObject({ pageHost: exactHostname, suffix: exactHostname }).readonly(),
+  /** Exactly this host. */
+  z.strictObject({ pageHost: exactHostname, host: exactHostname }).readonly(),
+]);
 
 export type AdHost = z.output<typeof adHostSchema>;
 
@@ -141,7 +141,7 @@ export const providerManifestSchema = z
       .optional(),
     /** Exact script assets a session page may load from a separate host, as subresources only. */
     browserScripts: z.array(browserScriptSchema).min(1).max(8).readonly().optional(),
-    /** Ad-host suffixes a session page may load as subresources only, never as navigation. */
+    /** Ad hosts, exact or by suffix, that a session page may load as subresources only, never as navigation. */
     adHosts: z.array(adHostSchema).min(1).max(12).readonly().optional(),
     ratePolicy: ratePolicySchema,
     cachePolicy: cachePolicySchema,
@@ -207,12 +207,17 @@ export const providerManifestSchema = z
     if (
       adHosts !== undefined &&
       (!interactive ||
-        new Set(adHosts.map(({ pageHost, suffix }) => `${pageHost}:${suffix}`)).size !==
-          adHosts.length ||
+        new Set(
+          adHosts.map((ad) =>
+            JSON.stringify('host' in ad ? [ad.pageHost, ad.host] : [ad.pageHost, '*', ad.suffix]),
+          ),
+        ).size !== adHosts.length ||
         adHosts.some(
-          ({ pageHost, suffix }) =>
-            !allowedHosts.includes(pageHost) ||
-            allowedHosts.some((host) => host === suffix || host.endsWith(`.${suffix}`)),
+          (ad) =>
+            !allowedHosts.includes(ad.pageHost) ||
+            ('host' in ad
+              ? allowedHosts.includes(ad.host)
+              : allowedHosts.some((host) => host === ad.suffix || host.endsWith(`.${ad.suffix}`))),
         ))
     ) {
       reject(

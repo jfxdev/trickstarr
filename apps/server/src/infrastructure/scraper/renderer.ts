@@ -21,13 +21,20 @@ import {
 import type { BrowserContext, Page, Request, Response, Route } from 'playwright-core';
 import { sleep, SourceFailure } from '../../application/network/failure.js';
 import type { Attempt } from '../../application/network/governor.js';
+import type { SessionEvent, SessionPhase } from '../../application/network/session-timeline.js';
 import { followActivatedAnchor } from './activated-anchor.js';
 import type { AdBlocker } from './ad-blocker.js';
 import type { BrowserPool } from './browser-pool.js';
 import { abortable, type Dialer } from './dialer.js';
 import { openEgressProxy, type EgressProxy } from './egress-proxy.js';
 import { failureOf } from './outcome.js';
-import { isAllowedUrl, isReadMethod, MAX_TARGET_LENGTH, targetUrl } from './target.js';
+import {
+  coversAdHost,
+  isAllowedUrl,
+  isReadMethod,
+  MAX_TARGET_LENGTH,
+  targetUrl,
+} from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
 
@@ -45,8 +52,6 @@ export interface RendererOptions {
   readonly maxBytes: number;
 }
 
-export type SessionPhase = 'load' | 'wait' | 'click' | 'destination';
-
 export interface RenderCall extends Attempt {
   readonly allowedHosts: readonly string[];
   readonly browserScripts?: readonly BrowserScript[];
@@ -54,6 +59,8 @@ export interface RenderCall extends Attempt {
   /** Told what a finished render refused, for diagnostics. */
   readonly onBlocked: (counts: { readonly ads: number; readonly denied: number }) => void;
   readonly onDocument?: (step: number, host: string, status: number) => void;
+  /** Told how a session went, whether it succeeded or not. */
+  readonly onSession?: (events: readonly SessionEvent[]) => void;
   readonly onScript?: (host: string, path: string, status: number) => void;
   readonly onStepFailure?: (step: number, phase: SessionPhase) => void;
 }
@@ -96,6 +103,9 @@ interface Traffic {
   openingDocument: Response | undefined;
   step: number;
   phase: SessionPhase;
+  readonly events: SessionEvent[];
+  /** When the last event was, or the start. */
+  since: number;
 }
 
 function tooLarge(): SourceFailure {
@@ -112,6 +122,12 @@ export function createRenderer(options: RendererOptions): Renderer {
     traffic.ending ??= reason;
     traffic.stop.abort();
     void context?.close().catch(() => undefined);
+  }
+
+  function note(traffic: Traffic, host: string, status: number | null): void {
+    const { step, phase, since } = traffic;
+    traffic.since = clock.now();
+    traffic.events.push({ step, phase, host, status, durationMs: traffic.since - since });
   }
 
   function judge(response: Response, text: string): SourceFailure | undefined {
@@ -219,11 +235,7 @@ export function createRenderer(options: RendererOptions): Renderer {
         url.hash === '' &&
         mainHost !== undefined &&
         !call.allowedHosts.includes(url.hostname) &&
-        call.adHosts.some(
-          ({ pageHost, suffix }) =>
-            pageHost === mainHost &&
-            (url.hostname === suffix || url.hostname.endsWith(`.${suffix}`)),
-        )
+        call.adHosts.some((ad) => ad.pageHost === mainHost && coversAdHost(ad, url.hostname))
       ) {
         if (proxy.approveAd(url)) {
           await route.continue();
@@ -315,6 +327,7 @@ export function createRenderer(options: RendererOptions): Renderer {
       }
       const url = parseUrl(response.url());
       if (interactive && url !== undefined && call.allowedHosts.includes(url.hostname)) {
+        note(traffic, url.hostname, status);
         call.onDocument?.(traffic.step, url.hostname, status);
       }
       if (status >= 300 && status < 400) {
@@ -905,6 +918,8 @@ export function createRenderer(options: RendererOptions): Renderer {
       openingDocument: undefined,
       step: 0,
       phase: 'load',
+      events: [],
+      since: clock.now(),
     };
     let opened: BrowserContext | undefined;
     const proxy = await openEgressProxy({
@@ -1009,9 +1024,13 @@ export function createRenderer(options: RendererOptions): Renderer {
         },
       );
     } catch (error) {
-      if (interactive) call.onStepFailure?.(traffic.step, traffic.phase);
+      if (interactive) {
+        note(traffic, traffic.events.at(-1)?.host ?? request.host, null);
+        call.onStepFailure?.(traffic.step, traffic.phase);
+      }
       throw error;
     } finally {
+      if (interactive) call.onSession?.(traffic.events);
       call.onBlocked({ ads: traffic.ads, denied: traffic.denied + proxy.denied });
       await proxy.close();
     }

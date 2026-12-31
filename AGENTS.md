@@ -281,7 +281,7 @@ packaging and release work in #8 and the final acceptance in #9 decide about the
 - **Plugins:** [010](docs/adr/010-plugin-format.md), [016](docs/adr/016-plugin-store.md), [019](docs/adr/019-plugin-artifact-sources.md),
   [022](docs/adr/022-plugin-lifecycle.md), [024](docs/adr/024-declarative-plugins.md), [026](docs/adr/026-plugin-recovery.md), [032](docs/adr/032-private-registries.md),
   [033](docs/adr/033-registry-version-listing.md), [035](docs/adr/035-plugin-processes.md)
-- **API, sessions, diagnostics:** [018](docs/adr/018-http-api.md), [021](docs/adr/021-operator-sessions.md), [023](docs/adr/023-administrative-api.md), [025](docs/adr/025-provider-diagnostics.md)
+- **API, sessions, diagnostics:** [018](docs/adr/018-http-api.md), [021](docs/adr/021-operator-sessions.md), [023](docs/adr/023-administrative-api.md), [025](docs/adr/025-provider-diagnostics.md), [040](docs/adr/040-session-timeline-and-exact-ad-hosts.md)
 - **Web UI:** [020](docs/adr/020-web-ui.md)
 - **Deployment and operation:** [007](docs/adr/007-configuration-and-persistence.md), [012](docs/adr/012-container-distribution.md), [028](docs/adr/028-observability.md), [030](docs/adr/030-continuous-release.md), [031](docs/adr/031-corresponding-source.md)
 - **Name:** [029](docs/adr/029-project-name.md). Old spellings that remain there are intentional.

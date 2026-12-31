@@ -14,6 +14,9 @@ Inspect a staged plugin's manifest through the plugin installation preview.
   regular provider calls. **Recent errors** holds up to ten failures per provider, newest first,
   including admission failures. Entries have an operation, time and typed code. The history and
   counters live in memory and start over on restart.
+- **Last browser session** lists the documents of the last session of a provider with `browser-session`: step, phase,
+  hostname, status and the time since the one before. `failed` marks where it ended without one. Paths, queries and
+  content are not kept ([ADR 040](adr/040-session-timeline-and-exact-ad-hosts.md)). It is gone after a restart.
 - **Reset circuit** clears ordinary failure state after cooldown, while both the provider and the
   source are idle. Queued calls count as pending work. Rate limits, challenge and access restrictions,
   and their automatic recovery probes stay in force until a probe succeeds, even if a probe fails
@@ -32,10 +35,10 @@ For scripts or Swagger **Administration**, use HTTP Basic with name `admin` and 
 password. The same-origin UI uses its password session and CSRF token. Both scopes require HTTPS
 unless the operator configured insecure local HTTP. The API key does not grant diagnostic access.
 
-| Method and path                   | Use                                                                     |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `GET /admin/v1/diagnostics/{id}`  | Manifest validation, circuit status, counters and typed recent failures |
-| `POST /admin/v1/diagnostics/{id}` | One diagnostic action. Include `X-Trickstarr-CSRF: 1`                   |
+| Method and path                   | Use                                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /admin/v1/diagnostics/{id}`  | Manifest validation, circuit status, counters, typed recent failures and the last browser session |
+| `POST /admin/v1/diagnostics/{id}` | One diagnostic action. Include `X-Trickstarr-CSRF: 1`                                             |
 
 POST accepts `{"action":"health"}`, `{"action":"search","title":"The Paper Lighthouse","category":"movie"}`
 or `{"action":"reset"}`. Its `200` body describes the operation outcome. Provider failures use

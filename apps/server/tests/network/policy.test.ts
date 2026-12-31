@@ -19,6 +19,10 @@ import {
   createSourceState,
   FAILURE_THRESHOLD,
 } from '../../src/application/network/source-state.js';
+import {
+  createSessionTimelines,
+  SESSION_EVENT_LIMIT,
+} from '../../src/application/network/session-timeline.js';
 import { createRateLimiter } from '../../src/application/network/token-bucket.js';
 
 const clock = { now: () => Date.now() };
@@ -942,5 +946,38 @@ describe('governor', () => {
     await vi.advanceTimersByTimeAsync(100);
     await aborted;
     await closing;
+  });
+});
+
+describe('session timelines', () => {
+  const event = {
+    step: 1,
+    phase: 'click',
+    host: 'a.example',
+    status: 200,
+    durationMs: 1.4,
+  } as const;
+
+  it('keep the latest entries of the last session, with nothing else in them', () => {
+    const timelines = createSessionTimelines();
+    expect(timelines.of('a')).toBeUndefined();
+    timelines.record('a', [event]);
+    timelines.record(
+      'a',
+      Array.from({ length: SESSION_EVENT_LIMIT + 3 }, (_, step) => ({
+        ...{ ...event, step, durationMs: -5 },
+        ...{ url: 'https://a.example/?token=secret' },
+      })),
+    );
+    const kept = timelines.of('a');
+    expect(kept).toHaveLength(SESSION_EVENT_LIMIT);
+    expect(kept?.[0]).toEqual({ ...event, step: 3, durationMs: 0 });
+  });
+
+  it('are kept for a limited number of providers', () => {
+    const timelines = createSessionTimelines();
+    for (let i = 0; i < 101; i += 1) timelines.record(`p${String(i)}`, [event]);
+    expect(timelines.of('p0')).toBeUndefined();
+    expect(timelines.of('p1')).toEqual([{ ...event, durationMs: 1 }]);
   });
 });

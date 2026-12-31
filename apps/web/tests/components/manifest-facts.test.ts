@@ -31,7 +31,10 @@ describe('ManifestFacts session declarations', () => {
         { source: 'a.example', via: 'a.example', destination: 'b.example', pathPrefix: '/go' },
       ],
       browserScripts: [{ pageHost: 'a.example', host: 'js.example', path: '/a.js' }],
-      adHosts: [{ pageHost: 'a.example', suffix: 'ads.example' }],
+      adHosts: [
+        { pageHost: 'a.example', suffix: 'ads.example' },
+        { pageHost: 'a.example', host: 'ad.example' },
+      ],
     });
     expect(text).toContain('Redirect hops');
     expect(text).toContain('a.example → jump.example → b.example');
@@ -40,7 +43,8 @@ describe('ManifestFacts session declarations', () => {
     expect(text).toContain('External scripts');
     expect(text).toContain('a.example → js.example/a.js');
     expect(text).toContain('Ad hosts');
-    expect(text).toContain('a.example → ads.example, *.ads.example');
+    expect(text).toContain('a.example → ads.example, *.ads.example, a.example → ad.example');
+    expect(text).not.toContain('*.ad.example');
   });
 
   it('omits optional sections when none are declared', async () => {

@@ -360,7 +360,10 @@ describe('session declarations in preview mapping', () => {
             { source: 'a.example', via: 'a.example', destination: 'b.example', pathPrefix: '/go' },
           ],
           browserScripts: [{ pageHost: 'a.example', host: 'js.example', path: '/a.js' }],
-          adHosts: [{ pageHost: 'a.example', suffix: 'ads.example' }],
+          adHosts: [
+            { pageHost: 'a.example', suffix: 'ads.example' },
+            { pageHost: 'a.example', host: 'ad.example' },
+          ],
         },
       },
       installation: 'new',
@@ -373,6 +376,9 @@ describe('session declarations in preview mapping', () => {
     expect(mapped.browserScripts).toEqual([
       { pageHost: 'a.example', host: 'js.example', path: '/a.js' },
     ]);
-    expect(mapped.adHosts).toEqual([{ pageHost: 'a.example', suffix: 'ads.example' }]);
+    expect(mapped.adHosts).toEqual([
+      { pageHost: 'a.example', suffix: 'ads.example' },
+      { pageHost: 'a.example', host: 'ad.example' },
+    ]);
   });
 });

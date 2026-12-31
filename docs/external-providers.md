@@ -65,7 +65,7 @@ The [SDK reference](../packages/sdk/README.md) describes the manifest, data and 
   steps inside `allowedHosts`, and manifest-declared `browserScripts`/`adHosts` subresources. All
   three are visible to the operator during plugin approval and require `"sdk": "^0.4.0"`.
   SDK `0.5.0` ([ADR 038](adr/038-session-values-and-results.md)) adds paths into nested JSON, attributes of
-  the document as values, and a final document as JSON or text.
+  the document as values, a final document as JSON or text, and exact `adHosts`.
   See [ADR 034](adr/034-interactive-browser-sessions.md) and
   [ADR 036](adr/036-session-hops-navigation-and-subresources.md).
 - Return one bounded page per call. Do not retry, schedule or start background work.

@@ -42,6 +42,7 @@ function reports({
   circuit,
   metrics,
   errors,
+  session,
 }: DiagnosticStatusDto) {
   const facts = [
     `${version} · ${lifecycle}`,
@@ -66,6 +67,12 @@ function reports({
           ({ at, operation, code }) => `${new Date(at).toLocaleString()} · ${operation} · ${code}`,
         )
       : ['No errors.'],
+    ...(session.length && {
+      'Last browser session': session.map(
+        ({ step, phase, host, status, durationMs }) =>
+          `Step ${String(step)} · ${phase} · ${host} · ${String(status ?? 'failed')} · ${String(durationMs)} ms`,
+      ),
+    }),
   };
 }
 

@@ -87,6 +87,7 @@ describe('provider diagnostics through shared admission', () => {
     const resetCircuit = vi.fn(() => 'reset' as const);
     const diagnostics = diagnosticsFor({
       resetCircuit,
+      timeline: () => undefined,
       status: (providerId) => ({
         providerId,
         health: 'unavailable',

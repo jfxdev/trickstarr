@@ -13,7 +13,7 @@ import { exchange } from './exchange.js';
 import { readSingleRedirect } from './http-client.js';
 import { SCANNED_CHARACTERS, type Answer } from './outcome.js';
 import { sessionBudget } from './session-budget.js';
-import { isAllowedUrl, isReadMethod } from './target.js';
+import { coversAdHost, isAllowedUrl, isReadMethod } from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
 
@@ -39,7 +39,7 @@ export interface EgressProxyOptions {
   readonly allowedHosts: readonly string[];
   /** Exact script assets a session page may load from a separate host, as subresources only. */
   readonly scripts?: readonly BrowserScript[];
-  /** Ad-host suffixes a session page may load as subresources only, never as navigation. */
+  /** Ad hosts a session page may load as subresources only, never as navigation. */
   readonly adHosts?: readonly AdHost[];
   /** Requests that may be made, and bytes that may be received, by all hosts together. */
   readonly maxRequests: number;
@@ -188,11 +188,10 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   const judgements = new Set<Promise<void>>();
   const scriptHosts = [...new Set((options.scripts ?? []).map(({ host }) => host))];
   const approvedScripts = new Map<string, number>();
-  const adSuffixes = [...new Set((options.adHosts ?? []).map(({ suffix }) => suffix))];
   const approvedAds = new Map<string, number>();
   const usedRedirects = new Set<string>();
   const matchesAd = (host: string): boolean =>
-    adSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+    (options.adHosts ?? []).some((ad) => coversAdHost(ad, host));
   const addToken = (map: Map<string, number>, key: string): void => {
     map.set(key, (map.get(key) ?? 0) + 1);
   };

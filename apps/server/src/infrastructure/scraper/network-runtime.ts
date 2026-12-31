@@ -18,6 +18,10 @@ import {
 } from '../../application/network/governor.js';
 import type { RecordOperation } from '../../application/instrumentation.js';
 import type { NetworkLimits } from '../../application/network/limits.js';
+import {
+  createSessionTimelines,
+  type SessionEvent,
+} from '../../application/network/session-timeline.js';
 import type { ScraperCall, ScraperFactory } from '../../application/ports.js';
 import { createAdBlocker } from './ad-blocker.js';
 import { createBrowserPool } from './browser-pool.js';
@@ -47,6 +51,8 @@ export interface NetworkRuntimeOptions extends NetworkOverrides {
 export interface NetworkRuntime {
   readonly scrapers: ScraperFactory;
   status(providerId: string): SourceStatus;
+  /** The last browser session of a provider, if there was one. */
+  timeline(providerId: string): readonly SessionEvent[] | undefined;
   readonly load: Governor['load'];
   readonly resetCircuit: Governor['resetCircuit'];
   close(graceMs: number): Promise<void>;
@@ -119,6 +125,8 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
       logger.warn('source health changed', { providerId, health, retryAfterMs });
     },
   });
+
+  const timelines = createSessionTimelines();
 
   /** Records what our own policy refused, which usually means a provider needs attention. */
   async function reporting<T>(providerId: string, work: () => Promise<T>): Promise<T> {
@@ -214,6 +222,9 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
               onDocument: (step, host, status) => {
                 logger.debug('browser session document', { providerId, step, host, status });
               },
+              onSession: (events) => {
+                timelines.record(providerId, events);
+              },
               onScript: (host, path, status) => {
                 logger.debug('browser approved script', { providerId, host, path, status });
               },
@@ -229,6 +240,7 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
   return Object.freeze({
     scrapers: Object.freeze({ create }),
     status: (providerId: string) => governor.status(providerId),
+    timeline: (providerId: string) => timelines.of(providerId),
     load: () => governor.load(),
     resetCircuit: (providerId: string) => governor.resetCircuit(providerId),
     close: async (graceMs: number) => {
