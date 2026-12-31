@@ -18,7 +18,7 @@ import {
 } from '../../application/network/governor.js';
 import type { RecordOperation } from '../../application/instrumentation.js';
 import type { NetworkLimits } from '../../application/network/limits.js';
-import type { ScraperFactory } from '../../application/ports.js';
+import type { ScraperCall, ScraperFactory } from '../../application/ports.js';
 import { createAdBlocker } from './ad-blocker.js';
 import { createBrowserPool } from './browser-pool.js';
 import { createDialer, systemNetworkIo, type NetworkIo } from './dialer.js';
@@ -37,7 +37,7 @@ export interface NetworkOverrides {
 }
 
 export interface NetworkRuntimeOptions extends NetworkOverrides {
-  readonly limits: NetworkLimits;
+  readonly limits: NetworkLimits & { readonly resolutionSessionDeadlineMs?: number };
   readonly clock: Clock;
   readonly logger: Logger;
   readonly env: NodeJS.ProcessEnv;
@@ -132,10 +132,7 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
     }
   }
 
-  function create(
-    manifest: ProviderManifest,
-    call: { readonly signal: AbortSignal; readonly deadline: number },
-  ): ScopedScraper {
+  function create(manifest: ProviderManifest, call: ScraperCall): ScopedScraper {
     const { id: providerId, allowedHosts, ratePolicy: policy } = manifest;
     const base = { providerId, policy, signal: call.signal, deadline: call.deadline };
     const active = () => {
@@ -203,7 +200,9 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
           ) {
             throw new PolicyViolation('A session step is not limited to declared hosts');
           }
-          return governor.run(browserCall, (attempt) =>
+          const timeoutMs =
+            call.operation === 'resolve' ? limits.resolutionSessionDeadlineMs : undefined;
+          return governor.run({ ...browserCall, timeoutMs }, (attempt) =>
             render.interact(request, {
               ...attempt,
               allowedHosts,

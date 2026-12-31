@@ -60,7 +60,7 @@ All optional. These are the defaults, with the highest accepted value:
 ```yaml
 search:
   deadlineMs: 30000 # 60000, for a whole search
-  providerTimeoutMs: 25000 # 60000, for one call of a provider in any operation
+  providerTimeoutMs: 25000 # 60000, for one search or health call, queue included
   concurrency: 8 # 32 provider calls at once, searches, resolutions and probes together
   providerConcurrency: 2 # 4 for one provider
   queueSize: 100 # 1000 calls waiting

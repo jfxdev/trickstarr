@@ -269,6 +269,7 @@ async function assemble(
     record: metrics.record,
     refusals,
     limits: settings.search,
+    resolveTimeoutMs: settings.resolution.providerTimeoutMs,
   });
   const runner = createPluginRunner({
     logger: scopedLogger(),

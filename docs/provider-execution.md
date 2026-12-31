@@ -20,7 +20,8 @@ outcome.provider; // { id, version }
 - `search`, `resolve` and `health` never reject. `Promise.all` over several providers is safe.
 - All operations share the slots, the queue and the limit on calls that did not return. Do not add a
   queue, a semaphore or a retry loop of your own.
-- A call may take `search.providerTimeoutMs`, waiting for a slot included. For less, abort `signal`, for
+- Search and health use `search.providerTimeoutMs`. Resolve uses the [resolution deadline](resolution.md#settings).
+  Both include the wait for a slot. For less, abort `signal`, for
   example with `AbortSignal.any([caller, AbortSignal.timeout(ms)])`.
 - `error.message` is safe to show. The provider's own message is only in the log.
 - Results are frozen copies.

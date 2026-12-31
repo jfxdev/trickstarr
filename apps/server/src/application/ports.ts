@@ -6,6 +6,7 @@ import type {
   ScopedScraper,
 } from '@trickstarr/sdk';
 import type { PluginFailureCode } from '../domain/managed-plugin.js';
+import type { ProviderOperation } from './instrumentation.js';
 
 /** Describes a provider without importing its code. */
 export interface ProviderDescription {
@@ -66,11 +67,14 @@ export interface ConfigValidator {
   validate(schema: JsonObject, config: unknown): ConfigResult;
 }
 
+export interface ScraperCall {
+  readonly signal: AbortSignal;
+  readonly deadline: number;
+  readonly operation?: ProviderOperation;
+}
+
 export interface ScraperFactory {
-  create(
-    manifest: ProviderManifest,
-    call: { readonly signal: AbortSignal; readonly deadline: number },
-  ): ScopedScraper;
+  create(manifest: ProviderManifest, call: ScraperCall): ScopedScraper;
 }
 
 export interface CacheFactory {

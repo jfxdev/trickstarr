@@ -6,6 +6,7 @@ import { createApplication, type Application } from '@trickstarr/server';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { all, one, parseXml } from '../../apps/server/tests/support/xml.js';
+import { signedIn, uiDirectory } from '../../apps/server/tests/support/ui.js';
 import { API_KEY, captureLogs, ENV, PASSWORD } from '../support/env.js';
 import { pluginDirectory } from '../support/plugin-directory.js';
 import { sampleManifestInput } from '../support/sample-provider.js';
@@ -13,6 +14,7 @@ import { sampleManifestInput } from '../support/sample-provider.js';
 // From a request over a real connection to a plugin that was loaded from its directory, and back.
 const fixture = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const plugins = pluginDirectory();
+const ui = uiDirectory();
 const logs = captureLogs();
 const PUBLIC_URL = 'https://trickstarr.example';
 const key = { 'x-api-key': API_KEY };
@@ -25,7 +27,19 @@ beforeAll(async () => {
     stdin: {
       contents: `
         import { sampleProvider } from './sample-provider.js';
-        export default sampleProvider();
+        const provider = sampleProvider();
+        export default {
+          ...provider,
+          search(query, context) {
+            if (context.deadline - context.clock.now() > 10000) throw new Error('Search deadline');
+            return provider.search(query, context);
+          },
+          resolve(ref, context) {
+            const remaining = context.deadline - context.clock.now();
+            if (remaining <= 40000 || remaining > 50000) throw new Error('Resolution deadline');
+            return provider.resolve(ref, context);
+          },
+        };
       `,
       resolveDir: fixture('../support'),
     },
@@ -43,6 +57,8 @@ beforeAll(async () => {
     version: 1,
     plugins: { allow: [pin] },
     providers: { sample: { enabled: true } },
+    search: { providerTimeoutMs: 10_000 },
+    resolution: { providerTimeoutMs: 50_000 },
   };
   // JSON is valid YAML.
   writeFileSync(config, JSON.stringify(settings));
@@ -63,12 +79,14 @@ beforeAll(async () => {
         }),
     },
     logDestination: logs.destination,
+    uiDirectory: ui.directory,
   });
   address = await application.start();
 });
 afterAll(async () => {
   await application.stop();
   plugins.remove();
+  ui.remove();
 });
 
 interface Release {
@@ -128,6 +146,20 @@ describe('an external provider behind the API', () => {
     const response = await fetch(link.replace(PUBLIC_URL, address), { redirect: 'manual' });
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe(magnet);
+  });
+
+  it('uses the same independent resolution deadline from a signed-in UI session', async () => {
+    const { id, guid } = await search();
+    const { write } = await signedIn(application.app);
+    const response = await fetch(`${address}/ui/api/v1/releases/${id}/resolve`, {
+      method: 'POST',
+      headers: write,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      guid,
+      artifact: { type: 'magnet', uri: magnet },
+    });
   });
 
   it('has left nothing private in the log', () => {

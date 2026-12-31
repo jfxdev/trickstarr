@@ -487,6 +487,22 @@ describe('governor', () => {
     expect(governor.status('a').health).toBe('degraded');
   });
 
+  it.each([
+    [5000, 3000, 3000],
+    [3000, 5000, 3000],
+  ])(
+    'uses the earlier of the selected scraper timeout %d and provider time left %d',
+    async (timeoutMs, remaining, expected) => {
+      const governor = build({ deadlineMs: 2000 });
+      const start = Date.now();
+      const result = governor.run(
+        call({ kind: 'browser', timeoutMs, deadline: start + remaining }),
+        ({ deadline }) => Promise.resolve(deadline),
+      );
+      await expect(result).resolves.toBe(start + expected);
+    },
+  );
+
   it('retries transient failures with backoff', async () => {
     const governor = build();
     const task = vi.fn().mockRejectedValueOnce(transient()).mockResolvedValue('ok');

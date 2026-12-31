@@ -20,6 +20,8 @@ export interface GovernedCall {
   readonly signal: AbortSignal;
   /** Epoch milliseconds. */
   readonly deadline: number;
+  /** Server-selected scraper timeout. Also includes the wait for a scraper slot. */
+  readonly timeoutMs?: number | undefined;
   /** Only an idempotent request may be tried again. A render never is: see ADR 003. */
   readonly idempotent: boolean;
 }
@@ -278,7 +280,7 @@ export function createGovernor(options: GovernorOptions): Governor {
         source(call.providerId).check();
       });
 
-      const deadline = Math.min(call.deadline, clock.now() + limits.deadlineMs);
+      const deadline = Math.min(call.deadline, clock.now() + (call.timeoutMs ?? limits.deadlineMs));
       const expiry = new AbortController();
       const timer = setTimeout(
         () => {

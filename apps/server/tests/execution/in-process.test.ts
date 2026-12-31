@@ -77,6 +77,7 @@ describe('in-process execution', () => {
     expect(create).toHaveBeenNthCalledWith(1, manifest, {
       signal: context?.signal,
       deadline: context?.deadline,
+      operation: 'health',
     });
   });
 

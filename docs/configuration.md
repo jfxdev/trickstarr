@@ -59,6 +59,7 @@ refuse `plugins.allow`, `plugins.directory`, `TRICKSTARR_PLUGIN_DIR` and `provid
 If nothing is left below `plugins:`, remove that line too: an empty one stops the start.
 Both modes can also install from [private registries](private-registries.md), which `plugins.registries` lists.
 [Searching](search.md) describes `search:` and the cache.
+[Resolving releases](resolution.md#settings) describes `resolution:` and its provider deadline.
 
 ## Scraper
 
