@@ -3,7 +3,9 @@
 Status: accepted (requested by the maintainer, without an issue, as an exception to the feature freeze of the MVP);
 SDK 0.3.0. Extends
 [ADR 003](003-scraper-lifecycle.md), [ADR 006](006-network-security.md) and
-[ADR 011](011-scraper-requests.md).
+[ADR 011](011-scraper-requests.md). Amended in part by [ADR 036](036-session-hops-navigation-and-subresources.md)
+(SDK 0.4.0) for checkpoint links, scoped one-hop redirects, declarative `navigate` steps and approved
+page subresources.
 
 ## Context
 
@@ -79,7 +81,10 @@ Add the opt-in `browser-session` transport and optional `ScopedScraper.interact`
 - **No CAPTCHA, challenge, login, authentication, or paywall bypass.** Challenges and refusals are
   reported immediately and trigger cooldown.
 - **No external-host redirects, URL-shortener hops, or cross-host continuation outside
-  `allowedHosts`.**
+  `allowedHosts`.** Narrowly amended by [ADR 036](036-session-hops-navigation-and-subresources.md):
+  Chromium still never loads a jump document outside `allowedHosts`; approved `redirectHops` resolve
+  one HTTP redirect outside Chromium and open only a checked target inside `allowedHosts`. Approved
+  `browserScripts` and `adHosts` subresources load as resources only, never as documents.
 - **No cookie or credential sharing.** Cookies and credentials are never accepted from providers,
   exposed to providers, persisted across sessions, or copied across hosts.
 - **No arbitrary JavaScript evaluation or persistent browser profiles.**

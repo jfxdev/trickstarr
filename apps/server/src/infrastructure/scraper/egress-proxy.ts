@@ -1,3 +1,4 @@
+import type { AdHost, BrowserScript, Clock } from '@trickstarr/sdk';
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
@@ -8,8 +9,9 @@ import { SourceFailure } from '../../application/network/failure.js';
 import { Secret } from '../secrets.js';
 import { abortable, HTTPS_PORT, type Dialer } from './dialer.js';
 import { exchange } from './exchange.js';
+import { readSingleRedirect } from './http-client.js';
 import { SCANNED_CHARACTERS, type Answer } from './outcome.js';
-import { isReadMethod } from './target.js';
+import { isAllowedUrl, isReadMethod } from './target.js';
 import type { TlsIdentity } from './tls-identity.js';
 import { PolicyViolation } from './violation.js';
 
@@ -33,6 +35,10 @@ export interface EgressProxyOptions {
   readonly dialer: Dialer;
   readonly identity: TlsIdentity;
   readonly allowedHosts: readonly string[];
+  /** Exact script assets a session page may load from a separate host, as subresources only. */
+  readonly scripts?: readonly BrowserScript[];
+  /** Ad-host suffixes a session page may load as subresources only, never as navigation. */
+  readonly adHosts?: readonly AdHost[];
   /** Requests that may be made, and bytes that may be received, by all hosts together. */
   readonly maxRequests: number;
   readonly maxBytes: number;
@@ -58,6 +64,12 @@ export interface EgressProxy {
   access(): { readonly server: string; readonly username: string; readonly password: string };
   /** How many requests and tunnels our policy refused. */
   readonly denied: number;
+  /** Permits one exact browser GET after its initiating frame and resource type were checked. */
+  approveScript(url: URL): boolean;
+  /** Permits one browser subresource GET to a declared ad host after the renderer vetted it. */
+  approveAd(url: URL): boolean;
+  /** Core-only: one approved HTTP redirect outside Chromium's allowlist, within the same budgets. */
+  redirectOnce(url: URL, host: string, clock: Clock, userAgent: string): Promise<URL>;
   /** Resolves once it is known what every refusal of the source so far means. */
   judged(): Promise<void>;
   /** Resolves once every connection is closed and no request is left running. */
@@ -81,6 +93,7 @@ const HOP_BY_HOP = new Set([
 const DROPPED_FROM_REQUESTS = new Set([...HOP_BY_HOP, 'host']);
 // Playwright answers any challenge with the credentials of the proxy, so no source may pose one.
 const DROPPED_FROM_RESPONSES = new Set([...HOP_BY_HOP, 'www-authenticate']);
+const SCRIPT_DROPPED_HEADERS = new Set([...DROPPED_FROM_RESPONSES, 'set-cookie', 'set-cookie2']);
 const SESSION_DROPPED_HEADERS = new Set([
   ...DROPPED_FROM_REQUESTS,
   'accept-encoding',
@@ -169,6 +182,24 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   const pending = new Map<Duplex, NodeJS.Timeout>();
   const running = new Set<Promise<void>>();
   const judgements = new Set<Promise<void>>();
+  const scriptHosts = [...new Set((options.scripts ?? []).map(({ host }) => host))];
+  const approvedScripts = new Map<string, number>();
+  const adSuffixes = [...new Set((options.adHosts ?? []).map(({ suffix }) => suffix))];
+  const approvedAds = new Map<string, number>();
+  const usedRedirects = new Set<string>();
+  const matchesAd = (host: string): boolean =>
+    adSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  const addToken = (map: Map<string, number>, key: string): void => {
+    map.set(key, (map.get(key) ?? 0) + 1);
+  };
+  const takeToken = (map: Map<string, number>, key: string): boolean => {
+    const count = map.get(key) ?? 0;
+    if (count === 0) return false;
+    if (count === 1) map.delete(key);
+    else map.set(key, count - 1);
+    return true;
+  };
+  type Lane = 'host' | 'script' | 'ad';
   let requests = 0;
   let received = 0;
   let denied = 0;
@@ -232,7 +263,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   }
 
   /** Opens a verified connection to the source, within a time of its own, and asks it. */
-  async function ask(host: string, request: IncomingMessage, signal: AbortSignal) {
+  async function ask(host: string, request: IncomingMessage, signal: AbortSignal, lane: Lane) {
     const late = new AbortController();
     const timer = setTimeout(() => {
       late.abort(new Error('The source took too long to connect'));
@@ -240,8 +271,23 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     const bounded = AbortSignal.any([signal, late.signal]);
     let socket: Socket | undefined;
     try {
-      const headers = await requestHeaders(host, request, bounded);
-      socket = await dialer.dial(host, allowedHosts, bounded);
+      const userAgent = request.headers['user-agent'] ?? 'Trickstarr';
+      // Script and ad lanes never carry the session's cookies, auth or referer to a third host.
+      const headers =
+        lane === 'script'
+          ? ['Accept-Encoding', 'identity', 'User-Agent', userAgent]
+          : lane === 'ad'
+            ? [
+                'Accept-Encoding',
+                request.headers['accept-encoding'] ?? 'identity',
+                'Accept',
+                request.headers['accept'] ?? '*/*',
+                'User-Agent',
+                userAgent,
+              ]
+            : await requestHeaders(host, request, bounded);
+      const hosts = lane === 'script' ? scriptHosts : lane === 'ad' ? [host] : allowedHosts;
+      socket = await dialer.dial(host, hosts, bounded);
       const upstream = await exchange(
         socket,
         {
@@ -271,6 +317,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     host: string,
     request: IncomingMessage,
     response: ServerResponse,
+    lane: Lane,
   ): Promise<void> {
     const gone = new AbortController();
     response.once('close', () => {
@@ -284,8 +331,52 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       if (!signal.aborted) onExhausted(error as Error);
       throw error;
     }
-    const { socket, upstream } = await ask(host, request, signal);
+    const { socket, upstream } = await ask(host, request, signal, lane);
     try {
+      if (lane === 'script') {
+        receive(Buffer.byteLength(upstream.rawHeaders.join('')));
+        signal.throwIfAborted();
+        const contentType = upstream.headers['content-type']
+          ?.split(';', 1)[0]
+          ?.trim()
+          .toLowerCase();
+        const encoding = upstream.headers['content-encoding']?.trim().toLowerCase();
+        if (
+          upstream.statusCode !== 200 ||
+          (encoding !== undefined && encoding !== 'identity') ||
+          !/^(?:application|text)\/(?:x-)?javascript$/u.test(contentType ?? '')
+        ) {
+          // Refuse just this script with an empty 502 so the browser fires `onerror` and the page
+          // carries on; we never pass a redirect or a non-JS body through to the renderer.
+          denied += 1;
+          response.writeHead(502, { 'content-length': '0', connection: 'close' });
+          response.end();
+          return;
+        }
+        upstream.on('data', (chunk: Buffer) => {
+          receive(chunk.byteLength);
+        });
+        response.sendDate = false;
+        response.writeHead(upstream.statusCode ?? 0, upstream.statusMessage, [
+          ...copyHeaders(upstream, SCRIPT_DROPPED_HEADERS),
+          ...['Connection', 'close'],
+        ]);
+        await abortable(pipeline(upstream, response), signal);
+        return;
+      }
+      if (lane === 'ad') {
+        receive(Buffer.byteLength(upstream.rawHeaders.join('')));
+        upstream.on('data', (chunk: Buffer) => {
+          receive(chunk.byteLength);
+        });
+        response.sendDate = false;
+        response.writeHead(upstream.statusCode ?? 0, upstream.statusMessage, [
+          ...copyHeaders(upstream, SCRIPT_DROPPED_HEADERS),
+          ...['Connection', 'close'],
+        ]);
+        await abortable(pipeline(upstream, response), signal);
+        return;
+      }
       const refused = refusalOf(request, upstream);
       const encoding = upstream.headers['content-encoding']?.trim().toLowerCase();
       if (session !== undefined && encoding !== undefined && encoding !== 'identity') {
@@ -339,31 +430,57 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     }
   }
 
+  function reserve(): SourceFailure | undefined {
+    requests += 1;
+    if (requests <= maxRequests) return undefined;
+    const failure = new SourceFailure('UNAVAILABLE', 'The page made too many requests', {
+      impact: 'failure',
+    });
+    onExhausted(failure);
+    return failure;
+  }
+
   function handle(request: IncomingMessage, response: ServerResponse): void {
     const client = request.socket;
     const host = request.headers.host ?? '';
-    requests += 1;
-    if (requests > maxRequests) {
-      onExhausted(
-        new SourceFailure('UNAVAILABLE', 'The page made too many requests', { impact: 'failure' }),
-      );
+    if (reserve() !== undefined) {
       client.destroy();
       return;
     }
     const deniedDocument = (reason: PolicyViolation) => {
       if (isDocument(request)) session?.onDocumentDenied(reason);
     };
+    const target = request.url ?? '';
+    const onAllowed = allowedHosts.includes(host);
+    const approvedScript =
+      !onAllowed &&
+      request.method === 'GET' &&
+      request.headers['sec-fetch-dest'] === 'script' &&
+      !hasBody(request) &&
+      takeToken(approvedScripts, host + target);
+    const fetchDest = request.headers['sec-fetch-dest'];
+    const approvedAd =
+      !onAllowed &&
+      !approvedScript &&
+      isReadMethod(request.method ?? '') &&
+      !hasBody(request) &&
+      fetchDest !== 'document' &&
+      fetchDest !== 'iframe' &&
+      fetchDest !== 'frame' &&
+      matchesAd(host) &&
+      takeToken(approvedAds, host + target);
+    const lane: Lane = approvedScript ? 'script' : approvedAd ? 'ad' : 'host';
     if (
-      !allowedHosts.includes(host) ||
+      (!onAllowed && !approvedScript && !approvedAd) ||
       !isReadMethod(request.method ?? '') ||
       hasBody(request) ||
-      !(request.url ?? '').startsWith('/')
+      !target.startsWith('/')
     ) {
       deniedDocument(new PolicyViolation('The page tried a request that is not allowed'));
       deny(client);
       return;
     }
-    const work = forward(host, request, response)
+    const work = forward(host, request, response, lane)
       .catch((error: unknown) => {
         if (error instanceof PolicyViolation) {
           denied += 1;
@@ -434,7 +551,16 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       return;
     }
     const target = request.url ?? '';
-    if (!allowedHosts.some((host) => target === `${host}:${String(HTTPS_PORT)}`)) {
+    const suffix = `:${String(HTTPS_PORT)}`;
+    const connectHost = target.endsWith(suffix) ? target.slice(0, -suffix.length) : '';
+    if (
+      connectHost === '' ||
+      !(
+        allowedHosts.includes(connectHost) ||
+        scriptHosts.includes(connectHost) ||
+        matchesAd(connectHost)
+      )
+    ) {
       denied += 1;
       answer(client, '403 Forbidden');
       return;
@@ -465,6 +591,44 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     access: () => ({ server: `http://127.0.0.1:${String(port)}`, username: USERNAME, password }),
     get denied() {
       return denied;
+    },
+    approveScript: (url) => {
+      if (
+        !isAllowedUrl(url, scriptHosts) ||
+        url.search !== '' ||
+        url.hash !== '' ||
+        !(options.scripts ?? []).some(
+          ({ host, path }) => host === url.hostname && path === url.pathname,
+        )
+      ) {
+        return false;
+      }
+      addToken(approvedScripts, url.hostname + url.pathname);
+      return true;
+    },
+    approveAd: (url) => {
+      if (!matchesAd(url.hostname) || url.hash !== '') return false;
+      addToken(approvedAds, url.hostname + url.pathname + url.search);
+      return true;
+    },
+    redirectOnce: async (url, host, clock, userAgent) => {
+      stop.signal.throwIfAborted();
+      if (usedRedirects.has(url.href)) {
+        throw new PolicyViolation('The published jump has already been used in this session');
+      }
+      usedRedirects.add(url.href);
+      const exhausted = reserve();
+      if (exhausted !== undefined) throw exhausted;
+      await admit(host, stop.signal);
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(handshakeMs)]);
+      return readSingleRedirect(url, host, {
+        dialer,
+        clock,
+        userAgent,
+        ca,
+        signal,
+        receive,
+      });
     },
     judged: async () => {
       await Promise.all(judgements);

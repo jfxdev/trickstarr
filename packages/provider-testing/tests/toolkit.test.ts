@@ -6,7 +6,7 @@ import {
   createFixtureScraper,
   validateConfig,
 } from '@trickstarr/provider-testing';
-import { ProviderError } from '@trickstarr/sdk';
+import { type BrowserStep, ProviderError } from '@trickstarr/sdk';
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_HOST, sampleManifest } from '../../../tests/support/sample-provider.js';
 
@@ -249,7 +249,10 @@ describe('fixture scraper interactive sessions', () => {
         steps: [{ click: '#next', destination: { host: 'evil.example' } }],
       }),
     ).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    const withCap = createFixtureScraper({ manifest: sessionManifest });
+    const withCap = createFixtureScraper({
+      manifest: sessionManifest,
+      routes: [{ path: '/start', transport: 'browser-session', body: '<p>ok</p>' }],
+    });
     await expect(
       withCap.interact?.({
         ...sessionRequest,
@@ -301,5 +304,122 @@ describe('fixture scraper interactive sessions', () => {
       deadline: 1000,
     });
     await expect(expired.interact?.(sessionRequest)).rejects.toMatchObject({ code: 'TIMEOUT' });
+  });
+});
+
+describe('fixture scraper scoped session extensions', () => {
+  const sessionManifest = {
+    ...manifest,
+    allowedHosts: [SAMPLE_HOST, 'cdn.files.example'],
+    capabilities: { ...manifest.capabilities, transports: ['browser-session'] as const },
+    redirectHops: [
+      { source: SAMPLE_HOST, via: 'jump.files.example', destination: 'cdn.files.example' },
+      {
+        source: SAMPLE_HOST,
+        via: SAMPLE_HOST,
+        destination: 'cdn.files.example',
+        pathPrefix: '/go',
+      },
+    ],
+  };
+  const base = {
+    host: SAMPLE_HOST,
+    path: '/start',
+    steps: [
+      {
+        navigate: {
+          host: 'cdn.files.example',
+          path: '/api/end',
+          query: { code: { fromJson: 'code' } },
+        },
+        destination: { host: 'cdn.files.example', pathPrefix: '/api/end' },
+      },
+    ],
+  };
+
+  it('accepts navigate steps only on declared hosts', async () => {
+    const scraper = createFixtureScraper({
+      manifest: sessionManifest,
+      routes: [{ path: '/start', transport: 'browser-session', body: '<p>ok</p>' }],
+    });
+    await expect(scraper.interact?.(base)).resolves.toMatchObject({ status: 200 });
+    expect(scraper.requests[0]).toMatchObject({ transport: 'browser-session', steps: base.steps });
+
+    await expect(
+      scraper.interact?.({
+        ...base,
+        steps: [
+          {
+            navigate: { host: 'evil.files.example', path: '/api/end' },
+            destination: { host: 'cdn.files.example' },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+    expect(scraper.requests).toHaveLength(1);
+  });
+
+  it('checks via and via.redirect against declared hosts and redirectHops rules', async () => {
+    const scraper = createFixtureScraper({
+      manifest: sessionManifest,
+      routes: [{ path: '/start', transport: 'browser-session', body: '<p>ok</p>' }],
+    });
+    const withVia = (via: BrowserStep['via']) => ({
+      host: SAMPLE_HOST,
+      path: '/start',
+      steps: [
+        {
+          click: '#start',
+          destination: { host: 'cdn.files.example', pathPrefix: '/offer' },
+          via,
+        },
+      ],
+    });
+
+    await expect(
+      scraper.interact?.(withVia({ on: { host: SAMPLE_HOST, pathPrefix: '/jump' }, click: '#go' })),
+    ).resolves.toBeDefined();
+    await expect(
+      scraper.interact?.(
+        withVia({
+          on: { host: SAMPLE_HOST, pathPrefix: '/jump' },
+          click: '#go',
+          redirect: { host: 'jump.files.example', anchor: 'a' },
+        }),
+      ),
+    ).resolves.toBeDefined();
+    await expect(
+      scraper.interact?.(
+        withVia({
+          on: { host: SAMPLE_HOST, pathPrefix: '/checkpoint' },
+          click: '#go',
+          redirect: { host: SAMPLE_HOST, anchor: 'a', pathPrefix: '/go' },
+        }),
+      ),
+    ).resolves.toBeDefined();
+
+    for (const bad of [
+      { on: { host: 'evil.files.example' }, click: '#go' },
+      {
+        on: { host: SAMPLE_HOST },
+        click: '#go',
+        redirect: { host: 'jump.files.example', anchor: 'a' },
+      },
+      {
+        on: { host: SAMPLE_HOST, pathPrefix: '/checkpoint' },
+        click: '#go',
+        redirect: { host: SAMPLE_HOST, anchor: 'a', pathPrefix: '/other' },
+      },
+      {
+        on: { host: SAMPLE_HOST, pathPrefix: '/checkpoint' },
+        click: '#go',
+        redirect: { host: 'unapproved.files.example', anchor: 'a' },
+      },
+    ]) {
+      await expect(scraper.interact?.(withVia(bad))).rejects.toMatchObject({
+        code: 'ACCESS_DENIED',
+      });
+    }
+    expect(scraper.requests).toHaveLength(3);
   });
 });

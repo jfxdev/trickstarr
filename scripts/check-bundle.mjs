@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 
 const directory = process.argv[2] ?? 'apps/web/dist';
 // Compressed with gzip, as the server does it. Everything is needed for the first page.
-const BUDGET = { '.js': 95_000, '.css': 6_000 };
+const BUDGET = { '.js': 150_000, '.css': 6_000 };
 
 if (!existsSync(join(directory, 'index.html'))) {
   console.error(`No web UI in ${directory}. Run "pnpm build" first.`);

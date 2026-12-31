@@ -40,13 +40,39 @@ A rendered page may only send `GET` and `HEAD`, and everything it loads counts a
 limits, one request at a time. A page that needs more requests than fit in the deadline fails with
 `TIMEOUT`, and a failed render is not retried. Prefer `fetch` where it is enough.
 
-A provider using `interact` declares the `browser-session` transport and SDK `^0.3.0`. Each step
-names a CSS click target and an expected destination on `allowedHosts`, and may also set a path
-prefix, a resulting visible selector, a minimum delay, a DOM index, or `popup: true`. Each click must
-lead to a new document. Frames and subrequests to other hosts are blocked and the session goes on, but
-a click, navigation or window that leads there ends it, and so does any refusal of a declared host. All steps run
-in one disposable context under the same host policy, deadline and budgets, with no retries and no
-cross-host cookies or `Referer`. See [ADR 034](../../docs/adr/034-interactive-browser-sessions.md).
+A provider using `interact` on this host declares the `browser-session` transport and SDK `^0.4.0`
+(`^0.3.0` fits only older 0.3.x hosts; every provider targeting a 0.4.0 host, even click-only ones,
+must declare a range that includes 0.4.0). Each step has exactly one action and an expected `destination` on
+`allowedHosts` (with optional `pathPrefix` and `waitForSelector`), plus optional `minDelayMs`:
+
+- **`click`**: a CSS selector, with optional DOM `index` (`0..24`) or `popup: true`. Each click must
+  lead to a new document. Optional `via` (`{ on: { host, pathPrefix }, click, redirect? }`) activates
+  one published same-window anchor on a declared intermediate document whose `href` leads to
+  `destination`, unless the page reaches `destination` on its own first.
+- **`navigate`** (SDK `^0.4.0`): a GET navigation inside the session's cookies to
+  `{ host, path, query? }` (host on `allowedHosts`; query values may be strings,
+  `{ fromUrl: 'pathname' }` or `{ fromJson: '<key>' }`) or `{ fromJson: '<key>' }` holding a URL on
+  `allowedHosts`. The last JSON object response (bounded) is remembered for `fromJson` until a
+  click or a non-JSON answer. `index`, `popup` and `via` are not allowed with `navigate`.
+
+With `via.redirect` (`{ host, anchor, pathPrefix? }`) the click must be an intact, unmodified
+activation of the published anchor matching `anchor`, and its `href` must sit inside
+`redirect.host` and `redirect.pathPrefix`. The host resolves **one** HTTP redirect from that URL
+outside Chromium (no cookies or browser headers, once per URL per session, shared budgets) and
+opens its target in the session only if it matches `destination` and `allowedHosts`. The step
+requires `via.on.pathPrefix` and an exact matching `redirectHops` rule in the manifest.
+
+Frames and subrequests to undeclared hosts are blocked and the session goes on, but a click,
+navigation or window that leads there ends it, and so does any refusal of a declared host or an
+approved redirect hop. All steps run in one disposable context under the same host policy,
+deadline and budgets, with no retries and no cross-host cookies or `Referer`.
+
+With SDK `^0.4.0`, a manifest may also declare `browserScripts` (`{ pageHost, host, path }`) and
+`adHosts` (`{ pageHost, suffix }`). They load **only as subresources** of declared `pageHost`
+pages in `interact` sessions — never as top-level documents, `fetch`/`render` targets or iframe
+documents. They carry no session cookies or `Referer`, drop `Set-Cookie`, and count against session
+request/byte budgets. See [ADR 034](../../docs/adr/034-interactive-browser-sessions.md) and
+[ADR 036](../../docs/adr/036-session-hops-navigation-and-subresources.md).
 
 ## Manifest
 
@@ -55,10 +81,13 @@ cross-host cookies or `Referer`. See [ADR 034](../../docs/adr/034-interactive-br
 | `manifestVersion`           | `1`                                                                                                                  |
 | `id`                        | Lowercase, hyphenated, at most 40 characters                                                                         |
 | `version`                   | Exact SemVer                                                                                                         |
-| `sdk`                       | Supported SDK range with an upper bound, such as `^0.3.0`                                                            |
+| `sdk`                       | Supported SDK range with an upper bound, such as `^0.4.0`                                                            |
 | `categories`                | `movie`, `series`, `game`                                                                                            |
 | `capabilities`              | `transports` (`http`, `browser`, `browser-session`), `httpMethods` (default `['GET']`), `pagination`, `searchFields` |
 | `allowedHosts`              | Exact hostnames; no wildcards, IP addresses or local names                                                           |
+| `redirectHops`              | Optional 1–8 approved `{ source, via, destination, pathPrefix? }` rules for `via.redirect` (`browser-session` only)  |
+| `browserScripts`            | Optional 1–8 `{ pageHost, host, path }` exact script URLs loadable as subresources on a `pageHost` session page      |
+| `adHosts`                   | Optional 1–12 `{ pageHost, suffix }` ad-host suffixes loadable as subresources only on a `pageHost` session page     |
 | `ratePolicy`, `cachePolicy` | Requests to the runtime, which enforces its own ceilings                                                             |
 | `configSchema`              | JSON Schema (2020-12) for an object; only local `$ref`                                                               |
 | `maintainers`               | At least one `{ name, contact? }`                                                                                    |

@@ -150,3 +150,99 @@ describe('declared methods', () => {
     expect(methods(['GET', 'GET']).success).toBe(false);
   });
 });
+
+describe('interactive session navigation and intermediate links', () => {
+  const target = { host: 'files.sample.example', path: '/start' };
+  const navigateStep = {
+    navigate: {
+      host: target.host,
+      path: '/api/end',
+      query: {
+        code: { fromJson: 'code' },
+        p: { fromUrl: 'pathname' },
+        fixed: 'value',
+      },
+    },
+    destination: { host: target.host, pathPrefix: '/api/end' },
+  };
+  const parse = (steps: unknown[]) =>
+    interactiveRequestSchema.safeParse({ ...target, steps }).success;
+
+  it('accepts navigate steps from URLs or JSON and rejects click-only combinations', () => {
+    expect(parse([navigateStep])).toBe(true);
+    expect(parse([{ navigate: { fromJson: 'url' }, destination: { host: target.host } }])).toBe(
+      true,
+    );
+    expect(parse([{ ...navigateStep, minDelayMs: 100 }])).toBe(true);
+
+    expect(parse([{}])).toBe(false);
+    expect(parse([{ ...navigateStep, click: '#next' }])).toBe(false);
+    expect(parse([{ ...navigateStep, index: 0 }])).toBe(false);
+    expect(parse([{ ...navigateStep, popup: true }])).toBe(false);
+    expect(
+      parse([
+        {
+          ...navigateStep,
+          via: { on: { host: target.host }, click: '#next' },
+        },
+      ]),
+    ).toBe(false);
+    expect(
+      parse([
+        {
+          ...navigateStep,
+          navigate: { fromJson: 'bad key!' },
+        },
+      ]),
+    ).toBe(false);
+    expect(
+      parse([
+        {
+          ...navigateStep,
+          navigate: { fromJson: 'a'.repeat(101) },
+        },
+      ]),
+    ).toBe(false);
+    expect(
+      parse([
+        {
+          ...navigateStep,
+          navigate: {
+            host: target.host,
+            path: '/api/end',
+            query: { code: { fromUrl: 'href' } },
+          },
+        },
+      ]),
+    ).toBe(false);
+  });
+
+  it('accepts bounded via blocks and scoped redirect prefixes only', () => {
+    const base = {
+      click: '#start',
+      destination: { host: target.host, pathPrefix: '/offer' },
+    };
+    const withVia = (via: unknown) => parse([{ ...base, via }]);
+    expect(withVia({ on: { host: target.host, pathPrefix: '/jump' }, click: '#continue' })).toBe(
+      true,
+    );
+    expect(
+      withVia({
+        on: { host: target.host, pathPrefix: '/jump' },
+        click: '#continue',
+        redirect: { host: 'jump.example', anchor: 'main > a', pathPrefix: '/go' },
+      }),
+    ).toBe(true);
+
+    for (const pathPrefix of ['/', '/go/', '/go?x=1', 'go', '/a b', '/a/../b']) {
+      expect(
+        withVia({
+          on: { host: target.host, pathPrefix: '/jump' },
+          click: '#continue',
+          redirect: { host: 'jump.example', anchor: 'main > a', pathPrefix },
+        }),
+      ).toBe(false);
+    }
+    expect(withVia({ on: { host: target.host }, click: 'a >> b' })).toBe(false);
+  });
+});

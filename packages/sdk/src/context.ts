@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ProviderError } from './errors.js';
 import { readBoundedJson, type JsonLimits, type JsonObject, type JsonValue } from './json.js';
-import { HTTP_METHODS, isExactHostname } from './manifest.js';
+import { HTTP_METHODS, isExactHostname, redirectPathPrefixSchema } from './manifest.js';
 
 function isScraperPath(path: string): boolean {
   // A leading "//" or a backslash would let a path change the host when turned into a URL.
@@ -103,21 +103,74 @@ export const renderRequestSchema = z.strictObject({
 });
 export type RenderRequest = z.output<typeof renderRequestSchema>;
 
-/** One action on a published control and the document the provider expects afterwards. */
-export const browserStepSchema = z.strictObject({
-  click: cssSelector,
-  /** Minimum elapsed wall time before attempting the click. The call deadline still applies. */
-  minDelayMs: z.int().min(0).max(MAX_BROWSER_STEP_DELAY_MS).optional(),
-  /** Zero-based DOM order. Omit to require a unique match. */
-  index: z.int().min(0).max(MAX_BROWSER_STEP_INDEX).optional(),
-  /** The control opens a new window. Only one popup is accepted during this action. */
-  popup: z.boolean().optional(),
-  destination: z.strictObject({
-    host: target.host,
-    pathPrefix: target.path.optional(),
-    waitForSelector: cssSelector.optional(),
-  }),
+const browserRouteSchema = z.strictObject({
+  host: target.host,
+  pathPrefix: target.path.optional(),
 });
+
+const jsonField = z
+  .string()
+  .max(100)
+  .regex(/^[A-Za-z0-9_.-]+$/, 'must be a JSON object key');
+
+/** A query value taken as written, from the current URL path, or from the last JSON document. */
+export const browserValueSchema = z.union([
+  z.string().max(2048),
+  z.strictObject({ fromUrl: z.literal('pathname') }),
+  z.strictObject({ fromJson: jsonField }),
+]);
+export type BrowserValue = z.output<typeof browserValueSchema>;
+
+/** A direct GET navigation within declared hosts, keeping the session's cookies. */
+export const browserNavigateSchema = z.union([
+  z.strictObject({
+    host: target.host,
+    path: target.path,
+    query: z.record(z.string(), browserValueSchema).optional(),
+  }),
+  z.strictObject({ fromJson: jsonField }),
+]);
+export type BrowserNavigate = z.output<typeof browserNavigateSchema>;
+
+/** One action in a session: click a published control or navigate to a declared target. */
+export const browserStepSchema = z
+  .strictObject({
+    click: cssSelector.optional(),
+    navigate: browserNavigateSchema.optional(),
+    /** Minimum elapsed wall time before attempting the action. The call deadline still applies. */
+    minDelayMs: z.int().min(0).max(MAX_BROWSER_STEP_DELAY_MS).optional(),
+    /** Zero-based DOM order. Omit to require a unique match. */
+    index: z.int().min(0).max(MAX_BROWSER_STEP_INDEX).optional(),
+    /** The control opens a new window. Only one popup is accepted during this action. */
+    popup: z.boolean().optional(),
+    destination: browserRouteSchema.extend({
+      waitForSelector: cssSelector.optional(),
+    }),
+    /** An optional same-window link on a declared intermediate document. Its href must match destination. */
+    via: z
+      .strictObject({
+        on: browserRouteSchema,
+        click: cssSelector,
+        /** One approved HTTP redirect resolved outside Chromium, tied to a published anchor. */
+        redirect: z
+          .strictObject({
+            host: target.host,
+            anchor: cssSelector,
+            pathPrefix: redirectPathPrefixSchema.optional(),
+          })
+          .optional(),
+      })
+      .optional(),
+  })
+  .refine((step) => (step.click === undefined) !== (step.navigate === undefined), {
+    error: 'a step needs exactly one of click or navigate',
+  })
+  .refine(
+    (step) =>
+      step.navigate === undefined ||
+      (step.index === undefined && step.popup === undefined && step.via === undefined),
+    { error: 'a navigation step cannot use click-only options' },
+  );
 export type BrowserStep = z.output<typeof browserStepSchema>;
 
 /** A bounded sequence of actions in a single isolated browser context. */

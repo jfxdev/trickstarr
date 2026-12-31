@@ -27,7 +27,8 @@ const manifestOf = (id) => ({
   manifestVersion: 1,
   id,
   version: '1.0.0',
-  sdk: '^0.3.0',
+  // The compared build may still be on SDK 0.3.0, and the synthetic plugin uses only basic fields.
+  sdk: '>=0.3.0 <0.5.0',
   categories: ['movie'],
   capabilities: { transports: ['http'], pagination: { mode: 'none' }, searchFields: [] },
   allowedHosts: ['files.bench.example'],

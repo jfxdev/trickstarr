@@ -8,3 +8,8 @@ onlyBuiltDependencies: []
 ignoredBuiltDependencies:
   - esbuild
 strictDepBuilds: true
+
+# Security fixes for transitive packages whose parents have not widened their ranges yet.
+# '@fastify/static' (<= 11.0.0) asks for glob ^14.0.0, which has no patched 14.x release.
+overrides:
+  '@fastify/static>glob': 15.0.20
