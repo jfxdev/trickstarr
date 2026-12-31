@@ -184,3 +184,65 @@ it('refuses an undeclared via host and an undeclared navigate host before any re
   await expect(interact([viaForeign])).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
   expect(network.received).toEqual([]);
 });
+
+it('succeeds when automatic navigation starts during fallback activation', async () => {
+  network.routes.set(`${SITE}/`, reply(200, '<a id="start" href="/step/one">Start</a>'));
+  network.routes.set(
+    `${SITE}/step/one`,
+    reply(
+      200,
+      `<main><a id="next" href="https://${CDN}/offer">Next</a>
+       <script>
+         window.addEventListener('pointerdown', () => {
+           location.replace('https://${CDN}/offer');
+         }, { once: true, capture: true });
+       </script></main>`,
+    ),
+  );
+  network.routes.set(`${CDN}/offer`, reply(200, '<p id="offer">Offer</p>'));
+
+  const result = await interact([
+    {
+      click: '#start',
+      destination: { host: CDN, pathPrefix: '/offer' },
+      via: { on: { host: SITE, pathPrefix: '/step' }, click: '#next' },
+    },
+  ]);
+  expect(result.html).toContain('Offer');
+  expect(network.paths(CDN)).toEqual(['/offer']);
+});
+
+it('succeeds when automatic navigation lands during the fallback control checks', async () => {
+  network.routes.set(`${SITE}/`, reply(200, '<a id="start" href="/step/one">Start</a>'));
+  network.routes.set(
+    `${SITE}/step/one`,
+    reply(
+      200,
+      `<main></main>
+       <script>
+         setTimeout(() => {
+           const a = document.createElement('a');
+           a.id = 'next';
+           a.href = 'https://${CDN}/offer';
+           a.style.display = 'block';
+           a.textContent = 'Next';
+           document.querySelector('main').append(a);
+           requestAnimationFrame(() => requestAnimationFrame(() => {
+             location.href = 'https://${CDN}/offer';
+           }));
+         }, 150);
+       </script>`,
+    ),
+  );
+  network.routes.set(`${CDN}/offer`, reply(200, '<p id="offer">Offer</p>'));
+
+  const result = await interact([
+    {
+      click: '#start',
+      destination: { host: CDN, pathPrefix: '/offer' },
+      via: { on: { host: SITE, pathPrefix: '/step' }, click: '#next' },
+    },
+  ]);
+  expect(result.html).toContain('Offer');
+  expect(network.paths(CDN)).toEqual(['/offer']);
+});

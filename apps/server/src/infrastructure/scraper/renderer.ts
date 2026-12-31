@@ -758,17 +758,26 @@ export function createRenderer(options: RendererOptions): Renderer {
       throw new ProviderError('TIMEOUT', 'The intermediate control was not published');
 
     await proxy.judged();
+    const afterJudged = parseUrl(page.url());
+    if (afterJudged !== undefined && atFinal(afterJudged)) return;
     traffic.phase = 'click';
-    await click(
-      page,
-      { click: via.click, destination: step.destination },
-      traffic,
-      atIntermediate,
-      call.allowedHosts,
-      timeout,
-      atFinal,
-      via.redirect === undefined ? undefined : { ...via.redirect, proxy },
-    );
+    try {
+      await click(
+        page,
+        { click: via.click, destination: step.destination },
+        traffic,
+        atIntermediate,
+        call.allowedHosts,
+        timeout,
+        atFinal,
+        via.redirect === undefined ? undefined : { ...via.redirect, proxy },
+      );
+    } catch (error) {
+      // The page may still reach the destination on its own while the fallback is clicked.
+      const now = parseUrl(page.url());
+      if (now !== undefined && atFinal(now)) return;
+      throw error;
+    }
   }
 
   async function finishStep(

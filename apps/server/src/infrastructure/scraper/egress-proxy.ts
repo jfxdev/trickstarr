@@ -183,12 +183,22 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
   const running = new Set<Promise<void>>();
   const judgements = new Set<Promise<void>>();
   const scriptHosts = [...new Set((options.scripts ?? []).map(({ host }) => host))];
-  const approvedScripts = new Set<string>();
+  const approvedScripts = new Map<string, number>();
   const adSuffixes = [...new Set((options.adHosts ?? []).map(({ suffix }) => suffix))];
-  const approvedAds = new Set<string>();
+  const approvedAds = new Map<string, number>();
   const usedRedirects = new Set<string>();
   const matchesAd = (host: string): boolean =>
     adSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  const addToken = (map: Map<string, number>, key: string): void => {
+    map.set(key, (map.get(key) ?? 0) + 1);
+  };
+  const takeToken = (map: Map<string, number>, key: string): boolean => {
+    const count = map.get(key) ?? 0;
+    if (count === 0) return false;
+    if (count === 1) map.delete(key);
+    else map.set(key, count - 1);
+    return true;
+  };
   type Lane = 'host' | 'script' | 'ad';
   let requests = 0;
   let received = 0;
@@ -324,6 +334,8 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
     const { socket, upstream } = await ask(host, request, signal, lane);
     try {
       if (lane === 'script') {
+        receive(Buffer.byteLength(upstream.rawHeaders.join('')));
+        signal.throwIfAborted();
         const contentType = upstream.headers['content-type']
           ?.split(';', 1)[0]
           ?.trim()
@@ -341,7 +353,6 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
           response.end();
           return;
         }
-        receive(Buffer.byteLength(upstream.rawHeaders.join('')));
         upstream.on('data', (chunk: Buffer) => {
           receive(chunk.byteLength);
         });
@@ -446,7 +457,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       request.method === 'GET' &&
       request.headers['sec-fetch-dest'] === 'script' &&
       !hasBody(request) &&
-      approvedScripts.delete(host + target);
+      takeToken(approvedScripts, host + target);
     const fetchDest = request.headers['sec-fetch-dest'];
     const approvedAd =
       !onAllowed &&
@@ -457,7 +468,7 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       fetchDest !== 'iframe' &&
       fetchDest !== 'frame' &&
       matchesAd(host) &&
-      approvedAds.delete(host + target);
+      takeToken(approvedAds, host + target);
     const lane: Lane = approvedScript ? 'script' : approvedAd ? 'ad' : 'host';
     if (
       (!onAllowed && !approvedScript && !approvedAd) ||
@@ -592,12 +603,12 @@ export async function openEgressProxy(options: EgressProxyOptions): Promise<Egre
       ) {
         return false;
       }
-      approvedScripts.add(url.hostname + url.pathname);
+      addToken(approvedScripts, url.hostname + url.pathname);
       return true;
     },
     approveAd: (url) => {
       if (!matchesAd(url.hostname) || url.hash !== '') return false;
-      approvedAds.add(url.hostname + url.pathname + url.search);
+      addToken(approvedAds, url.hostname + url.pathname + url.search);
       return true;
     },
     redirectOnce: async (url, host, clock, userAgent) => {

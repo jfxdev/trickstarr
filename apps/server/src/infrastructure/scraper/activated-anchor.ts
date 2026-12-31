@@ -31,10 +31,11 @@ const ARM = `(selector, href, source) => {
   }
 
   const capture = event => {
-    if (!event.composedPath().includes(anchor)) return;
-    if (event.defaultPrevented || !event.isTrusted || event.view !== window || event.button !== 0 ||
-      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !intact()) return;
+    const prevented = event.defaultPrevented;
     event.preventDefault();
+    if (!event.composedPath().includes(anchor)) return;
+    if (prevented || !event.isTrusted || event.view !== window || event.button !== 0 ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !intact()) return;
     if (clicked) changed = true;
     clicked = true;
   };

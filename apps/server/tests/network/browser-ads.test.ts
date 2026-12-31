@@ -129,3 +129,39 @@ it('drops ad Set-Cookie headers, ignores ad refusals for source cooldown, and re
     }),
   ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
 });
+
+it('admits each of two identical approved ad subresource requests', async () => {
+  network.routes.set(`${AD}/px`, (request, response) => {
+    setTimeout(() => {
+      reply(200, 'ok', {
+        'content-type': 'text/plain',
+        'access-control-allow-origin': '*',
+      })(request, response);
+    }, 150);
+  });
+  network.routes.set(
+    `${CDN}/offer`,
+    reply(
+      200,
+      `<body><script>
+        const url = 'https://${AD}/px';
+        Promise.all([fetch(url, { cache: 'no-store' }), fetch(url, { cache: 'no-store' })])
+          .then((answers) => Promise.all(answers.map((r) => r.text())))
+          .then(() => document.body.append(Object.assign(document.createElement('b'), { id: 'two', textContent: 'two' })))
+          .catch(() => document.body.append(Object.assign(document.createElement('b'), { id: 'failed', textContent: 'failed' })));
+      </script></body>`,
+    ),
+  );
+  const result = await scraper(true).interact?.({
+    host: SITE,
+    path: '/',
+    steps: [
+      {
+        click: '#start',
+        destination: { host: CDN, pathPrefix: '/offer', waitForSelector: '#two' },
+      },
+    ],
+  });
+  expect(result?.html).toContain('id="two"');
+  expect(network.paths(AD)).toEqual(['/px', '/px']);
+});

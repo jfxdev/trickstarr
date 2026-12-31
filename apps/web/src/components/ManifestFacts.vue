@@ -21,7 +21,7 @@ const extras = computed(() => {
       text: manifest.redirectHops
         .map(
           ({ source, via, destination, pathPrefix }) =>
-            `${source} → ${via} → ${destination}${pathPrefix ?? ''}`,
+            `${source} → ${via}${pathPrefix ?? ''} → ${destination}`,
         )
         .join(', '),
     });
@@ -37,7 +37,9 @@ const extras = computed(() => {
   if (manifest.adHosts?.length) {
     rows.push({
       label: 'Ad hosts',
-      text: manifest.adHosts.map(({ pageHost, suffix }) => `${pageHost} → *.${suffix}`).join(', '),
+      text: manifest.adHosts
+        .map(({ pageHost, suffix }) => `${pageHost} → ${suffix}, *.${suffix}`)
+        .join(', '),
     });
   }
   return rows;

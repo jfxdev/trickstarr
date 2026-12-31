@@ -40,8 +40,9 @@ A rendered page may only send `GET` and `HEAD`, and everything it loads counts a
 limits, one request at a time. A page that needs more requests than fit in the deadline fails with
 `TIMEOUT`, and a failed render is not retried. Prefer `fetch` where it is enough.
 
-A provider using `interact` declares the `browser-session` transport and SDK `^0.3.0` (or `^0.4.0`
-for the options below). Each step has exactly one action and an expected `destination` on
+A provider using `interact` on this host declares the `browser-session` transport and SDK `^0.4.0`
+(`^0.3.0` fits only older 0.3.x hosts; every provider targeting a 0.4.0 host, even click-only ones,
+must declare a range that includes 0.4.0). Each step has exactly one action and an expected `destination` on
 `allowedHosts` (with optional `pathPrefix` and `waitForSelector`), plus optional `minDelayMs`:
 
 - **`click`**: a CSS selector, with optional DOM `index` (`0..24`) or `popup: true`. Each click must

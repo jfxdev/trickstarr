@@ -133,7 +133,7 @@ it('validates navigation targets before and during the session', async () => {
   network.routes.set(`${SITE}/`, reply(200, '<main>entry</main>'));
   network.routes.set(
     `${SITE}/api/config`,
-    reply(200, '{"url":"https://other.example/hop"}', {
+    reply(200, JSON.stringify({ url: `https://${OTHER}/hop` }), {
       'content-type': 'application/json',
     }),
   );
@@ -146,11 +146,13 @@ it('validates navigation targets before and during the session', async () => {
           navigate: { host: SITE, path: '/api/config' },
           destination: { host: SITE, pathPrefix: '/api/config' },
         },
-        { navigate: { fromJson: 'url' }, destination: { host: OTHER } },
+        { navigate: { fromJson: 'url' }, destination: { host: CDN, pathPrefix: '/hop' } },
       ],
     }),
   ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
-  expect(network.received.some(({ host }) => host === OTHER)).toBe(false);
+  expect(network.paths(SITE)).toEqual(['/', '/api/config']);
+  expect(network.paths(CDN)).toEqual([]);
+  expect(network.paths(OTHER)).toEqual([]);
 });
 
 it.each([
@@ -176,13 +178,51 @@ it.each([
             navigate: { host: SITE, path: '/api/config', query: { p: { fromUrl: 'pathname' } } },
             destination: { host: SITE, pathPrefix: '/api/config' },
           },
-          { navigate: { fromJson: 'url' }, destination: { host: CDN, pathPrefix: '/hop' } },
+          {
+            navigate: {
+              host: CDN,
+              path: '/api/end',
+              query: { code: { fromJson: 'code' } },
+            },
+            destination: { host: CDN, pathPrefix: '/api/end' },
+          },
         ],
       }),
     ).rejects.toMatchObject({ code: 'PARSE_FAILED' });
-    expect(network.received.some(({ url }) => url.startsWith('/hop'))).toBe(false);
+    expect(network.paths(CDN)).toEqual([]);
   },
 );
+
+it('navigates to the fixed endpoint with a valid JSON field used as a query value', async () => {
+  network.routes.set(`${SITE}/offer-slug`, reply(200, '<main>entry</main>'));
+  network.routes.set(
+    `${SITE}/api/config`,
+    reply(200, '{"code":"access-code"}', {
+      'content-type': 'application/json',
+    }),
+  );
+  network.routes.set(
+    `${CDN}/api/end`,
+    reply(200, '{"ok":true}', { 'content-type': 'application/json' }),
+  );
+
+  const result = await interact({
+    host: SITE,
+    path: '/offer-slug',
+    steps: [
+      {
+        navigate: { host: SITE, path: '/api/config', query: { p: { fromUrl: 'pathname' } } },
+        destination: { host: SITE, pathPrefix: '/api/config' },
+      },
+      {
+        navigate: { host: CDN, path: '/api/end', query: { code: { fromJson: 'code' } } },
+        destination: { host: CDN, pathPrefix: '/api/end' },
+      },
+    ],
+  });
+  expect(result.status).toBe(200);
+  expect(network.paths(CDN)).toEqual(['/api/end?code=access-code']);
+});
 
 it('forgets remembered JSON after a navigation that is not JSON', async () => {
   network.routes.set(`${SITE}/`, reply(200, '<main>entry</main>'));

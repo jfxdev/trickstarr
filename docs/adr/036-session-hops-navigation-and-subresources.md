@@ -39,7 +39,9 @@ Web UI (`ManifestFacts`) before approval.
   If it is already at `destination`, `via` is skipped.
 - Otherwise the page must already match `via.on` and pass the normal document refusal, challenge
   and `maxResponseBytes` checks. If it then reaches `destination` on its own, `via` is skipped.
-  Otherwise one visible `via.click` control must become actionable before the step timeout.
+  Otherwise one visible `via.click` control must become actionable before the step timeout. If the
+  page reaches `destination` during that wait or while activating `via.click`, the fallback stops
+  and the step finishes at `destination` normally.
 - `via.click` is a same-window action on a published **anchor** (`<a>`/`<area>`): its `href` must
   resolve to `destination` (exact `host` and segment-bounded `pathPrefix`), be unique, not be a
   download, and be allowed by `allowedHosts`. Non-anchor controls and forms are refused for `via`.
@@ -189,9 +191,11 @@ the session's top-level navigation allowlist.
 Under [ADR 008](008-compatibility.md), additive contract capabilities take a minor version, and while
 the SDK is `0.x` that minor version is breaking so older hosts reject plugins that require the new
 fields. `@trickstarr/sdk` and `@trickstarr/provider-testing` both move from `0.3.0` to `0.4.0`.
-Providers using these fields declare `"sdk": "^0.4.0"`; manifests without the new fields and calls
-using only click steps keep working unchanged. `browserStepSchema` now accepts `navigate` as an
-alternative to `click`, which is a superset for previously valid step inputs.
+Providers declaring `"sdk": "^0.4.0"` load on this host. Providers targeting this host — including
+click-only providers whose steps do not use any new field — must update their `"sdk"` range to
+include `0.4.0`: older ranges such as `^0.3.0` are refused at admission on a 0.4.0 host (the step and
+manifest _shapes_ without the new fields remain unchanged inputs, only the version range gate
+changes). Providers that keep `^0.3.0` continue to run unchanged on older 0.3.x hosts only.
 
 The `@trickstarr/provider-testing` fixture scraper applies the same host and `redirectHops` checks
 offline for `via`, `via.redirect` and `navigate`.

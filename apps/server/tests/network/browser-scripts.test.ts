@@ -173,3 +173,39 @@ it('keeps browser script hosts unreachable from fetch and render', async () => {
   });
   expect(network.paths(ASSETS)).toEqual([]);
 });
+
+it('counts upstream headers of a rejected script against the shared byte budget', async () => {
+  const limited = startRuntime(network, { renderMaxBytes: 4096 });
+  try {
+    network.routes.set(
+      `${ASSETS}${SCRIPT}`,
+      reply(200, 'no', {
+        'content-type': 'text/html',
+        'x-padding': 'x'.repeat(6000),
+      }),
+    );
+    network.routes.set(
+      `${CDN}/offer`,
+      reply(
+        200,
+        `<body><script src="${SOURCE}" onerror="document.body.append(Object.assign(document.createElement('b'),{id:'declined',textContent:'declined'}))"></script></body>`,
+      ),
+    );
+    await expect(
+      limited
+        .scraper('scoped', { capabilities, allowedHosts: [SITE, CDN], browserScripts })
+        .interact?.({
+          host: SITE,
+          path: '/',
+          steps: [
+            {
+              click: '#start',
+              destination: { host: CDN, pathPrefix: '/offer', waitForSelector: '#declined' },
+            },
+          ],
+        }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  } finally {
+    await limited.runtime.close(0);
+  }
+});

@@ -35,11 +35,12 @@ describe('ManifestFacts session declarations', () => {
     });
     expect(text).toContain('Redirect hops');
     expect(text).toContain('a.example → jump.example → b.example');
-    expect(text).toContain('a.example → a.example → b.example/go');
+    expect(text).toContain('a.example → a.example/go → b.example');
+    expect(text).not.toContain('b.example/go');
     expect(text).toContain('External scripts');
     expect(text).toContain('a.example → js.example/a.js');
     expect(text).toContain('Ad hosts');
-    expect(text).toContain('a.example → *.ads.example');
+    expect(text).toContain('a.example → ads.example, *.ads.example');
   });
 
   it('omits optional sections when none are declared', async () => {

@@ -130,7 +130,7 @@ since the original budget had no headroom left for manifest review facts. The CS
 | CSS        | 18.5 kB  | 4.9 kB     | 6 kB   |
 
 About half of the JavaScript is Vue and its router, and a quarter is PrimeVue. At 1.6 Mbit/s, a slow mobile connection,
-the budget takes half a second, once: afterwards the files come from the cache. The page of the plugins, with recovery
+the JavaScript budget takes about 0.75 seconds, once: afterwards the files come from the cache. The page of the plugins, with recovery
 (#19) and the list of versions ([ADR 033](033-registry-version-listing.md)), takes 11.1 kB of it, and everything else 83.9 kB. Diagnostics (#17) and recovery together exceeded the budget, so
 the build now drops the unused click effect and keeps what the first page needs in one file, which compresses better.
 The original 95 kB budget was left with nothing spare (94,997 of 95,000 bytes).

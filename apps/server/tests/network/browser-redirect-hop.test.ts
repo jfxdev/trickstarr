@@ -236,3 +236,52 @@ it('rejects multiple Location values without contacting an offer', async () => {
   expect(network.paths(CDN)).toEqual([]);
   expect(network.paths(OTHER)).toEqual([]);
 });
+
+it('never lets an unguarded click target start a same-host jump request when the guard rejects it', async () => {
+  network.routes.set(
+    `${SITE}/intermediate`,
+    reply(
+      200,
+      '<main><a id="link" href="/go/fixture">First</a><a id="other" href="/go/fixture">Second</a></main>',
+    ),
+  );
+  network.routes.set(`${SITE}/go/fixture`, reply(302, '', { location: `https://${CDN}/offer` }));
+
+  await expect(
+    interact(
+      [
+        {
+          ...sameHostStep,
+          via: {
+            on: { host: SITE, pathPrefix: '/intermediate' },
+            click: '#other',
+            redirect: { host: SITE, anchor: 'main > a#link[href]', pathPrefix: '/go' },
+          },
+        },
+      ],
+      { redirectHops: [sameHostScope] },
+    ),
+  ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+  expect(network.paths(SITE)).toEqual(['/', '/intermediate']);
+  expect(network.paths(CDN)).toEqual([]);
+});
+
+it('never lets native navigation run when mousedown changes and restores the guarded anchor', async () => {
+  serveLink(
+    `<script>
+      const anchor = document.getElementById('link');
+      anchor.addEventListener('mousedown', () => {
+        anchor.href = '/go/fixture-elsewhere';
+        anchor.href = '/go/fixture';
+      });
+    </script>`,
+    '/go/fixture',
+  );
+  network.routes.set(`${SITE}/go/fixture`, reply(302, '', { location: `https://${CDN}/offer` }));
+
+  await expect(interact([sameHostStep], { redirectHops: [sameHostScope] })).rejects.toMatchObject({
+    code: 'ACCESS_DENIED',
+  });
+  expect(network.paths(SITE)).toEqual(['/', '/intermediate']);
+  expect(network.paths(CDN)).toEqual([]);
+});
