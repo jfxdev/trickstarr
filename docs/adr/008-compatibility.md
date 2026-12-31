@@ -9,6 +9,9 @@ Status: accepted (issue #2)
 - A manifest declares the SDK range it supports, for example `"sdk": "^0.1.0"`. The registry
   rejects a provider whose range does not include the host's `SDK_VERSION`, before loading it.
 - Ranges without a bound (`*`, `>=0.1.0`) are rejected.
+- A provider may declare extra SDK lines after the same packaged manifest and ESM artifact pass
+  conformance and execute through the real loader on each supported line. Test with matching SDK
+  and toolkit versions per host and build against the oldest claimed SDK.
 - Breaking contract changes need a major version and a migration ADR. Additive changes are minor.
   Fixes are patches.
 - **While the SDK is `0.x`, a minor version is breaking**, which matches how `^0.1.0` resolves.
@@ -28,6 +31,11 @@ The SDK in the application decides. The notes of a release name it, and the web 
 | 0.2.x                  | `^0.2.0`           | 1                 | 1                | From the first one on       |
 | 0.3.x                  | `^0.3.0`           | 1                 | 1                | Interactive sessions        |
 | 0.4.x                  | `^0.4.0`           | 1                 | 1                | Session hops and navigation |
+
+The SDK column is the host version. The ranges shown are examples for packages targeting one line.
+For example, the HTTP-only fixture in `pnpm test:sdk-matrix` declares `>=0.3.0 <0.5.0` and runs on
+both released hosts. An SDK upgrade can still reject packages that use a field or capability that
+the host's schema does not know, even when the declared range includes that host.
 
 `@trickstarr/provider-testing` depends on the exact version of the SDK that it was tested with.
 

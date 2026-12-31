@@ -129,10 +129,26 @@ pipeline that publishes to Forgejo.
 ## Compatibility
 
 `sdk` in the manifest is the range you have tested, with an upper bound. While the SDK is `0.x`, each
-minor version may break providers, so use `^0.4.0` rather than a wider range (including click-only
-plugins on a 0.4.0 host: ranges such as `^0.3.0` only fit older 0.3.x hosts). The server refuses an
-incompatible plugin before running it. With an enabled one it starts without it in managed mode, and not at all in the others. Release a version for a new SDK early, because
+minor version may break providers. For a single SDK line, use a range such as `^0.4.0`.
+The server refuses an incompatible plugin
+before running it. With an enabled one it starts without it in managed mode, and not at all in the others. Release a version for a new SDK early, because
 operators need it [when they upgrade](runbook.md#when-the-sdk-changes). See [ADR 008](adr/008-compatibility.md).
+
+### Test a range across SDK lines
+
+An HTTP-only provider can claim `>=0.3.0 <0.5.0` if the same `manifest.json` and `plugin.mjs` work on
+both hosts. Pin each released host commit in CI and build the packages from its lockfile when npm
+does not carry them. Build the plugin once against the oldest SDK you claim. Share the resulting two
+files, with their digests, across the CI jobs for each host.
+
+In every job, use the host's real SDK and matching `@trickstarr/provider-testing` version to typecheck
+the provider and run `runProviderChecks` with its bundled module and fixtures. Install the same pinned
+files on that host and exercise search, resolve and health through the official server. Keep the artifacts
+identical between jobs. If a field or capability needs a newer host, raise the lower bound and verify the
+remaining range. The manifest and transport schemas are still enforced by each host.
+
+Run `pnpm test:sdk-matrix` in a full Trickstarr clone for the HTTP fixture example. Its
+[matrix script](../scripts/sdk-matrix.mjs) builds the two released hosts and checks one artifact on both.
 
 ## Install a plugin
 

@@ -37,6 +37,7 @@ Then open <http://127.0.0.1:8080/>, and sign in with the password.
 | `pnpm test:coverage`            | Tests with 80% gates, globally and per package                                               |
 | `pnpm check:bundle`             | Compressed size of the web UI against its budget (run `pnpm build` first)                    |
 | `pnpm test:pack`                | External plugin against the packed SDK, up to a resolved artifact (run `pnpm build` first)   |
+| `pnpm test:sdk-matrix`          | One HTTP plugin on each released SDK line; needs the full Git history                        |
 | `pnpm check:*`                  | Also `licenses`, `packages` and `browser`, see [supply chain](supply-chain.md)               |
 | `pnpm bench:search`             | Measure the search fan-out (run `pnpm build` first)                                          |
 | `pnpm bench:ranking`            | Measure the ranking (run `pnpm build` first)                                                 |
@@ -48,7 +49,7 @@ Then open <http://127.0.0.1:8080/>, and sign in with the password.
 | `pnpm test:interop`             | Prowlarr, Sonarr and Radarr against synthetic sources (needs Docker; run `pnpm build` first) |
 
 Tests run offline, but need the Chromium build above, `openssl` and a non-root user. Those of the plugin store need Linux.
-`test:pack` installs packages, so it needs the registry or a warm pnpm store.
+`test:pack` and `test:sdk-matrix` install packages, so they need the registry or a warm pnpm store.
 
 ## Find your way
 

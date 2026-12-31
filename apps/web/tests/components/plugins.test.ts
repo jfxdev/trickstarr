@@ -316,6 +316,30 @@ describe('changing a plugin', () => {
     expect(page.text()).toContain('one was rolled back');
   });
 
+  it('recovers an SDK-incompatible plugin through Update to a compatible installed version', async () => {
+    const versions = [
+      pluginVersion('1.0.0', { sdk: '^0.2.0', compatible: false }),
+      ...two.slice(1),
+    ];
+    const page = await start({
+      state: 'failed',
+      activeVersion: null,
+      failure: 'SDK_INCOMPATIBLE',
+      versions,
+    });
+    expect(page.text()).toContain('1.0.0 does not run: sdk incompatible');
+    expect(page.text()).toContain('Does not fit this server');
+    expect(page.text()).toContain('Fits this server');
+    await page.click('Use 1.1.0');
+    await approve(page);
+    server.routes['POST plugins/one/update'] = plugins({
+      plugins: [plugin('one', { activeVersion: '1.1.0', desiredVersion: '1.1.0', versions })],
+    });
+    await inDialog(page, 'Use this version');
+    expect(server.to('POST plugins/one/update')[0]?.body).toMatchObject({ version: '1.1.0' });
+    expect(page.all('.panel [role="alert"]')).toHaveLength(0);
+  });
+
   it('uses another version only after its digests were approved', async () => {
     const page = await start({ versions: two });
     await page.click('Use 1.1.0');
