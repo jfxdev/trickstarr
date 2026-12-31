@@ -37,7 +37,7 @@ export interface FixtureRoute {
 }
 
 export interface FixtureScraperOptions {
-  readonly manifest: Pick<ProviderManifest, 'allowedHosts' | 'capabilities'>;
+  readonly manifest: Pick<ProviderManifest, 'allowedHosts' | 'capabilities' | 'redirectHops'>;
   readonly routes?: readonly FixtureRoute[];
   readonly signal?: AbortSignal;
   readonly clock?: Clock;
@@ -128,6 +128,31 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
     arrived = resolve;
   });
 
+  const allowedHosts = manifest.allowedHosts;
+  const stepIsAllowed = (step: InteractiveRequest['steps'][number]): boolean => {
+    const { destination, via, navigate } = step;
+    if (!allowedHosts.includes(destination.host)) return false;
+    if (navigate !== undefined) {
+      return !('host' in navigate) || allowedHosts.includes(navigate.host);
+    }
+    if (via === undefined) return true;
+    if (!allowedHosts.includes(via.on.host)) return false;
+    const redirect = via.redirect;
+    if (redirect === undefined) return true;
+    return (
+      via.on.pathPrefix !== undefined &&
+      (manifest.redirectHops ?? []).some(
+        (rule) =>
+          rule.source === via.on.host &&
+          rule.via === redirect.host &&
+          rule.destination === destination.host &&
+          rule.pathPrefix === redirect.pathPrefix &&
+          (!allowedHosts.includes(rule.via) ||
+            (rule.via === rule.source && rule.pathPrefix !== undefined)),
+      )
+    );
+  };
+
   const match = async (
     transport: Transport,
     request: ScraperRequest | RenderRequest | InteractiveRequest,
@@ -148,11 +173,9 @@ export function createFixtureScraper(options: FixtureScraperOptions): FixtureScr
     }
     if (
       transport === 'browser-session' &&
-      (parsed.data as InteractiveRequest).steps.some(
-        ({ destination }) => !manifest.allowedHosts.includes(destination.host),
-      )
+      !(parsed.data as InteractiveRequest).steps.every(stepIsAllowed)
     ) {
-      throw new ProviderError('ACCESS_DENIED', 'a session destination is not a declared host');
+      throw new ProviderError('ACCESS_DENIED', 'a session step is not limited to declared hosts');
     }
     const sent = parsed.data as ScraperRequest;
     const method = sent.method ?? 'GET';

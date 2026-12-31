@@ -177,16 +177,46 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
         reporting(providerId, () => {
           active();
           const request = accept(interactiveRequestSchema, input, manifest, 'browser-session');
-          if (request.steps.some(({ destination }) => !allowedHosts.includes(destination.host))) {
-            throw new PolicyViolation('A session destination is not a declared host');
+          if (
+            request.steps.some(({ destination, via, navigate }) => {
+              if (!allowedHosts.includes(destination.host)) return true;
+              if (navigate !== undefined) {
+                return 'host' in navigate && !allowedHosts.includes(navigate.host);
+              }
+              if (via === undefined) return false;
+              if (!allowedHosts.includes(via.on.host)) return true;
+              const redirect = via.redirect;
+              return (
+                redirect !== undefined &&
+                (via.on.pathPrefix === undefined ||
+                  !manifest.redirectHops?.some(
+                    (rule) =>
+                      rule.source === via.on.host &&
+                      rule.via === redirect.host &&
+                      rule.destination === destination.host &&
+                      rule.pathPrefix === redirect.pathPrefix &&
+                      (!allowedHosts.includes(rule.via) ||
+                        (rule.via === rule.source && rule.pathPrefix !== undefined)),
+                  ))
+              );
+            })
+          ) {
+            throw new PolicyViolation('A session step is not limited to declared hosts');
           }
           return governor.run(browserCall, (attempt) =>
             render.interact(request, {
               ...attempt,
               allowedHosts,
+              ...(manifest.browserScripts === undefined
+                ? {}
+                : { browserScripts: manifest.browserScripts }),
+              ...(manifest.adHosts === undefined ? {} : { adHosts: manifest.adHosts }),
               onBlocked,
               onDocument: (step, host, status) => {
                 logger.debug('browser session document', { providerId, step, host, status });
+              },
+              onScript: (host, path, status) => {
+                logger.debug('browser approved script', { providerId, host, path, status });
               },
               onStepFailure: (step, phase) => {
                 logger.debug('browser session stopped', { providerId, step, phase });

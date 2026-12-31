@@ -120,18 +120,20 @@ Chrome 123, Firefox 120, Safari 17.5 and later, the first with `light-dark()`. O
 
 ### Budget
 
-CI fails above **95 kB of JavaScript and 6 kB of CSS**, compressed (`pnpm check:bundle`).
+CI fails above **150 kB of JavaScript and 6 kB of CSS**, compressed (`pnpm check:bundle`). The JavaScript
+budget was raised from 95 kB to 150 kB by maintainer decision (issue #74, [ADR 036](036-session-hops-navigation-and-subresources.md)),
+since the original budget had no headroom left for manifest review facts. The CSS budget is unchanged.
 
 |            | Raw      | Compressed | Budget |
 | ---------- | -------- | ---------- | ------ |
-| JavaScript | 287.0 kB | 95.0 kB    | 95 kB  |
+| JavaScript | 287.0 kB | 95.0 kB    | 150 kB |
 | CSS        | 18.5 kB  | 4.9 kB     | 6 kB   |
 
 About half of the JavaScript is Vue and its router, and a quarter is PrimeVue. At 1.6 Mbit/s, a slow mobile connection,
 the budget takes half a second, once: afterwards the files come from the cache. The page of the plugins, with recovery
 (#19) and the list of versions ([ADR 033](033-registry-version-listing.md)), takes 11.1 kB of it, and everything else 83.9 kB. Diagnostics (#17) and recovery together exceeded the budget, so
 the build now drops the unused click effect and keeps what the first page needs in one file, which compresses better.
-**Nothing is left** (94,997 of 95,000 bytes), so whatever comes next needs savings or a decision about the budget.
+The original 95 kB budget was left with nothing spare (94,997 of 95,000 bytes).
 
 **The page of the plugins is loaded when it is opened,** because it is the largest, is rarely needed, and the search comes
 first. The others are one bundle, since splitting them off would save about 5 kB and cost a request for each. The budget

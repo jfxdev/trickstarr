@@ -22,11 +22,12 @@ Status: accepted (issue #2)
 
 The SDK in the application decides. The notes of a release name it, and the web UI shows it.
 
-| SDK in the application | Providers that fit | `manifestVersion` | Config `version` | Releases              |
-| ---------------------- | ------------------ | ----------------- | ---------------- | --------------------- |
-| 0.1.x                  | `^0.1.0`           | 1                 | 1                | None                  |
-| 0.2.x                  | `^0.2.0`           | 1                 | 1                | From the first one on |
-| 0.3.x                  | `^0.3.0`           | 1                 | 1                | Interactive sessions  |
+| SDK in the application | Providers that fit | `manifestVersion` | Config `version` | Releases                    |
+| ---------------------- | ------------------ | ----------------- | ---------------- | --------------------------- |
+| 0.1.x                  | `^0.1.0`           | 1                 | 1                | None                        |
+| 0.2.x                  | `^0.2.0`           | 1                 | 1                | From the first one on       |
+| 0.3.x                  | `^0.3.0`           | 1                 | 1                | Interactive sessions        |
+| 0.4.x                  | `^0.4.0`           | 1                 | 1                | Session hops and navigation |
 
 `@trickstarr/provider-testing` depends on the exact version of the SDK that it was tested with.
 

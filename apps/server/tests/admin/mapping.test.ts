@@ -42,7 +42,7 @@ const local = { type: 'local' } as const;
 const version = {
   ...extra,
   generation: 7,
-  sdk: '^0.3.0',
+  sdk: '^0.4.0',
   compatible: true,
   manifestSha256: 'm',
   artifactSha256: 'a',
@@ -95,7 +95,7 @@ const report = (
         ...extra,
         id: 'one',
         version: '1.0.0',
-        sdk: '^0.3.0',
+        sdk: '^0.4.0',
         categories: ['movie'],
         capabilities: { ...extra, transports: ['http'], httpMethods: ['GET'] },
         allowedHosts: ['a.example'],
@@ -150,7 +150,7 @@ describe('what leaves the server', () => {
             },
           ].map((entry, index) => ({
             version: `${String(index + 1)}.0.0`,
-            sdk: '^0.3.0',
+            sdk: '^0.4.0',
             compatible: true,
             manifestSha256: 'm',
             artifactSha256: 'a',
@@ -182,7 +182,7 @@ describe('what leaves the server', () => {
       plugin: {
         id: 'one',
         version: '1.0.0',
-        sdk: '^0.3.0',
+        sdk: '^0.4.0',
         categories: ['movie'],
         transports: ['http'],
         httpMethods: ['GET'],
@@ -333,5 +333,46 @@ describe('the answer to a refusal', () => {
   it('is left to others if the error is not about plugins', () => {
     expect(adminProblem(new Error('secret'))).toBeUndefined();
     expect(adminProblem(undefined)).toBeUndefined();
+  });
+});
+
+describe('session declarations in preview mapping', () => {
+  it('includes approved redirect hops, scripts and ad hosts only when declared', () => {
+    const plain = toPreview({
+      ...report(npm, 'verified'),
+      installation: 'new',
+    });
+    expect(plain.plugin).not.toHaveProperty('redirectHops');
+    expect(plain.plugin).not.toHaveProperty('browserScripts');
+    expect(plain.plugin).not.toHaveProperty('adHosts');
+
+    const base = report(npm, 'verified') as {
+      plugin: { manifest: Record<string, unknown> };
+    };
+    const withExtras = {
+      ...report(npm, 'verified'),
+      plugin: {
+        ...base.plugin,
+        manifest: {
+          ...base.plugin.manifest,
+          redirectHops: [
+            { source: 'a.example', via: 'jump.example', destination: 'b.example' },
+            { source: 'a.example', via: 'a.example', destination: 'b.example', pathPrefix: '/go' },
+          ],
+          browserScripts: [{ pageHost: 'a.example', host: 'js.example', path: '/a.js' }],
+          adHosts: [{ pageHost: 'a.example', suffix: 'ads.example' }],
+        },
+      },
+      installation: 'new',
+    } as unknown as InstallationPreview;
+    const mapped = toPreview(withExtras).plugin;
+    expect(mapped.redirectHops).toEqual([
+      { source: 'a.example', via: 'jump.example', destination: 'b.example' },
+      { source: 'a.example', via: 'a.example', destination: 'b.example', pathPrefix: '/go' },
+    ]);
+    expect(mapped.browserScripts).toEqual([
+      { pageHost: 'a.example', host: 'js.example', path: '/a.js' },
+    ]);
+    expect(mapped.adHosts).toEqual([{ pageHost: 'a.example', suffix: 'ads.example' }]);
   });
 });

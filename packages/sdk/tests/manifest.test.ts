@@ -19,15 +19,16 @@ describe('SDK version', () => {
   });
 
   it.each([
-    ['^0.3.0', true],
-    ['~0.3', true],
+    ['^0.4.0', true],
+    ['~0.4', true],
+    ['^0.3.0', false],
     ['^0.2.0', false],
     ['^0.1.0', false],
-    ['^0.4.0', false],
+    ['^0.5.0', false],
     ['^1.0.0', false],
     ['*', false],
     ['', false],
-    ['>=0.3.0', false],
+    ['>=0.4.0', false],
     ['latest', false],
   ])('range %j is compatible: %s', (range, expected) => {
     expect(isSdkCompatible(range)).toBe(expected);
@@ -107,5 +108,120 @@ describe('provider manifest', () => {
 
   it.each(invalid)('rejects %s', (_name, overrides) => {
     expect(parse(overrides).success).toBe(false);
+  });
+});
+
+describe('manifest session hops and subresources', () => {
+  const interactive = {
+    capabilities: {
+      ...sampleManifestInput.capabilities,
+      transports: ['browser-session'],
+    },
+    allowedHosts: ['site.fixture.example', 'cdn.fixture.example'],
+  };
+  const sessionParse = (overrides: Record<string, unknown>) =>
+    providerManifestSchema.safeParse({ ...sampleManifestInput, ...interactive, ...overrides });
+
+  const redirectHops = [
+    {
+      source: 'site.fixture.example',
+      via: 'jump.fixture.example',
+      destination: 'cdn.fixture.example',
+    },
+    {
+      source: 'site.fixture.example',
+      via: 'site.fixture.example',
+      destination: 'cdn.fixture.example',
+      pathPrefix: '/go',
+    },
+  ];
+  const browserScripts = [
+    { pageHost: 'site.fixture.example', host: 'assets.fixture.example', path: '/js/app.js' },
+  ];
+  const adHosts = [{ pageHost: 'site.fixture.example', suffix: 'ads.fixture.example' }];
+
+  it('accepts distinct redirect hops, scripts and ad hosts together on browser-session', () => {
+    const result = sessionParse({ redirectHops, browserScripts, adHosts });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.redirectHops).toHaveLength(2);
+      expect(Object.isFrozen(result.data.redirectHops)).toBe(true);
+    }
+    expect(
+      sessionParse({
+        redirectHops: [redirectHops[1], { ...redirectHops[1], pathPrefix: '/other' }],
+      }).success,
+    ).toBe(true);
+  });
+
+  it('requires browser-session for every new manifest field', () => {
+    for (const overrides of [{ redirectHops }, { browserScripts }, { adHosts }]) {
+      expect(
+        providerManifestSchema.safeParse({ ...sampleManifestInput, ...overrides }).success,
+      ).toBe(false);
+    }
+  });
+
+  it.each([
+    ['empty redirectHops', { redirectHops: [] }],
+    [
+      'too many redirectHops',
+      {
+        redirectHops: Array.from({ length: 9 }, (_, i) => ({
+          ...redirectHops[0],
+          pathPrefix: `/p${String(i)}`,
+        })),
+      },
+    ],
+    ['duplicate redirectHops', { redirectHops: [redirectHops[0], redirectHops[0]] }],
+    [
+      'undeclared hop source',
+      { redirectHops: [{ ...redirectHops[0], source: 'other.fixture.example' }] },
+    ],
+    [
+      'undeclared hop destination',
+      { redirectHops: [{ ...redirectHops[0], destination: 'other.fixture.example' }] },
+    ],
+    [
+      'allowed via host without pathPrefix',
+      { redirectHops: [{ ...redirectHops[0], via: 'cdn.fixture.example' }] },
+    ],
+    [
+      'other allowed via host even with pathPrefix',
+      { redirectHops: [{ ...redirectHops[0], via: 'cdn.fixture.example', pathPrefix: '/go' }] },
+    ],
+    [
+      'root hop pathPrefix',
+      { redirectHops: [{ ...redirectHops[0], via: 'site.fixture.example', pathPrefix: '/' }] },
+    ],
+    ['duplicate browserScripts', { browserScripts: [browserScripts[0], browserScripts[0]] }],
+    [
+      'script on a declared host',
+      { browserScripts: [{ ...browserScripts[0], host: 'cdn.fixture.example' }] },
+    ],
+    [
+      'script page not declared',
+      { browserScripts: [{ ...browserScripts[0], pageHost: 'cdn2.fixture.example' }] },
+    ],
+    [
+      'script path with query',
+      { browserScripts: [{ ...browserScripts[0], path: '/js/app.js?v=1' }] },
+    ],
+    ['script path not js', { browserScripts: [{ ...browserScripts[0], path: '/js/app.css' }] }],
+    ['duplicate adHosts', { adHosts: [adHosts[0], adHosts[0]] }],
+    [
+      'ad suffix covering an allowed host',
+      { adHosts: [{ ...adHosts[0], suffix: 'fixture.example' }] },
+    ],
+    [
+      'ad suffix equal to allowed host',
+      { adHosts: [{ ...adHosts[0], suffix: 'cdn.fixture.example' }] },
+    ],
+    [
+      'ad pageHost not declared',
+      { adHosts: [{ ...adHosts[0], pageHost: 'cdn2.fixture.example' }] },
+    ],
+  ])('rejects invalid session declarations: %s', (_name, overrides) => {
+    expect(sessionParse(overrides).success).toBe(false);
   });
 });

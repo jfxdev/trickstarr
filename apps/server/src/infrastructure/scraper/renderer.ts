@@ -1,14 +1,21 @@
 import {
   ProviderError,
+  readBoundedJson,
+  type AdHost,
+  type BrowserNavigate,
+  type BrowserScript,
   type BrowserStep,
+  type BrowserValue,
   type Clock,
   type InteractiveRequest,
+  type JsonObject,
   type RenderedPage,
   type RenderRequest,
 } from '@trickstarr/sdk';
 import type { BrowserContext, Page, Request, Response, Route } from 'playwright-core';
 import { sleep, SourceFailure } from '../../application/network/failure.js';
 import type { Attempt } from '../../application/network/governor.js';
+import { followActivatedAnchor } from './activated-anchor.js';
 import type { AdBlocker } from './ad-blocker.js';
 import type { BrowserPool } from './browser-pool.js';
 import { abortable, type Dialer } from './dialer.js';
@@ -36,9 +43,12 @@ export type SessionPhase = 'load' | 'wait' | 'click' | 'destination';
 
 export interface RenderCall extends Attempt {
   readonly allowedHosts: readonly string[];
+  readonly browserScripts?: readonly BrowserScript[];
+  readonly adHosts?: readonly AdHost[];
   /** Told what a finished render refused, for diagnostics. */
   readonly onBlocked: (counts: { readonly ads: number; readonly denied: number }) => void;
   readonly onDocument?: (step: number, host: string, status: number) => void;
+  readonly onScript?: (host: string, path: string, status: number) => void;
   readonly onStepFailure?: (step: number, phase: SessionPhase) => void;
 }
 
@@ -58,6 +68,15 @@ const DISABLE_PEER_APIS = `for (const name of
 
 // How long to wait for the body of a refusal, which may show that it is a challenge.
 const REFUSAL_WAIT_MS = 2000;
+
+// Session responses may be configuration documents larger than a normal API body.
+const SESSION_JSON_LIMITS = Object.freeze({
+  maxDepth: 12,
+  maxKeys: 2000,
+  maxArrayLength: 1000,
+  maxStringLength: 1024 * 1024,
+  maxBytes: 1024 * 1024,
+});
 
 interface Traffic {
   /** Requests the page was seen to ask for. The proxy has its own count, which is complete. */
@@ -140,11 +159,81 @@ export function createRenderer(options: RendererOptions): Renderer {
     traffic: Traffic,
     call: RenderCall,
     interactive: boolean,
+    proxy: EgressProxy,
   ): Promise<void> {
     const request = route.request();
     const url = parseUrl(request.url());
     const type = request.resourceType();
     const topNavigation = topDocument(request);
+
+    if (interactive && url !== undefined && call.browserScripts !== undefined && !topNavigation) {
+      if (
+        type === 'script' &&
+        request.method() === 'GET' &&
+        request.redirectedFrom() === null &&
+        !request.isNavigationRequest() &&
+        url.search === '' &&
+        url.hash === ''
+      ) {
+        let document: URL | undefined;
+        let topFrame = false;
+        try {
+          const frame = request.frame();
+          document = parseUrl(frame.url());
+          topFrame = frame.parentFrame() === null;
+        } catch {
+          document = undefined;
+        }
+        if (
+          topFrame &&
+          document !== undefined &&
+          call.browserScripts.some(
+            ({ pageHost, host, path }) =>
+              isAllowedUrl(document, [pageHost]) &&
+              isAllowedUrl(url, [host]) &&
+              url.pathname === path,
+          )
+        ) {
+          if ((traffic.requests += 1) <= maxRequests && proxy.approveScript(url)) {
+            await route.continue();
+          } else {
+            traffic.denied += 1;
+            await route.abort('blockedbyclient');
+          }
+          return;
+        }
+      }
+    }
+    if (interactive && url !== undefined && call.adHosts !== undefined && !topNavigation) {
+      let mainHost: string | undefined;
+      try {
+        const page = owner(request);
+        mainHost = page === undefined ? undefined : parseUrl(page.mainFrame().url())?.hostname;
+      } catch {
+        mainHost = undefined;
+      }
+      if (
+        type !== 'document' &&
+        !request.isNavigationRequest() &&
+        isReadMethod(request.method()) &&
+        url.hash === '' &&
+        mainHost !== undefined &&
+        !call.allowedHosts.includes(url.hostname) &&
+        call.adHosts.some(
+          ({ pageHost, suffix }) =>
+            pageHost === mainHost &&
+            (url.hostname === suffix || url.hostname.endsWith(`.${suffix}`)),
+        )
+      ) {
+        if ((traffic.requests += 1) <= maxRequests && proxy.approveAd(url)) {
+          await route.continue();
+        } else {
+          traffic.denied += 1;
+          await route.abort('blockedbyclient');
+        }
+        return;
+      }
+    }
 
     if (
       interactive &&
@@ -181,10 +270,13 @@ export function createRenderer(options: RendererOptions): Renderer {
     traffic: Traffic,
     call: RenderCall,
     interactive: boolean,
+    proxy: EgressProxy,
   ): Promise<Page> {
     await context.route('**/*', (route) =>
       // A request that cannot be judged is refused. The context may also be closing.
-      filter(route, traffic, call, interactive).catch(() => route.abort().catch(() => undefined)),
+      filter(route, traffic, call, interactive, proxy).catch(() =>
+        route.abort().catch(() => undefined),
+      ),
     );
     await context.routeWebSocket(/.*/, (socket) => socket.close());
     await context.addInitScript({ content: DISABLE_PEER_APIS });
@@ -208,7 +300,16 @@ export function createRenderer(options: RendererOptions): Renderer {
     });
     context.on('response', (response) => {
       const status = response.status();
-      if (!topDocument(response.request())) return;
+      if (!topDocument(response.request())) {
+        if (interactive && response.request().resourceType() === 'script') {
+          const scriptUrl = parseUrl(response.url());
+          const match = call.browserScripts?.find(
+            ({ host, path }) => scriptUrl?.hostname === host && scriptUrl.pathname === path,
+          );
+          if (match !== undefined) call.onScript?.(match.host, match.path, status);
+        }
+        return;
+      }
       const url = parseUrl(response.url());
       if (interactive && url !== undefined && call.allowedHosts.includes(url.hostname)) {
         call.onDocument?.(traffic.step, url.hostname, status);
@@ -361,7 +462,15 @@ export function createRenderer(options: RendererOptions): Renderer {
     expected: (url: URL) => boolean,
     allowedHosts: readonly string[],
     timeout: () => number,
+    linkMustLeadTo?: (url: URL) => boolean,
+    redirect?: {
+      readonly host: string;
+      readonly anchor: string;
+      readonly pathPrefix?: string | undefined;
+      readonly proxy: EgressProxy;
+    },
   ): Promise<Page> {
+    if (step.click === undefined) throw escaped();
     const matched = page.locator(`css=${step.click}`);
     if (step.index === undefined) {
       await matched.first().waitFor({ state: 'attached', timeout: timeout() });
@@ -412,10 +521,39 @@ export function createRenderer(options: RendererOptions): Renderer {
         const resolved = URL.canParse(target.href, target.base)
           ? new URL(target.href, target.base)
           : undefined;
-        if (target.download || resolved === undefined || !isAllowedUrl(resolved, allowedHosts)) {
+        if (target.download || resolved === undefined) throw escaped();
+        if (
+          redirect !== undefined &&
+          linkMustLeadTo !== undefined &&
+          destination(redirect)(resolved) &&
+          resolved.hash === '' &&
+          resolved.href.length <= 8192
+        ) {
+          await followActivatedAnchor(
+            page,
+            control,
+            redirect.anchor,
+            resolved,
+            current,
+            timeout,
+            async () => {
+              const next = await redirect.proxy.redirectOnce(
+                resolved,
+                redirect.host,
+                clock,
+                userAgent,
+              );
+              if (!linkMustLeadTo(next) || !isAllowedUrl(next, allowedHosts)) throw escaped();
+              return next;
+            },
+          );
+          return page;
+        }
+        if (!isAllowedUrl(resolved, allowedHosts) || linkMustLeadTo?.(resolved) === false) {
           throw escaped();
         }
       } else if (target?.kind === 'form') {
+        if (linkMustLeadTo !== undefined) throw escaped();
         const resolved = URL.canParse(target.action, target.base)
           ? new URL(target.action, target.base)
           : undefined;
@@ -426,6 +564,8 @@ export function createRenderer(options: RendererOptions): Renderer {
         ) {
           throw escaped();
         }
+      } else if (linkMustLeadTo !== undefined) {
+        throw escaped();
       }
 
       if (step.popup !== true) {
@@ -483,6 +623,152 @@ export function createRenderer(options: RendererOptions): Renderer {
       (descendants === undefined ||
         url.pathname === pathPrefix ||
         url.pathname.startsWith(descendants));
+  }
+
+  /** Reads a bounded JSON document returned by a session navigation. */
+  async function jsonDocument(response: Response): Promise<JsonObject | undefined> {
+    if (!response.headers()['content-type']?.includes('application/json')) return undefined;
+    const text = await response.text();
+    if (Buffer.byteLength(text) > SESSION_JSON_LIMITS.maxBytes) return undefined;
+    try {
+      const result = readBoundedJson(JSON.parse(text), SESSION_JSON_LIMITS);
+      if (
+        !result.ok ||
+        result.value === null ||
+        typeof result.value !== 'object' ||
+        Array.isArray(result.value)
+      ) {
+        return undefined;
+      }
+      return result.value as JsonObject;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function resolveValue(
+    value: BrowserValue,
+    current: URL,
+    lastJson: JsonObject | undefined,
+  ): string {
+    if (typeof value === 'string') return value;
+    if ('fromUrl' in value) {
+      let path: string;
+      try {
+        path = decodeURIComponent(current.pathname);
+      } catch {
+        path = current.pathname;
+      }
+      return path.replace(/^\/+|\/+$/g, '');
+    }
+    const field = lastJson?.[value.fromJson];
+    if (typeof field !== 'string' || field.length === 0 || field.length > 400) {
+      throw new ProviderError(
+        'PARSE_FAILED',
+        'The session response did not publish a usable value',
+      );
+    }
+    return field;
+  }
+
+  function resolveNavigate(
+    navigate: BrowserNavigate,
+    current: URL,
+    lastJson: JsonObject | undefined,
+    allowedHosts: readonly string[],
+  ): URL {
+    if ('fromJson' in navigate) {
+      const published = resolveValue({ fromJson: navigate.fromJson }, current, lastJson);
+      if (!URL.canParse(published)) throw escaped();
+      const url = new URL(published);
+      if (!isAllowedUrl(url, allowedHosts)) throw escaped();
+      return url;
+    }
+    const query =
+      navigate.query === undefined
+        ? undefined
+        : Object.fromEntries(
+            Object.entries(navigate.query).map(([key, value]) => [
+              key,
+              resolveValue(value, current, lastJson),
+            ]),
+          );
+    const url = targetUrl(navigate.host, navigate.path, query);
+    if (!isAllowedUrl(url, allowedHosts)) throw escaped();
+    return url;
+  }
+
+  async function navigateStep(
+    page: Page,
+    step: BrowserNavigate,
+    allowedHosts: readonly string[],
+    timeout: () => number,
+    lastJson: JsonObject | undefined,
+  ): Promise<JsonObject | undefined> {
+    const url = resolveNavigate(step, new URL(page.url()), lastJson, allowedHosts);
+    const response = await page.goto(url.href, { waitUntil: 'commit', timeout: timeout() });
+    if (response === null) throw new Error('No response');
+    const refused = await refusal(response);
+    if (refused !== undefined) throw refused;
+    await page.waitForLoadState('load', { timeout: timeout() });
+    return jsonDocument(response);
+  }
+
+  async function passIntermediate(
+    page: Page,
+    step: BrowserStep,
+    traffic: Traffic,
+    call: RenderCall,
+    proxy: EgressProxy,
+    timeout: () => number,
+  ): Promise<void> {
+    const { via } = step;
+    if (via === undefined) return;
+    const atFinal = destination(step.destination);
+    const atIntermediate = destination(via.on);
+    await page.waitForURL((url) => atFinal(url) || atIntermediate(url), {
+      waitUntil: 'load',
+      timeout: timeout(),
+    });
+    const landed = parseUrl(page.url());
+    if (landed !== undefined && atFinal(landed)) return;
+    if (landed === undefined || !atIntermediate(landed)) throw escaped();
+
+    const response = traffic.documents.get(page);
+    if (response === undefined) {
+      throw new ProviderError('PARSE_FAILED', 'No intermediate document followed the click');
+    }
+    const rendered = await read(page, traffic, response);
+    if (Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
+
+    // An automatic navigation may still occur from a document that offers a manual fallback.
+    const shouldClick = await Promise.race([
+      page.waitForURL(atFinal, { waitUntil: 'load', timeout: timeout() }).then(
+        () => false,
+        () => false,
+      ),
+      page.waitForSelector(`css=${via.click}`, { state: 'visible', timeout: timeout() }).then(
+        () => true,
+        () => false,
+      ),
+    ]);
+    const afterWait = parseUrl(page.url());
+    if (afterWait !== undefined && atFinal(afterWait)) return;
+    if (!shouldClick)
+      throw new ProviderError('TIMEOUT', 'The intermediate control was not published');
+
+    await proxy.judged();
+    traffic.phase = 'click';
+    await click(
+      page,
+      { click: via.click, destination: step.destination },
+      traffic,
+      atIntermediate,
+      call.allowedHosts,
+      timeout,
+      atFinal,
+      via.redirect === undefined ? undefined : { ...via.redirect, proxy },
+    );
   }
 
   async function finishStep(
@@ -550,6 +836,8 @@ export function createRenderer(options: RendererOptions): Renderer {
       onExhausted: (reason) => {
         end(opened, traffic, reason);
       },
+      ...(call.browserScripts === undefined ? {} : { scripts: call.browserScripts }),
+      ...(call.adHosts === undefined ? {} : { adHosts: call.adHosts }),
       ...(interactive
         ? {
             session: {
@@ -588,12 +876,13 @@ export function createRenderer(options: RendererOptions): Renderer {
         async (context) => {
           opened = context;
           try {
-            let page = await prepare(context, traffic, call, interactive);
+            let page = await prepare(context, traffic, call, interactive, proxy);
             const first = await load(page, url, request, traffic, timeout);
             const { landed } = first;
             let { rendered } = first;
             let expected = (current: URL) =>
               isAllowedUrl(current, [landed.hostname]) && current.pathname === landed.pathname;
+            let lastJson: JsonObject | undefined;
             for (const step of steps ?? []) {
               traffic.step += 1;
               if (step.minDelayMs !== undefined && step.minDelayMs > 0) {
@@ -607,7 +896,20 @@ export function createRenderer(options: RendererOptions): Renderer {
               await proxy.judged();
               if (traffic.ending !== undefined) throw traffic.ending;
               const previous = page;
-              page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
+              if (step.navigate === undefined) {
+                page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
+                lastJson = undefined;
+              } else {
+                lastJson = await navigateStep(
+                  page,
+                  step.navigate,
+                  call.allowedHosts,
+                  timeout,
+                  lastJson,
+                );
+              }
+              traffic.phase = 'destination';
+              await passIntermediate(page, step, traffic, call, proxy, timeout);
               traffic.phase = 'destination';
               rendered = await finishStep(page, step, traffic, timeout);
               expected = destination(step.destination);
