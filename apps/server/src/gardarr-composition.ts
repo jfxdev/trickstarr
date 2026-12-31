@@ -3,6 +3,8 @@ import type { GardarrServices } from './api/gardarr/services.js';
 import { createGardarrCatalog } from './application/gardarr/catalog.js';
 import type { PresetStorage } from './application/gardarr/ports.js';
 import { createGardarrPresets } from './application/gardarr/presets.js';
+import { createGardarrSending } from './application/gardarr/sending.js';
+import type { ArtifactResolutionService } from './application/resolution/resolution-service.js';
 import { PluginManagementError } from './domain/managed-plugin.js';
 import type { Settings } from './infrastructure/config.js';
 import {
@@ -65,12 +67,13 @@ export async function claimDataDirectory(
 
 export interface GardarrRuntime {
   readonly services: GardarrServices;
-  close(): Promise<void>;
+  close(graceMs: number): Promise<void>;
 }
 
 export interface GardarrRuntimeOptions {
   readonly access: GardarrAccess;
   readonly data: DataDirectory;
+  readonly resolution: ArtifactResolutionService;
   readonly settings: Settings;
   readonly network: NetworkOverrides | undefined;
   readonly clock: Clock;
@@ -79,7 +82,7 @@ export interface GardarrRuntimeOptions {
 
 /** Wires the integration with Gardarr. No plugin, provider or scraper gets any part of it (ADR 041). */
 export function createGardarrRuntime(options: GardarrRuntimeOptions): GardarrRuntime {
-  const { access, data, settings, network, clock, logger } = options;
+  const { access, data, resolution, settings, network, clock, logger } = options;
   const gardarr = createGardarrClient({
     access,
     clock,
@@ -94,14 +97,15 @@ export function createGardarrRuntime(options: GardarrRuntimeOptions): GardarrRun
     readOnly: data.problem,
     logger,
   });
+  const sending = createGardarrSending({ gardarr, resolution, clock, logger });
   return Object.freeze<GardarrRuntime>({
     services: Object.freeze({
       catalog,
       presets: createGardarrPresets({ storage, catalog, newId: newPresetId }),
+      sending,
     }),
-    close: async () => {
-      gardarr.close();
-      await storage.close();
+    close: async (graceMs) => {
+      await Promise.all([sending.close(graceMs), storage.close()]);
     },
   });
 }

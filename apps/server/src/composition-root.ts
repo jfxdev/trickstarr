@@ -368,6 +368,7 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
       ? undefined
       : createGardarrRuntime({
           ...foundation.gardarr,
+          resolution: searching.resolution,
           settings,
           network: options.network,
           clock,
@@ -457,7 +458,7 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
     await app.ready();
   } catch (error) {
     // Nobody gets an application to stop, so what has been started must end here.
-    await gardarr?.close();
+    await gardarr?.close(0);
     searching.refuse();
     calls.close();
     searching.dispose();
@@ -479,7 +480,8 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
     start: () => app.listen({ host: settings.server.host, port: settings.server.port }),
     stop: async () => {
       ready = false;
-      const closed = gardarr?.close();
+      // Before the searches, because what it still has to send is resolved already.
+      const sent = gardarr?.close(DRAIN_GRACE_MS);
       searching.refuse();
       calls.close();
       // Both drain at once, so that a long request cannot use up the whole shutdown limit.
@@ -491,7 +493,7 @@ async function assemble(options: ApplicationOptions, foundation: Foundation): Pr
         .then(() => network?.close(Math.max(0, DRAIN_GRACE_MS - (performance.now() - started))));
       // All finish even if one fails, so nothing is still running when this settles.
       const results = await Promise.allSettled([
-        ...[app.close(), drained, acquisition?.close(), closed],
+        ...[app.close(), drained, acquisition?.close(), sent],
       ]);
       searching.dispose();
       // Last, because an acquisition that is complete still has to reach the store, and because then

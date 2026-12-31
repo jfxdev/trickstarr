@@ -7,6 +7,7 @@ import {
   PRESET_LIMITS,
   type GardarrCategory,
   type GardarrNode,
+  type GardarrTorrent,
 } from '../../domain/gardarr.js';
 
 // What Gardarr 1.5.0 answers, as far as it is used. It promises no compatibility, so everything is checked, and other
@@ -51,6 +52,13 @@ const tags = z
   .max(MAX_TAGS)
   .nullable();
 
+const torrent = z.object({
+  hash: z.string().max(100),
+  category: z.string().max(1000),
+  tags: texts,
+  was_created: z.boolean().optional(),
+});
+
 const unique = (values: readonly string[]): readonly string[] => [...new Set(values)];
 
 export const parseNodes = (value: unknown): readonly GardarrNode[] | undefined =>
@@ -75,4 +83,17 @@ export function parseTags(value: unknown): readonly string[] | undefined {
   // A scope only colors the tags in it, and is none.
   const names = (parsed.data ?? []).filter(({ kind }) => kind !== 'scope').map(({ name }) => name);
   return unique(names.filter(isTag)).toSorted((one, other) => (one < other ? -1 : 1));
+}
+
+export interface TorrentAnswer extends GardarrTorrent {
+  readonly hash: string;
+  readonly wasCreated: boolean;
+}
+
+/** Leaves the magnet link behind, which may have a passkey of a tracker. */
+export function parseTorrent(value: unknown): TorrentAnswer | undefined {
+  const parsed = torrent.safeParse(value);
+  if (!parsed.success) return undefined;
+  const { hash, category, tags: found, was_created: wasCreated = false } = parsed.data;
+  return { hash: hash.toLowerCase(), category, tags: found, wasCreated };
 }

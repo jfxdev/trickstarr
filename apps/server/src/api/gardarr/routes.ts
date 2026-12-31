@@ -1,15 +1,17 @@
 import type { FastifyPluginCallback } from 'fastify';
 import type { StoredPresets } from '../../application/gardarr/ports.js';
 import { isRead } from '../access.js';
-import { sendProblem } from '../errors.js';
+import { resolutionProblem, sendProblem } from '../errors.js';
 import {
   GARDARR_SCHEMAS,
+  type GardarrCheckRequestDto,
   type GardarrOptionsDto,
   type GardarrPresetImportDto,
   type GardarrPresetRecoveryDto,
   type GardarrPresetRemovalDto,
   type GardarrPresetRequestDto,
   type GardarrPresetsDto,
+  type GardarrSendRequestDto,
   type GardarrTagsDto,
 } from './dto.js';
 import { gardarrProblem } from './errors.js';
@@ -28,7 +30,7 @@ const PRESET_ID = {
  * against other sites, and nowhere else.
  */
 export function createGardarrRoutes(services: GardarrServices): FastifyPluginCallback {
-  const { catalog, presets } = services;
+  const { catalog, presets, sending } = services;
   const toPresets = (stored: StoredPresets): GardarrPresetsDto => ({
     condition: stored.condition,
     revision: stored.revision,
@@ -142,6 +144,34 @@ export function createGardarrRoutes(services: GardarrServices): FastifyPluginCal
       async ({ body }) => toPresets(await presets.recover(body.from, body.revision)),
     );
 
+    api.post<{ Body: GardarrSendRequestDto }>(
+      '/torrents',
+      {
+        schema: {
+          operationId: 'sendToGardarr',
+          body: GARDARR_SCHEMAS.sendRequest,
+          response: { 200: GARDARR_SCHEMAS.sendResponse },
+        },
+      },
+      // Without the signal of the client: a request to Gardarr that has begun is not given up when a page closes.
+      async ({ body }, reply) => {
+        const result = await sending.send(body);
+        if (result.ok) return result.outcome;
+        return sendProblem(reply, resolutionProblem(result.failure, result.provider));
+      },
+    );
+
+    api.post<{ Body: GardarrCheckRequestDto }>(
+      '/torrents/check',
+      {
+        schema: {
+          operationId: 'checkGardarrTorrent',
+          body: GARDARR_SCHEMAS.checkRequest,
+          response: { 200: GARDARR_SCHEMAS.sendResponse },
+        },
+      },
+      async ({ body }) => await sending.check(body.nodeId, body.infoHash),
+    );
     ready();
   };
 }

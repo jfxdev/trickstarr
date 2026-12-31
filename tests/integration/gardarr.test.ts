@@ -2,7 +2,11 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createApplication, type Application } from '@trickstarr/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { GardarrPresetDraftDto, GardarrPresetsDto } from '../../apps/server/src/contract.js';
+import type {
+  GardarrPresetDraftDto,
+  GardarrPresetsDto,
+  SearchResponseDto,
+} from '../../apps/server/src/contract.js';
 import {
   startFixtureNetwork,
   type FixtureNetwork,
@@ -11,10 +15,12 @@ import {
   GARDARR,
   GARDARR_TOKEN,
   installGardarr,
+  magnetOf,
   MOVIES,
   NODE,
   OTHER_NODE,
   SETTINGS,
+  type FakeGardarr,
 } from '../../apps/server/tests/support/gardarr.js';
 import { dataDirectory } from '../../apps/server/tests/support/plugin-store.js';
 import { signedIn, uiDirectory } from '../../apps/server/tests/support/ui.js';
@@ -24,7 +30,9 @@ import { sha256 } from '../support/plugin-directory.js';
 
 // A real plugin in a process of its own, a managed store and presets in one data directory, and a synthetic Gardarr.
 
+const HASH = 'a'.repeat(40);
 let network: FixtureNetwork;
+let gardarr: FakeGardarr;
 let data: ReturnType<typeof dataDirectory>;
 let ui: ReturnType<typeof uiDirectory>;
 let logs: ReturnType<typeof captureLogs>;
@@ -35,7 +43,7 @@ beforeAll(async () => {
 });
 afterAll(() => network.close());
 beforeEach(() => {
-  installGardarr(network);
+  gardarr = installGardarr(network);
   data = dataDirectory();
   ui = uiDirectory();
   logs = captureLogs();
@@ -88,7 +96,7 @@ async function start({ mode = 'managed', safeMode = false, configured = true } =
     const response = await call(...request);
     return { status: response.statusCode, body: response.json<GardarrPresetsDto>() };
   };
-  return { application, ask };
+  return { application, call, ask };
 }
 async function restart(options: Parameters<typeof start>[0] = {}) {
   await running.pop()?.stop();
@@ -101,9 +109,9 @@ const preset = (overrides: Partial<GardarrPresetDraftDto> = {}): GardarrPresetDr
   ...overrides,
 });
 
-async function install({ acquisition, plugins }: Application) {
+async function install({ acquisition, plugins }: Application, onSearch = '') {
   if (acquisition === undefined || plugins === undefined) throw new Error('not managed');
-  const { archive } = declarativeBundle(data.base, 'sample', '1.0.0');
+  const { archive } = declarativeBundle(data.base, 'sample', '1.0.0', { onSearch });
   await acquisition.install(
     { type: 'local', content: archive },
     { trusted: true, archive: sha256(archive) },
@@ -201,5 +209,42 @@ describe('presets in the data directory', () => {
     const backup = await app.inject({ url: '/ui/api/plugins/maintenance/backup', headers: read });
     expect(backup.statusCode).toBe(200);
     expect(backup.rawPayload.toString('latin1')).not.toContain('Unmistakable');
+  });
+});
+
+describe('a release of a plugin', () => {
+  it('is sent by the server, while the plugin learns nothing about Gardarr', async () => {
+    const { application, call, ask } = await start();
+    await install(
+      application,
+      `const { readdirSync, readlinkSync } = await import('node:fs');
+      const files = readdirSync('/proc/self/fd').flatMap((fd) => {
+        try { return [readlinkSync('/proc/self/fd/' + fd)]; } catch { return []; }
+      });
+      const seen = JSON.stringify({
+        env: Object.keys(process.env), args: process.argv, files,
+        context: Object.keys(context).sort(), config: context.config,
+      });
+      metadata.description = seen.replaceAll('<', '');`,
+    );
+    const found = await call('v1/search', { query: { category: 'movie', title: 'paper' } });
+    const [release] = found.json<SearchResponseDto>().items;
+    const seen = JSON.parse(release?.metadata.description ?? '{}') as Record<string, unknown>;
+    expect(seen).toMatchObject({ env: [], config: {} });
+    expect(seen['context']).not.toHaveLength(0);
+    expect(release?.metadata.description).not.toMatch(/gardarr/i);
+
+    const send = (infoHash: string) =>
+      ask('gardarr/torrents', {
+        ...{ releaseId: release?.id, infoHash, nodeId: NODE.id, categoryId: MOVIES },
+        ...{ tags: ['trickstarr'], directory: null, allowSecondCopy: false },
+      });
+    const other = await send('b'.repeat(40));
+    expect(other).toMatchObject({ status: 409, body: { error: { code: 'ARTIFACT_CHANGED' } } });
+    expect(gardarr.requests()).toEqual([]);
+    expect(await send(HASH)).toMatchObject({ status: 200, body: { status: 'sent' } });
+    expect(gardarr.added()).toEqual([
+      { magnet_uri: magnetOf(HASH), category: 'Movies', tags: ['trickstarr'] },
+    ]);
   });
 });

@@ -104,6 +104,7 @@ describe('the integration with Gardarr', () => {
   const PARTS = [
     'domain/gardarr',
     'application/gardarr/ports',
+    'application/gardarr/sending',
     'infrastructure/gardarr/access',
     'infrastructure/gardarr/client',
     'infrastructure/gardarr/destination',

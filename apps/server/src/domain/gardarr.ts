@@ -20,6 +20,12 @@ export interface GardarrCategory {
   readonly mediaType: Category | null;
 }
 
+/** What Gardarr says about a torrent that it has, without its magnet link. */
+export interface GardarrTorrent {
+  readonly category: string;
+  readonly tags: readonly string[];
+}
+
 /** A place by its ID, with the name that it had when it was last seen. */
 export interface NamedReference {
   readonly id: string;
@@ -60,10 +66,13 @@ export const PRESET_LIMITS = Object.freeze({
 });
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const INFO_HASH = /^[0-9a-f]{40}$/;
 
 /** A node is part of a path, so nothing but a UUID may stand for one. */
 export const isNodeId = (value: unknown): value is string =>
   typeof value === 'string' && UUID.test(value);
+export const isInfoHash = (value: unknown): value is string =>
+  typeof value === 'string' && INFO_HASH.test(value);
 
 const isPlainText = (value: unknown, maxLength: number): value is string =>
   typeof value === 'string' &&
@@ -157,10 +166,22 @@ export type GardarrReason =
   | 'GARDARR_RATE_LIMITED'
   /** The answer is not one that this version understands. */
   | 'GARDARR_ANSWER_INVALID'
+  /** It has refused to add the torrent, so nothing was added. */
+  | 'GARDARR_REJECTED'
   /** Too many things are waiting, or the server is stopping. */
   | 'GARDARR_BUSY'
+  /** An earlier attempt may still take effect. */
+  | 'GARDARR_SEND_PENDING'
   | 'GARDARR_NODE_UNKNOWN'
+  | 'GARDARR_NODE_INACTIVE'
   | 'GARDARR_CATEGORY_UNKNOWN'
+  | 'CHOICES_INVALID'
+  /** Torrent metadata, or anything else that is no magnet link. */
+  | 'ARTIFACT_NOT_MAGNET'
+  /** It names no torrent in the way that Gardarr can find again. */
+  | 'MAGNET_UNSUPPORTED'
+  /** The source leads to another torrent than the one that the operator has seen. */
+  | 'ARTIFACT_CHANGED'
   | 'PRESET_INVALID'
   | 'PRESET_UNKNOWN'
   | 'PRESET_NAME_TAKEN'

@@ -1,12 +1,19 @@
 import { isProviderError, type Clock, type Logger, type ScraperResponse } from '@trickstarr/sdk';
-import type { Gardarr } from '../../application/gardarr/ports.js';
-import { GardarrError, type GardarrReason } from '../../domain/gardarr.js';
+import type { Addition, Gardarr } from '../../application/gardarr/ports.js';
+import { requireMagnet } from '../../application/gardarr/magnet.js';
+import {
+  GardarrError,
+  isInfoHash,
+  isNodeId,
+  problemsOfChoices,
+  type GardarrReason,
+} from '../../domain/gardarr.js';
 import { createDialer, systemNetworkIo, type NetworkIo } from '../scraper/dialer.js';
 import { createHttpClient } from '../scraper/http-client.js';
 import { USER_AGENT } from '../scraper/network-runtime.js';
 import { PolicyViolation } from '../scraper/violation.js';
 import type { GardarrAccess } from './access.js';
-import { parseCategories, parseNodes, parseTags } from './answers.js';
+import { parseCategories, parseNodes, parseTags, parseTorrent } from './answers.js';
 import { gardarrDestination } from './destination.js';
 
 export interface GardarrClientOptions {
@@ -16,16 +23,17 @@ export interface GardarrClientOptions {
   /** Test substitutes for the network. */
   readonly io?: NetworkIo;
   readonly ca?: string;
-  readonly timeouts?: { readonly readMs: number };
+  readonly timeouts?: { readonly readMs: number; readonly addMs: number };
 }
 
-const TIMEOUTS = Object.freeze({ readMs: 20_000 });
+/** Gardarr ends its answer after 60 seconds, and usually needs less than four. */
+const TIMEOUTS = Object.freeze({ readMs: 20_000, addMs: 45_000 });
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 /** Gardarr locks an address out for 15 minutes after five wrong tokens within five. */
 const REFUSED_PAUSE_MS = 5 * 60_000;
 const LOCKED_PAUSE_MS = 15 * 60_000;
 
-type Read = 'workers' | 'categories' | 'tags';
+type Read = 'workers' | 'categories' | 'tags' | 'task';
 interface Pause {
   readonly until: number;
   readonly reason: GardarrReason;
@@ -127,11 +135,77 @@ export function createGardarrClient(options: GardarrClientOptions): Gardarr {
     throw new GardarrError('GARDARR_ANSWER_INVALID', 'Gardarr gave an unexpected answer');
   }
 
+  function assertNode(nodeId: string): void {
+    if (!isNodeId(nodeId)) throw new GardarrError('GARDARR_NODE_UNKNOWN', 'No such node');
+  }
+
   return Object.freeze<Gardarr>({
     // With the slash, because Gardarr redirects otherwise, and nothing here follows.
     nodes: () => list('workers', '/v1/workers/', parseNodes),
     categories: () => list('categories', '/v1/categories', parseCategories),
     tags: () => list('tags', '/v1/tags', parseTags),
+
+    async find(nodeId, infoHash) {
+      assertNode(nodeId);
+      if (!isInfoHash(infoHash)) throw new GardarrError('MAGNET_UNSUPPORTED', 'Not an info hash');
+      const response = await read('task', `/v1/worker/${nodeId}/task/${infoHash}`);
+      if (response.status === 404) return undefined;
+      const found = response.status === 200 ? parseTorrent(answerOf(response)) : undefined;
+      if (found?.hash !== infoHash) {
+        throw new GardarrError('GARDARR_ANSWER_INVALID', 'Gardarr gave an unexpected answer');
+      }
+      return { category: found.category, tags: found.tags };
+    },
+
+    async add(nodeId, { magnet, infoHash, category, tags, directory }): Promise<Addition> {
+      // Right before the request, and for every caller. Nothing that is refused here is ever sent.
+      const { uri } = requireMagnet(magnet, infoHash);
+      assertNode(nodeId);
+      const fields = problemsOfChoices({ tags, directory });
+      if (fields.length > 0) {
+        throw new GardarrError('CHOICES_INVALID', 'Not all choices are valid', { fields });
+      }
+      assertWelcome();
+      let response: ScraperResponse;
+      try {
+        response = await http(
+          {
+            host,
+            path: `/v1/worker/${nodeId}/task`,
+            method: 'POST',
+            headers: headers(),
+            body: {
+              type: 'json',
+              value: {
+                magnet_uri: uri,
+                category,
+                tags: [...tags],
+                ...(directory === null ? {} : { directory }),
+              },
+            },
+          },
+          callFor(timeouts.addMs),
+        );
+      } catch (error) {
+        const refusal = refusalOf(error);
+        logger.warn('Gardarr did not confirm a torrent', { code: refusal?.reason ?? 'UNKNOWN' });
+        if (refusal !== undefined) throw refusal;
+        // 503 covers a node that is offline as well as a torrent that was added without its tags.
+        return { status: 'unknown' };
+      }
+      const { status } = response;
+      if (status === 200) {
+        const added = parseTorrent(answerOf(response));
+        if (added === undefined) return { status: 'unknown' };
+        return {
+          status: added.wasCreated ? 'added' : 'known',
+          torrent: { category: added.category, tags: added.tags },
+        };
+      }
+      logger.warn('Gardarr did not take a torrent', { status });
+      if (status === 408 || status < 300) return { status: 'unknown' };
+      throw new GardarrError('GARDARR_REJECTED', 'Gardarr has refused the torrent');
+    },
 
     close() {
       closing.abort(new DOMException('The server is stopping', 'AbortError'));
