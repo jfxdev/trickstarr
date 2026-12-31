@@ -26,11 +26,13 @@ restart.
 
 The password, the API key and the Redis URL can be read from files instead: set `TRICKSTARR_PASSWORD_FILE`,
 `TRICKSTARR_API_KEY_FILE` or `TRICKSTARR_REDIS_URL_FILE` to a path, and leave the variable itself out. See
-[Secrets in files](container.md#secrets-in-files), and [why variables are better with plugins](container.md#secrets-and-plugins). Each private registry has one more variable for its token,
+[Secrets in files](container.md#secrets-in-files). Each private registry has one more variable for its token,
 `TRICKSTARR_REGISTRY_<ID>_TOKEN`, or the same with `_FILE`.
 
 To rotate a secret, change it and restart. A new API key also gives every release
 [a new GUID](api.md#credentials).
+
+Plugins can read secrets in files, so [with plugins, use variables](container.md#secrets-and-plugins).
 
 ## The file
 
