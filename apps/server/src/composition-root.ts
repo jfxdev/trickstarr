@@ -4,6 +4,12 @@ import type { DestinationStream } from 'pino';
 import type { buildApp } from './api/app.js';
 import { createAcquisition } from './acquisition-composition.js';
 import { createApi } from './api-composition.js';
+import {
+  createGardarrRuntime,
+  hasGardarrToken,
+  loadGardarrAccess,
+  type GardarrAccess,
+} from './gardarr-composition.js';
 import { createProviderCaches } from './application/cache/provider-caches.js';
 import { PROVIDER_CACHE_SHARE } from './application/cache/settings.js';
 import {
@@ -118,6 +124,8 @@ interface Foundation {
   readonly configured: Settings;
   /** Holds tokens. Only what acquires plugins may get it. */
   readonly registries: readonly RegistryAccess[];
+  /** Holds a token, too. Only the client of Gardarr may get it. */
+  readonly gardarr: GardarrAccess | undefined;
   readonly clock: Clock;
   readonly root: ReturnType<typeof createRootLogger>;
   readonly correlation: Correlation;
@@ -130,6 +138,7 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
   const secrets = loadSecrets(env);
   const configured = loadSettings(env);
   const registries = loadRegistryAccess(env, configured.registries);
+  const gardarr = loadGardarrAccess(env, configured.gardarr);
   const root = createRootLogger(configured.logging.level, options.logDestination);
 
   if (
@@ -141,6 +150,9 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
   }
   const correlation = createCorrelation();
   const logger = createScopedLogger(root, undefined, correlation.current);
+  if (gardarr === undefined && hasGardarrToken(env)) {
+    logger.warn('there is a token for Gardarr, but no section gardarr in the configuration file');
+  }
   const startup = await preparePlugins({
     settings: configured,
     clock,
@@ -172,7 +184,8 @@ export async function createApplication(options: ApplicationOptions): Promise<Ap
         // Here an operator can act while the server runs. Elsewhere a deployment has to notice (ADR 035).
         tolerateFailures: configured.pluginStore.mode === 'managed',
       }));
-    const foundation = { secrets, configured, registries, clock, root, correlation, startup };
+    const access = { secrets, registries, gardarr };
+    const foundation = { ...access, configured, clock, root, correlation, startup };
     return await assemble(options, { ...foundation, registration });
   } catch (error) {
     // Nobody gets an application to stop, and the next attempt needs the store.
@@ -212,11 +225,10 @@ function asLoadError(error: unknown): never {
   throw error;
 }
 
-async function assemble(
-  options: ApplicationOptions,
-  { secrets, configured, registries, clock, root, correlation, startup, registration }: Foundation,
-): Promise<Application> {
+async function assemble(options: ApplicationOptions, foundation: Foundation): Promise<Application> {
   const { env } = options;
+  const { secrets, configured, registries, clock, root, correlation, startup, registration } =
+    foundation;
   const scopedLogger = (providerId?: string) =>
     createScopedLogger(root, providerId, correlation.current);
   const metrics = createMetricsRecorder();
@@ -337,6 +349,15 @@ async function assemble(
     clock,
     logger: scopedLogger(),
   });
+  const gardarr =
+    foundation.gardarr === undefined
+      ? undefined
+      : createGardarrRuntime({
+          access: foundation.gardarr,
+          network: options.network,
+          clock,
+          logger: scopedLogger(),
+        });
   const sources = (): readonly SourceStatus[] =>
     registry.list().map((entry) => {
       const { id: providerId } = entry.manifest;
@@ -413,6 +434,7 @@ async function assemble(
           : {
               assets,
               version: SERVER_VERSION,
+              ...(gardarr === undefined ? {} : { gardarr: gardarr.services }),
             },
       ...(options.routes === undefined ? {} : { routes: options.routes }),
       ...(options.adminRoutes === undefined ? {} : { adminRoutes: options.adminRoutes }),
@@ -420,6 +442,7 @@ async function assemble(
     await app.ready();
   } catch (error) {
     // Nobody gets an application to stop, so what has been started must end here.
+    gardarr?.close();
     searching.refuse();
     calls.close();
     searching.dispose();
@@ -441,6 +464,7 @@ async function assemble(
     start: () => app.listen({ host: settings.server.host, port: settings.server.port }),
     stop: async () => {
       ready = false;
+      gardarr?.close();
       searching.refuse();
       calls.close();
       // Both drain at once, so that a long request cannot use up the whole shutdown limit.

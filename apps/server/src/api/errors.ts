@@ -2,6 +2,7 @@ import type { FastifyReply } from 'fastify';
 import type { ProviderIdentity } from '../application/execution/provider-executor.js';
 import type { ResolutionErrorCode, ResolutionFailure } from '../application/resolution/result.js';
 import { AppError, type AppErrorCode } from '../domain/errors.js';
+import type { GardarrReason } from '../domain/gardarr.js';
 import type { AdminErrorCode } from './admin/errors.js';
 
 /** Failures of the HTTP request itself. */
@@ -64,8 +65,8 @@ export const RESOLUTION_ERROR_CODES = Object.keys(RESOLUTION_STATUS) as Resoluti
 
 type PublicErrorCode =
   (typeof REQUEST_ERROR_CODES)[number] | ApplicationErrorCode | ResolutionErrorCode;
-/** Those of administration never occur in the public API, and have a list of their own. */
-export type ApiErrorCode = PublicErrorCode | AdminErrorCode;
+/** Those of administration never occur in the public API, and have a list of their own. Nor do those of Gardarr. */
+export type ApiErrorCode = PublicErrorCode | AdminErrorCode | GardarrReason;
 
 export const API_ERROR_CODES: readonly PublicErrorCode[] = [
   ...new Set<PublicErrorCode>([

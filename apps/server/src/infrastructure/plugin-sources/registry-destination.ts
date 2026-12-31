@@ -4,8 +4,8 @@ import { allowingPrivate } from '../scraper/address-policy.js';
 import type { DestinationPolicy } from '../scraper/dialer.js';
 
 /**
- * What the operator has opened for one registry. The only policy that can include private addresses, so lint
- * keeps it away from everything but the plugin sources (ADR 032).
+ * What the operator has opened for one registry. Besides that of Gardarr the only policy that can include private
+ * addresses, so lint keeps it away from everything but the plugin sources (ADR 032).
  */
 export const registryDestination = ({
   port,

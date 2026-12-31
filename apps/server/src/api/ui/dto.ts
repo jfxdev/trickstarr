@@ -27,6 +27,8 @@ const serviceStatus = z.object({
   pluginMode: z.enum(['manual', 'managed', 'declarative']),
   /** Private registries from which plugins can be installed, by the ID that a selection names. */
   pluginRegistries: z.array(z.object({ id: z.string(), host: z.string() })),
+  /** Whether magnet links can be sent to Gardarr. */
+  gardarr: z.boolean(),
 });
 export type ServiceStatusDto = z.output<typeof serviceStatus>;
 

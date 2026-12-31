@@ -118,7 +118,11 @@ export function readSecretFile(
   }
 }
 
-type SecretName = 'TRICKSTARR_PASSWORD' | 'TRICKSTARR_API_KEY' | 'TRICKSTARR_REDIS_URL';
+type SecretName =
+  | 'TRICKSTARR_PASSWORD'
+  | 'TRICKSTARR_API_KEY'
+  | 'TRICKSTARR_REDIS_URL'
+  | 'TRICKSTARR_GARDARR_TOKEN';
 
 /** Takes a secret from its variable or from the file that `<name>_FILE` names, never from both. */
 export function readSecret(

@@ -68,6 +68,8 @@ export interface FixtureNetwork {
   readonly identity: { readonly cert: string; readonly key: string };
   /** Handlers by `host/path`, without the query. Unknown paths answer 404. */
   readonly routes: Map<string, Handler>;
+  /** Handlers by host, for paths without one of their own. */
+  readonly fallback: Map<string, Handler>;
   readonly received: Received[];
   /** Addresses the dialer asked to connect to. */
   readonly connections: { address: string; port: number }[];
@@ -87,6 +89,7 @@ export interface FixtureNetwork {
 export async function startFixtureNetwork(hosts: readonly string[] = []): Promise<FixtureNetwork> {
   const { ca, cert, key } = certificates([SITE, CDN, OTHER, ...PROVIDER_HOSTS, ...hosts]);
   const routes = new Map<string, Handler>();
+  const fallback = new Map<string, Handler>();
   const received: Received[] = [];
   const connections: FixtureNetwork['connections'] = [];
   const connectedAt: number[] = [];
@@ -107,7 +110,10 @@ export async function startFixtureNetwork(hosts: readonly string[] = []): Promis
         body: Buffer.concat(chunks).toString(),
       };
       received.push(seen);
-      const handler = routes.get(`${host}${url.split('?')[0] ?? ''}`) ?? reply(404, 'not found');
+      const handler =
+        routes.get(`${host}${url.split('?')[0] ?? ''}`) ??
+        fallback.get(host) ??
+        reply(404, 'not found');
       handler(seen, response);
     });
   };
@@ -123,6 +129,7 @@ export async function startFixtureNetwork(hosts: readonly string[] = []): Promis
   return {
     identity: { cert, key },
     routes,
+    fallback,
     received,
     connections,
     connectedAt,
@@ -146,6 +153,7 @@ export async function startFixtureNetwork(hosts: readonly string[] = []): Promis
     paths: (host) => received.filter((r) => r.host === host).map((r) => r.url),
     reset: () => {
       routes.clear();
+      fallback.clear();
       received.length = 0;
       connections.length = 0;
       connectedAt.length = 0;

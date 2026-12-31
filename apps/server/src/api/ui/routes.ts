@@ -4,6 +4,7 @@ import type { CredentialVerifier } from '../access.js';
 import { createAdminRoutes } from '../admin/routes.js';
 import type { AdminServices } from '../admin/services.js';
 import { createDiagnosticRoutes } from '../diagnostics/routes.js';
+import { createGardarrRoutes } from '../gardarr/routes.js';
 import { sendProblem } from '../errors.js';
 import type { FailureThrottle } from '../failure-throttle.js';
 import type { ApiServices } from '../services.js';
@@ -123,6 +124,7 @@ export function createUiApi(options: UiApiOptions): FastifyPluginAsync {
                 : 'managed'),
           pluginRegistries: (admin.managed?.registries ?? []).map(({ id, host }) => ({ id, host })),
           safeMode: admin.maintenance?.safeMode ?? false,
+          gardarr: ui.gardarr !== undefined,
         }),
       );
 
@@ -130,6 +132,9 @@ export function createUiApi(options: UiApiOptions): FastifyPluginAsync {
       await operator.register(createV1Routes(services), { prefix: '/v1' });
       await operator.register(createAdminRoutes(admin, { access: 'session', csrfHeader: false }));
       await operator.register(createDiagnosticRoutes(admin.diagnostics, false));
+      if (ui.gardarr !== undefined) {
+        await operator.register(createGardarrRoutes(ui.gardarr), { prefix: '/gardarr' });
+      }
 
       // Everything else ends here, so that the fallback of the pages cannot answer for this scope.
       for (const path of ['/', '/*']) {

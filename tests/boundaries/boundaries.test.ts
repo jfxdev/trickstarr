@@ -87,10 +87,77 @@ describe('private networks', () => {
     await expect(broken(path, code)).resolves.toEqual(['local/boundaries']);
   });
 
-  it('are opened by the sources of plugins alone', async () => {
+  it('are opened by the sources of plugins and the client of Gardarr alone', async () => {
     const path = 'apps/server/src/infrastructure/plugin-sources/artifact-sources.ts';
     await expect(broken(path, "import './registry-destination.js';")).resolves.toEqual([]);
+    const client = 'apps/server/src/infrastructure/gardarr/client.ts';
+    await expect(broken(client, "import './destination.js';")).resolves.toEqual([]);
+    await expect(broken(client, OPEN)).resolves.toEqual(['local/boundaries']);
+    await expect(
+      broken(client, "import '../plugin-sources/registry-destination.js';"),
+    ).resolves.toEqual(['local/boundaries']);
   });
+});
+
+describe('the integration with Gardarr', () => {
+  const src = 'apps/server/src';
+  const PARTS = [
+    'domain/gardarr',
+    'application/gardarr/ports',
+    'infrastructure/gardarr/access',
+    'infrastructure/gardarr/client',
+    'infrastructure/gardarr/destination',
+    'api/gardarr/services',
+    'gardarr-composition',
+  ];
+  const imports = (file: string, part: string) => {
+    const depth = file.split('/').length - 1;
+    return `import '${depth === 0 ? './' : '../'.repeat(depth)}${part}.js';`;
+  };
+
+  it.each([
+    ['the context of a provider', 'application/provider-context.ts'],
+    ['the calls to providers', 'application/provider-calls.ts'],
+    ['the resolution', 'application/resolution/resolution-service.ts'],
+    ['the executor', 'infrastructure/execution/in-process-executor.ts'],
+    ['the scraper', 'infrastructure/scraper/network-runtime.ts'],
+    ['the browser', 'infrastructure/scraper/egress-proxy.ts'],
+    ['the supervisor of plugins', 'infrastructure/plugin-process/plugin-process.ts'],
+    ['the connection to a plugin', 'infrastructure/plugin-process/connection.ts'],
+    ['the process of a plugin', 'infrastructure/plugin-process/child.ts'],
+    ['the plugin loader', 'infrastructure/plugins/directory-provider-loader.ts'],
+    ['the public API', 'api/v1/routes.ts'],
+    ['administration', 'api/admin/routes.ts'],
+    ['Torznab', 'api/torznab/routes.ts'],
+    ['the wiring of plugins', 'plugin-composition.ts'],
+    ['the public entry point', 'index.ts'],
+  ])('is closed to %s', async (_name, file) => {
+    const code = PARTS.map((part) => imports(file, part)).join('\n');
+    await expect(broken(`${src}/${file}`, code)).resolves.toEqual(
+      PARTS.map(() => 'local/boundaries'),
+    );
+  });
+
+  it('keeps client, token and network to itself', async () => {
+    const root = 'composition-root.ts';
+    await expect(broken(`${src}/${root}`, imports(root, 'gardarr-composition'))).resolves.toEqual(
+      [],
+    );
+    for (const file of [root, 'infrastructure/gardarr/answers.ts']) {
+      for (const part of ['client', 'access', 'destination']) {
+        const code = imports(file, `infrastructure/gardarr/${part}`);
+        await expect(broken(`${src}/${file}`, code)).resolves.toEqual(['local/boundaries']);
+      }
+    }
+  });
+
+  it.each([PROVIDER, 'packages/sdk/src/index.ts', 'packages/provider-testing/src/index.ts'])(
+    'cannot be imported by %s',
+    async (file) => {
+      const path = `${'../'.repeat(file.split('/').length - 1)}${src}/domain/gardarr.js`;
+      await expect(broken(file, `import '${path}';`)).resolves.toEqual(['local/boundaries']);
+    },
+  );
 });
 
 describe('layer boundaries', () => {

@@ -168,6 +168,7 @@ describe('a failure in one plugin', () => {
 describe('the process of a plugin', () => {
   it('gets no variable, file or argument that belongs to the server', async () => {
     vi.stubEnv('TRICKSTARR_API_KEY', 'secret-of-the-server');
+    vi.stubEnv('TRICKSTARR_GARDARR_TOKEN', 'token-of-gardarr');
     // Node.js opens files so that they are not passed on. This is what a library could leave behind.
     const descriptor = openSync(fileURLToPath(import.meta.url), 'r');
     try {

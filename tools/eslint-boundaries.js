@@ -134,8 +134,26 @@ const CONNECTION = `${SRC}/infrastructure/plugin-process/connection.ts`;
 const SPAWN = `${SRC}/infrastructure/plugin-process/spawn.ts`;
 
 /**
- * Server modules that lead to a provider's code (ADR 013) or into private networks (ADR 032), and the only files
- * that may import them.
+ * The integration with Gardarr belongs to the core (ADR 041). Its token can remove torrents, and its client reaches a
+ * private address, so nothing that serves plugins, providers or the scraper may import any part of it.
+ */
+const GARDARR = new RegExp(
+  `^${SRC}/((domain|application|infrastructure|api)/gardarr[./]|gardarr-composition\\.ts$)`,
+);
+const GARDARR_CLIENT = `${SRC}/infrastructure/gardarr/client.ts`;
+const GARDARR_COMPOSITION = `${SRC}/gardarr-composition.ts`;
+/** Where the core mounts it, and the lists of its error codes and transport types. */
+const GARDARR_USERS = [
+  ROOT,
+  `${SRC}/contract.ts`,
+  `${SRC}/api/errors.ts`,
+  `${SRC}/api/ui/routes.ts`,
+  `${SRC}/api/ui/services.ts`,
+];
+
+/**
+ * Server modules that lead to a provider's code (ADR 013) or into private networks (ADR 032, ADR 041), and the
+ * only files that may import them.
  * With `names`, only these exports are restricted; importing the module as a whole counts too,
  * because it would include them.
  */
@@ -178,7 +196,7 @@ const RESTRICTED = [
   { module: PLUGIN_PROCESS, files: [PLUGIN_LOADER] },
   { module: CONNECTION, files: [PLUGIN_PROCESS] },
   { module: SPAWN, names: ['spawnPluginProcess'], files: [PLUGIN_PROCESS] },
-  // Opens private addresses, which nothing but a configured plugin registry may have (ADR 032).
+  // Opens private addresses, which only a configured plugin registry (ADR 032) and Gardarr (ADR 041) may have.
   {
     module: `${SRC}/infrastructure/plugin-sources/registry-destination.ts`,
     messageId: 'privateNetwork',
@@ -188,7 +206,21 @@ const RESTRICTED = [
     module: `${SRC}/infrastructure/scraper/address-policy.ts`,
     messageId: 'privateNetwork',
     names: ['allowingPrivate'],
-    files: [`${SRC}/infrastructure/plugin-sources/registry-destination.ts`],
+    files: [
+      `${SRC}/infrastructure/plugin-sources/registry-destination.ts`,
+      `${SRC}/infrastructure/gardarr/destination.ts`,
+    ],
+  },
+  {
+    module: `${SRC}/infrastructure/gardarr/destination.ts`,
+    messageId: 'privateNetwork',
+    files: [GARDARR_CLIENT],
+  },
+  { module: GARDARR_CLIENT, messageId: 'gardarr', files: [GARDARR_COMPOSITION] },
+  {
+    module: `${SRC}/infrastructure/gardarr/access.ts`,
+    messageId: 'gardarr',
+    files: [GARDARR_COMPOSITION, GARDARR_CLIENT],
   },
   // One admission policy, and no scheduler besides it and the one of the network governor.
   { module: CALLS, names: ['createProviderCalls'], files: [ROOT, PUBLIC] },
@@ -230,7 +262,9 @@ export default {
       execution:
         '"{{what}}" leads to provider code. Call providers through ProviderCalls (ADR 013).',
       privateNetwork:
-        '"{{what}}" opens private addresses. Only the plugin registries may use it (ADR 032).',
+        '"{{what}}" opens private addresses. Only the plugin registries (ADR 032) and the client of Gardarr (ADR 041) may use it.',
+      gardarr:
+        '"{{what}}" belongs to the integration with Gardarr, which is part of the core alone (ADR 041).',
     },
   },
   create(context) {
@@ -258,6 +292,10 @@ export default {
       if (!path.startsWith(`${SRC}/`)) return;
       const module = target(specifier);
       const taken = namesOf(node);
+      if (GARDARR.test(module) && !GARDARR.test(path) && !GARDARR_USERS.includes(path)) {
+        context.report({ node, messageId: 'gardarr', data: { what: specifier } });
+        return;
+      }
       for (const { module: restricted, names, files, messageId = 'execution' } of RESTRICTED) {
         if (module !== restricted || files.includes(path)) continue;
         if (names === undefined || taken === undefined) {
