@@ -95,7 +95,8 @@ least one minor release. Keep the matrix in [ADR 008](docs/adr/008-compatibility
 ## Plugins
 
 **A plugin is trusted code and is not sandboxed.** Each one runs in a process of its own, which contains crashes, loops and memory, and nothing
-else: it has the rights of the server, can read secrets and go around every limit ([ADR 035](docs/adr/035-plugin-processes.md)). Never claim
+else: it has the rights of the server, can read its files, secrets included, and go around every limit ([ADR 035](docs/adr/035-plugin-processes.md)). The image keeps variables
+and memory of the server from plugins, by unreadable programs and a disabled debugger: keep both for every process that gets secrets. Never claim
 that this is a sandbox or a security boundary, in code, UI or documentation. Digests show that a plugin is the approved one, not that it is harmless.
 
 - **Format:** one self-contained ESM file and its `manifest.json`. No remote dependencies at runtime

@@ -64,6 +64,7 @@ ARG DEBIAN_SNAPSHOT=20261226T000000Z
 ARG CHROMIUM_VERSION=156.0.8078.159-1~deb13u1
 # The certificates are only needed to reach the archive, and are not kept. Files that record the
 # time of the build are removed. An old snapshot is what is wanted, so its age is no error.
+# tini gets the variables of the server too, so it is only executable, like Node.js below.
 RUN --mount=type=bind,from=toolchain,source=/etc/ssl/certs/ca-certificates.crt,target=/run/build-ca.crt \
     set -eu; \
     export DEBIAN_FRONTEND=noninteractive; \
@@ -78,6 +79,7 @@ RUN --mount=type=bind,from=toolchain,source=/etc/ssl/certs/ca-certificates.crt,t
     apt-get install -y --no-install-recommends \
       "chromium-headless-shell=$CHROMIUM_VERSION" fonts-liberation libatomic1 tini; \
     find / -xdev -type f -perm /6000 -exec chmod a-s {} +; \
+    chmod 0711 /usr/bin/tini; \
     rm -rf /etc/apt/apt.conf.d/99build /var/lib/apt/lists/* /var/cache/apt/* /var/cache/debconf/* \
       /var/cache/ldconfig/* /var/cache/fontconfig/* /var/log/*; \
     echo 'trickstarr:x:10001:10001::/tmp:/usr/sbin/nologin' >> /etc/passwd; \
@@ -85,7 +87,9 @@ RUN --mount=type=bind,from=toolchain,source=/etc/ssl/certs/ca-certificates.crt,t
     mkdir -p /data /plugins /licenses; \
     chown 10001:10001 /data
 
-COPY --from=toolchain /usr/local/bin/node /usr/local/bin/node
+# Executable, but not readable: the kernel then keeps the variables and the memory of its processes from others of the
+# same user, which plugins are. See "What the image adds" in docs/adr/035-plugin-processes.md.
+COPY --from=toolchain --chmod=0711 /usr/local/bin/node /usr/local/bin/node
 COPY --from=browser /opt/browsers /opt/browsers
 RUN test -x /opt/browsers/*/*/chrome-headless-shell
 
@@ -142,7 +146,8 @@ USER 10001:10001
 EXPOSE 8080
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --start-interval=1s --retries=3 \
-  CMD ["node", "/app/docker/healthcheck.mjs"]
-# tini forwards signals and reaps the processes Chromium leaves behind.
-ENTRYPOINT ["/usr/bin/tini", "--", "node"]
+  CMD ["node", "--disable-sigusr1", "/app/docker/healthcheck.mjs"]
+# tini forwards signals and reaps the processes Chromium leaves behind. Without the option, a signal from any process
+# of the same user opens the debugger of Node.js, which reads everything.
+ENTRYPOINT ["/usr/bin/tini", "--", "node", "--disable-sigusr1"]
 CMD ["/app/apps/server/dist/main.js"]

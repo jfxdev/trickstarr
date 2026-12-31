@@ -4,7 +4,8 @@ Trickstarr can install plugins from a private registry that speaks the protocol 
 [Forgejo](https://forgejo.org). [ADR 032](adr/032-private-registries.md) has the reasons for the rules below.
 
 **A plugin is trusted code with the rights of the server, also if it is your own.** It can read the token of the registry and
-every other secret. So give Trickstarr a token that can only read packages.
+every other secret that is in a file. So give Trickstarr a token that can only read packages, and prefer
+[a variable](container.md#secrets-and-plugins) to the file that the example below uses.
 
 ## Set up Forgejo
 

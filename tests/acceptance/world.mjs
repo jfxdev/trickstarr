@@ -336,6 +336,14 @@ export async function createWorld({ image, index, name }) {
     inspect: () => JSON.parse(docker(['inspect', world.container()]).stdout)[0],
     logs: () => compose(['logs', '--no-color', '--no-log-prefix', 'trickstarr']).output,
     inside: (command, options) => compose(['exec', '-T', 'trickstarr', ...command], options),
+    /** How often code of a plugin has been loaded. The plugins of the acceptance write that into the volume. */
+    pluginRuns: () => {
+      const count = ['-c', 'cat /data/acceptance-plugin-runs 2>/dev/null | wc -l'];
+      const { stdout } = world.inspect().State.Running
+        ? world.inside(['sh', ...count])
+        : compose(['run', '--rm', '-T', '--no-deps', '--entrypoint', 'sh', 'trickstarr', ...count]);
+      return Number(stdout);
+    },
     /** Changes what the next start gets. */
     configure: (changes) => {
       ({ settings = settings, environment = environment, limits = limits } = changes);

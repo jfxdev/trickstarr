@@ -10,7 +10,7 @@ Plugin-specific configuration and priority use `providers.<id>` in every mode.
 See [External providers](external-providers.md#install-a-plugin) for manual mode.
 
 **A plugin is not sandboxed.** Each one runs in a process of its own, so that a crash does not take the others with it. But that process has the
-rights of the server: it can read the data directory and the secrets, and open connections. Installing one is a decision to trust it.
+rights of the server: it can read the data directory and [secrets in files](container.md#secrets-and-plugins), and open connections. Installing one is a decision to trust it.
 Anyone who can write to the data directory can make the server run code of their choice.
 
 ## Declarative mode (GitOps)

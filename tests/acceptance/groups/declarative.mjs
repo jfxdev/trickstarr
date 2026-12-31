@@ -30,9 +30,9 @@ export default async function declarative({ world, check, project }) {
     'a first declaration that cannot be fetched keeps the server from starting',
     async () => {
       declare({ ...one, archiveDigest: '0'.repeat(64) });
-      const { code, output } = await world.startFailing();
+      const { code } = await world.startFailing();
       assert.notEqual(code, 0);
-      assert.doesNotMatch(output, /acceptance-plugin-code-ran/);
+      assert.equal(world.pluginRuns(), 0);
     },
   );
   await check('installs and runs what is declared, without any request', async () => {
@@ -104,9 +104,9 @@ export default async function declarative({ world, check, project }) {
   await check('a disabled entry stays installed but its code does not run', async () => {
     declare({ ...one, enabled: false });
     await world.stop();
-    const from = world.logs().length;
+    const from = world.pluginRuns();
     await world.start();
-    assert.doesNotMatch(world.logs().slice(from), /acceptance-plugin-code-ran/);
+    assert.equal(world.pluginRuns(), from);
     const [plugin] = (await paper()).plugins;
     assert.deepEqual([plugin.id, plugin.state], ['paper', 'disabled']);
   });

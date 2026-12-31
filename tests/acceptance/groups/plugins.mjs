@@ -9,7 +9,6 @@ import { buildPlugin } from '../plugins.mjs';
 import { docker, sha256 } from '../world.mjs';
 
 const gzip = { 'content-type': 'application/gzip' };
-const MARK = 'acceptance-plugin-code-ran';
 
 /** An archive whose entries are not what they should be. `arguments_` go to tar, after the usual ones. */
 function archiveOf(prepare, arguments_) {
@@ -62,13 +61,8 @@ export default async function plugins({ world, check, project }) {
     return json.error.code;
   };
   const stateOf = async (id) => (await admin('GET', `/plugins/${id}`)).json;
-  /** A place in the log. Another container has another log, all of which comes later. */
-  const mark = () => ({ container: world.container(), length: world.logs().length });
-  const ran = ({ container, length } = { length: 0 }) =>
-    world
-      .logs()
-      .slice(container === world.container() ? length : 0)
-      .split(MARK).length - 1;
+  const mark = () => world.pluginRuns();
+  const ran = (from = 0) => world.pluginRuns() - from;
   const restart = async () => {
     const from = mark();
     await world.stop();
@@ -236,7 +230,7 @@ export default async function plugins({ world, check, project }) {
       const { code, output } = await world.startFailing();
       assert.notEqual(code, 0);
       assert.match(output, /ARTIFACT_INVALID|DIGEST|PLUGINS_INVALID/);
-      assert.doesNotMatch(output, new RegExp(`${MARK}|^tampered`, 'm'));
+      assert.doesNotMatch(output, /^tampered/m);
       assert.equal(ran(from), 0);
       return { reason: /ARTIFACT_INVALID|PLUGINS_INVALID/.exec(output)?.[0] };
     },

@@ -1,6 +1,6 @@
 # ADR 007: configuration and persistence
 
-Status: accepted (issue #8)
+Status: accepted (issue #8). Amended: [who can read a secret](#who-can-read-a-secret).
 
 ## Context
 
@@ -49,6 +49,20 @@ end names. That is how Docker secrets reach a container. Each private registry a
 
 Keys for cursors, release IDs, GUIDs and links are derived from the API key. A new one ends them (ADR 017).
 
+### Who can read a secret
+
+Neither way hides a secret from everybody, and they differ in whom they let in:
+
+|                                                | In a variable                                                                            | In a file (`_FILE`)                    |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------- |
+| A plugin, in the image                         | Not from the server's processes ([ADR 035](035-plugin-processes.md#what-the-image-adds)) | **Yes:** it runs as the same user      |
+| A plugin, outside the image                    | Yes                                                                                      | Yes                                    |
+| Whoever may use Docker on the host, or is root | Yes, `docker inspect` shows it                                                           | Yes, but it is not in `docker inspect` |
+
+**With plugins, variables are the recommendation,** from a file with the mode `600` on the host, such as `docker/.env`. Who may use Docker on a host can become root there
+and read the files as well, so for one operator the file protects from little more than a careless copy of the output. **Without plugins,** or where that output is
+collected by others, files are the better choice. This changes no default: Compose has used variables all along.
+
 ### What is kept
 
 **In the modes without a plugin store nothing is.** There is no database. In the managed and declarative modes `/data`
@@ -96,7 +110,7 @@ Memory of 2 GiB, the limits for CPU and PIDs, the sandbox and the time to drain 
 ## Consequences
 
 - Files keep credentials out of `docker inspect` and out of the environment of the process. They do not hide them from
-  root on the host, or from plugins, which run in the same process and can read the same files.
+  root on the host, or from plugins, which run as the same user and can read the same files.
 - The password of the Redis in Compose is still in the environment. It protects entries that are encrypted with a key
   only the running server has.
 - `docker compose up` no longer stops early if a credential is empty in `docker/.env`, because `compose.secrets.yaml`

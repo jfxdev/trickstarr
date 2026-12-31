@@ -22,7 +22,8 @@ seccomp profile plus permission for user, PID and network namespaces and `chroot
 checks that every renderer is in its own PID namespace with its own seccomp filter, and that the
 browser refuses to start under the default profile.
 
-**Init.** `tini` is part of the image, so processes are reaped even without `docker run --init`.
+**Init.** `tini` is part of the image, so processes are reaped even without `docker run --init`. `tini` and Node.js can be run but not read, which
+keeps the variables and memory of the server from plugins ([ADR 035](035-plugin-processes.md#what-the-image-adds)). With `--init`, Docker puts a program of its own in front that lacks this.
 
 **Reproducible.** Pinned inputs, a pinned BuildKit, and timestamps set to those of the commit. A weekly run checks it.
 

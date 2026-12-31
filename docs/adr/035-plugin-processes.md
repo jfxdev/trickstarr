@@ -1,6 +1,7 @@
 # ADR 035: one process per plugin, and a lifecycle without a restart
 
 Status: accepted (requested by the maintainer, without an issue). [What it supersedes](#what-it-supersedes) is listed at the end.
+Amended: [the image keeps variables and memory of the server from plugins](#what-the-image-adds).
 
 ## Context
 
@@ -39,12 +40,41 @@ only itself. **So each plugin gets a child process.**
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Crash, `process.exit()`, unhandled rejection                     | Open sockets, and so go around hosts, limits and robots policies                     |
 | Synchronous loop, or an event loop that is blocked               | Read and write whatever the user of the server can, such as `/data` and secret files |
-| Memory, up to a limit after which it is ended                    | Read variables of the server from `/proc` of the parent process, secrets included    |
+| Memory, up to a limit after which it is ended                    | Outside the image: read variables and memory of the server, secrets included         |
 | Changed globals and prototypes, timers, modules that stay loaded | Send signals to the server, or start processes and leave them behind                 |
 | Wrong, large or many messages                                    | Use up processor time that others need                                               |
 
 The server does not hand over its environment, its secrets, its open files or the configuration of others. That avoids
 accidents. It does not stop a plugin that looks for them. Documentation and UI go on saying that plugins are not sandboxed.
+
+### What the image adds
+
+Processes of one user may look into each other: Linux shows them the variables, memory and open files in `/proc` and lets them attach as a debugger. So a plugin
+could read every secret of the server, whether that came from a variable or from a file. The image takes this way away, without another user,
+capability or change of the seccomp profile:
+
+- **Node.js and `tini` belong to root and have the mode `711`:** everybody can run them, and only root can read them. The kernel marks a process whose program its user cannot
+  read as not dumpable. Others of the same user then get neither its variables, memory and open files nor a debugger, and it leaves no core dump that they could read. `tini` needs this
+  as well, because it is started with the same variables as the server.
+- **Node.js runs with `--disable-sigusr1`,** in the server, the health check and the processes of plugins. Otherwise the signal `SIGUSR1`, which any process of the same user can send, opens
+  the debugger of Node.js on a local port, and that reads everything in spite of the mode.
+- `choom` sets the `oom_score_adj` of a plugin's process while it is started. The server cannot do that any more, because the files of such a process in `/proc` belong to root.
+
+It also keeps plugins from the variables and memory of each other. The smoke test of the image checks all of this from inside a plugin.
+
+**It makes one thing harder, and is still no sandbox:**
+
+| Kept from plugins, in the image                      | Still open to a plugin                                                                                         |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Variables of the server, `tini` and the health check | **Secrets in files** (`_FILE`), the configuration file, and whatever else user 10001 can read                  |
+| Memory and open files of these, and of other plugins | `/data`, to read and to write, with the files of all plugins                                                   |
+| The debugger of Node.js in these processes           | The network, without the limits of the server                                                                  |
+| Core dumps of these processes                        | Signals to all processes of the user, so it can end the server and other plugins                               |
+|                                                      | Programs that are readable and get the variables: a shell of `docker exec`, or the init of `docker run --init` |
+
+The host has a say: with `sysctl fs.suid_dumpable=1`, a setting for debugging the system, the kernel ignores the mode of a program, and all of this is void. The usual values are 0 and 2.
+A flaw in the kernel or in the server can open the way again, too. Outside the image, such as in development, nothing of this applies. An operator who runs plugins should
+therefore [pass secrets as variables](../container.md#secrets-and-plugins).
 
 ## Decision
 
@@ -67,7 +97,7 @@ accidents. It does not stop a plugin that looks for them. Documentation and UI g
 - On Linux, `setpriv --pdeathsig KILL` starts it. The kernel then ends it together with the server, even after a `SIGKILL` and even
   while it is in an endless loop. `setpriv` belongs to util-linux, like the `flock` that the store needs (ADR 016). Where it is missing,
   the child ends as soon as the socket closes, which a blocked event loop would prevent; the server logs a warning.
-- It is the first that the kernel ends if memory gets short (`oom_score_adj`), before the server.
+- It is the first that the kernel ends if memory gets short (`oom_score_adj`, set by `choom` of util-linux), before the server. Where that is missing, the kernel chooses by size.
 - It has a process group of its own. The server ends the group, so that programs a plugin has started go as well unless they left it.
 
 ### The protocol
@@ -195,6 +225,10 @@ variables and secrets, to leave safe mode, and for a new version of the server.
 - **The permission model of Node.js** (`--permission`). Would keep honest code away from files, but not from sockets in every supported version, and Node.js itself does
   not call it a sandbox. Plugins that use built-in modules would break. Possible later as an opt-in.
 - **Another user, a namespace or a container for each plugin.** Real isolation. Needs privileges that the container does not have and must not get.
+- **For [the secrets](#what-the-image-adds): only the mode of Node.js.** Leaves the variables of `tini` and the debugger, and each of them is enough to read all secrets.
+- **For the secrets: `prctl(PR_SET_DUMPABLE)` in the server.** Has the same effect outside the image, too, but Node.js does not offer it. It would need a native module.
+- **For the secrets: deleting the variables after reading them.** `/proc` goes on showing what a process was started with, and they stay in memory.
+- **For the secrets: `NODE_OPTIONS` for the debugger.** One place instead of three, but an operator who sets this variable for something else would turn it off unnoticed.
 - **`child_process.fork` with its IPC.** See [the protocol](#the-protocol).
 - **Taking back the stored state if a start fails.** See [the lifecycle](#the-lifecycle).
 
@@ -204,6 +238,7 @@ variables and secrets, to leave safe mode, and for a new version of the server.
 - `process.memoryUsage()` and the metrics of the server do not include the plugins. They have metrics of their own (ADR 028).
 - What a plugin returns has to be JSON, as the SDK always demanded, and bytes only where the contract has them. Anything else is `INVALID_OUTPUT`.
 - State in the memory of a plugin is lost when its process is started again. The SDK never promised it.
+- In the image, `SIGUSR1` no longer opens a debugger, and a tool of the same user cannot trace the server. Root on the host still can.
 - Plugins that print to the console are no longer seen. `context.logger` is the way.
 - On systems other than Linux, which are for development only, an endless loop can outlive a server that was killed.
 

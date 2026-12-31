@@ -181,8 +181,8 @@ one replica, isolation of plugins, external metadata, and a marketplace.
 
 ## Known limitations
 
-- **Plugins are trusted code with the rights of the server.** They can read its secrets and go around every limit on this
-  page. Since [ADR 035](adr/035-plugin-processes.md) each has a process of its own, so one that hangs or crashes does not block the server. Digests show that a plugin is the one you approved, not that it is harmless.
+- **Plugins are trusted code with the rights of the server.** They can read its files, secrets among them, and go around every limit on this
+  page. The image keeps [variables and memory](adr/035-plugin-processes.md#what-the-image-adds) of the server from them. Since [ADR 035](adr/035-plugin-processes.md) each has a process of its own, so one that hangs or crashes does not block the server. Digests show that a plugin is the one you approved, not that it is harmless.
 - **Whether something is a credential is decided by names and patterns,** in logs as well as in Redis. A plugin that
   writes a secret without saying so is not noticed.
 - A hostile page can use up to the memory of the container before it is ended. In the test the server survived. Which
