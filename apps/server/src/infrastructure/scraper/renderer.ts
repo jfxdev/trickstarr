@@ -103,6 +103,10 @@ interface Traffic {
   openingDocument: Response | undefined;
   step: number;
   phase: SessionPhase;
+  /** The declared host that a document was last requested from. */
+  host: string;
+  /** Whether the call got as far as a page. */
+  opened: boolean;
   readonly events: SessionEvent[];
   /** When the last event was, or the start. */
   since: number;
@@ -308,6 +312,7 @@ export function createRenderer(options: RendererOptions): Renderer {
         // Interception has refused the request. A render goes on without it, a session cannot.
         (!interactive || isReadMethod(request.method()))
       ) {
+        traffic.host = url.hostname;
         return;
       }
       // What is left of the page is not what was asked for, so the render ends here.
@@ -422,8 +427,14 @@ export function createRenderer(options: RendererOptions): Renderer {
     });
   }
 
+  /** Markup, and the document it belongs to. */
+  interface Rendered {
+    readonly source: Response;
+    readonly html: string;
+  }
+
   /** The markup now in the page, unless the source refused the document it belongs to. */
-  async function read(page: Page, traffic: Traffic, first: Response) {
+  async function read(page: Page, traffic: Traffic, first: Response): Promise<Rendered> {
     let source: Response;
     let html: string;
     do {
@@ -432,7 +443,7 @@ export function createRenderer(options: RendererOptions): Renderer {
     } while (source !== (traffic.documents.get(page) ?? first));
     const refused = judge(source, html);
     if (refused !== undefined) throw refused;
-    return { status: source.status(), html };
+    return { source, html };
   }
 
   async function load(
@@ -665,8 +676,8 @@ export function createRenderer(options: RendererOptions): Renderer {
   /** What the documents of a session offer to the next navigation. */
   interface Published {
     readonly page: Page;
-    /** Whether the page is still where the last step has left it. */
-    readonly expected: (url: URL) => boolean;
+    /** Whether the page still has the document where the last step ended. Its URL alone does not say so. */
+    readonly unchanged: () => boolean;
     readonly lastJson: JsonObject | undefined;
     readonly timeout: () => number;
   }
@@ -695,7 +706,7 @@ export function createRenderer(options: RendererOptions): Renderer {
 
   /** An attribute as written, and what a relative URL in it refers to. */
   async function attributeOf(
-    { page, expected, timeout }: Published,
+    { page, unchanged, timeout }: Published,
     selector: string,
     attribute: string,
   ) {
@@ -706,8 +717,8 @@ export function createRenderer(options: RendererOptions): Renderer {
     }
     const element = await matched.elementHandle({ timeout: timeout() });
     try {
-      const current = parseUrl(page.url());
-      if (current === undefined || !expected(current)) throw escaped();
+      // The wait goes on in the next document if the page moves, but the element belongs to only one.
+      if (!unchanged()) throw unusable();
       return await element.evaluate(
         (node, name) => ({ value: node.getAttribute(name), base: node.baseURI }),
         attribute,
@@ -787,18 +798,20 @@ export function createRenderer(options: RendererOptions): Renderer {
   async function contentOf(
     page: Page,
     traffic: Traffic,
-    { status }: RenderedPage,
+    { source }: Rendered,
     { type, maxBytes = maxResponseBytes }: BrowserResult,
   ): Promise<RenderedPage> {
-    const response = traffic.documents.get(page);
-    if (response === undefined || !committed(page, traffic, undefined)) throw unusable();
+    // Another document may have followed, and its body does not belong to the one that was judged.
+    if (traffic.documents.get(page) !== source || !committed(page, traffic, undefined)) {
+      throw unusable();
+    }
     const limit = Math.min(maxBytes, maxResponseBytes, MAX_BROWSER_RESULT_BYTES);
     const content = readBrowserContent(
       { type, maxBytes: limit },
-      response.headers()['content-type'],
-      await response.body(),
+      source.headers()['content-type'],
+      await source.body(),
     );
-    return { status, html: '', content };
+    return { status: source.status(), html: '', content };
   }
 
   async function passIntermediate(
@@ -872,7 +885,9 @@ export function createRenderer(options: RendererOptions): Renderer {
     step: BrowserStep,
     traffic: Traffic,
     timeout: () => number,
-  ): Promise<RenderedPage> {
+    /** Whether the markup is what the provider gets. The body of a result has a limit of its own. */
+    returnsMarkup: boolean,
+  ): Promise<Rendered> {
     const { waitForSelector } = step.destination;
     const atDestination = destination(step.destination);
 
@@ -892,7 +907,7 @@ export function createRenderer(options: RendererOptions): Renderer {
     const rendered = await read(page, traffic, response);
     const current = parseUrl(page.url());
     if (current === undefined || !atDestination(current)) throw escaped();
-    if (Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
+    if (returnsMarkup && Buffer.byteLength(rendered.html) > maxResponseBytes) throw tooLarge();
     return rendered;
   }
 
@@ -918,6 +933,8 @@ export function createRenderer(options: RendererOptions): Renderer {
       openingDocument: undefined,
       step: 0,
       phase: 'load',
+      host: request.host,
+      opened: false,
       events: [],
       since: clock.now(),
     };
@@ -975,12 +992,14 @@ export function createRenderer(options: RendererOptions): Renderer {
           opened = context;
           try {
             let page = await prepare(context, traffic, call, interactive, proxy);
+            traffic.opened = true;
             const first = await load(page, url, request, traffic, timeout);
             const { landed } = first;
             let { rendered } = first;
             let expected = (current: URL) =>
               isAllowedUrl(current, [landed.hostname]) && current.pathname === landed.pathname;
             let lastJson: JsonObject | undefined;
+            const result = 'steps' in request ? request.result : undefined;
             for (const step of steps ?? []) {
               traffic.step += 1;
               if (step.minDelayMs !== undefined && step.minDelayMs > 0) {
@@ -998,26 +1017,42 @@ export function createRenderer(options: RendererOptions): Renderer {
                 page = await click(page, step, traffic, expected, call.allowedHosts, timeout);
                 lastJson = undefined;
               } else {
+                const { source } = rendered;
+                const unchanged = () => {
+                  const current = parseUrl(previous.url());
+                  return (
+                    traffic.documents.get(previous) === source &&
+                    current !== undefined &&
+                    expected(current)
+                  );
+                };
                 lastJson = await navigateStep(
                   step.navigate,
-                  { page, expected, lastJson, timeout },
+                  { page, unchanged, lastJson, timeout },
                   call.allowedHosts,
                 );
               }
               traffic.phase = 'destination';
               await passIntermediate(page, step, traffic, call, proxy, timeout);
               traffic.phase = 'destination';
-              rendered = await finishStep(page, step, traffic, timeout);
+              rendered = await finishStep(
+                page,
+                step,
+                traffic,
+                timeout,
+                result === undefined || step !== steps?.at(-1),
+              );
               expected = destination(step.destination);
               if (page !== previous) await previous.close();
             }
-            if ('steps' in request && request.result !== undefined) {
-              rendered = await contentOf(page, traffic, rendered, request.result);
-            }
+            const answer: RenderedPage =
+              result === undefined
+                ? { status: rendered.source.status(), html: rendered.html }
+                : await contentOf(page, traffic, rendered, result);
             await proxy.judged();
             // Either may have happened after the page had loaded.
             if (traffic.ending !== undefined) throw traffic.ending;
-            return rendered;
+            return answer;
           } catch (error) {
             throw explain(error, traffic, proxy);
           }
@@ -1025,12 +1060,12 @@ export function createRenderer(options: RendererOptions): Renderer {
       );
     } catch (error) {
       if (interactive) {
-        note(traffic, traffic.events.at(-1)?.host ?? request.host, null);
+        note(traffic, traffic.host, null);
         call.onStepFailure?.(traffic.step, traffic.phase);
       }
       throw error;
     } finally {
-      if (interactive) call.onSession?.(traffic.events);
+      if (interactive && traffic.opened) call.onSession?.(traffic.events);
       call.onBlocked({ ads: traffic.ads, denied: traffic.denied + proxy.denied });
       await proxy.close();
     }

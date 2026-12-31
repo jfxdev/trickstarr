@@ -1,5 +1,9 @@
 import type { BrowserJsonSource, InteractiveRequest } from '@trickstarr/sdk';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDialer } from '../../src/infrastructure/scraper/dialer.js';
+import { createRenderer } from '../../src/infrastructure/scraper/renderer.js';
+import { createTlsIdentity } from '../../src/infrastructure/scraper/tls-identity.js';
+import { systemClock } from '../../src/infrastructure/system-clock.js';
 import {
   CDN,
   OTHER,
@@ -492,6 +496,78 @@ describe('values from the document', () => {
   });
 });
 
+it('takes no value from a document that replaced the one of the last step', async () => {
+  // The URL of the next document fits the last destination as well.
+  network.routes.set(`${SITE}/`, reply(200, '<a id="go" href="/result/a">Go</a>'));
+  network.routes.set(
+    `${SITE}/result/a`,
+    reply(200, `<script>setTimeout(() => { location.href = '/result/b'; }, 300)</script>`),
+  );
+  network.routes.set(`${SITE}/result/b`, reply(200, '<a class="next" href="/file">x</a>'));
+  await expect(
+    interact({
+      host: SITE,
+      path: '/',
+      steps: [
+        { click: '#go', destination: { host: SITE, pathPrefix: '/result' } },
+        {
+          navigate: { fromSelector: '.next', attribute: 'href' },
+          destination: { host: SITE, pathPrefix: '/file' },
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: 'PARSE_FAILED' });
+  expect(network.paths(SITE)).toEqual(['/', '/result/a', '/result/b']);
+});
+
+describe('the timeline of a session', () => {
+  it('names the host that failed to answer, not the last one that did', async () => {
+    network.routes.set(`${SITE}/`, reply(200, 'entry'));
+    network.routes.set(`${CDN}/file`, (_request, response) => response.destroy());
+    await expect(
+      interact({
+        host: SITE,
+        path: '/',
+        steps: [{ navigate: { host: CDN, path: '/file' }, destination: { host: CDN } }],
+      }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(under.runtime.timeline('navigation')).toMatchObject([
+      { step: 0, host: SITE, status: 200 },
+      { step: 1, host: CDN, status: null },
+    ]);
+  });
+
+  it('is not replaced by a call that never got to a page', async () => {
+    const onSession = vi.fn();
+    const renderer = createRenderer({
+      pool: {
+        withContext: () => Promise.reject(new Error('no browser')),
+        close: () => Promise.resolve(),
+      },
+      dialer: createDialer(network.overrides.io),
+      identity: createTlsIdentity(),
+      blocker: { blocks: () => false },
+      clock: systemClock,
+      userAgent: 'test',
+      ...{ maxResponseBytes: 1024, maxRequests: 10, maxBytes: 1024 },
+    });
+    await expect(
+      renderer.interact(
+        { host: SITE, path: '/', steps: [{ click: '#go', destination: { host: SITE } }] },
+        {
+          signal: new AbortController().signal,
+          deadline: Date.now() + 1000,
+          pace: () => Promise.resolve(),
+          allowedHosts: [SITE],
+          onBlocked: () => undefined,
+          onSession,
+        },
+      ),
+    ).rejects.toThrow('no browser');
+    expect(onSession).not.toHaveBeenCalled();
+  });
+});
+
 describe('the final document as data', () => {
   const final = (
     body: string,
@@ -536,6 +612,48 @@ describe('the final document as data', () => {
     ],
   ])('stops at %s', async (_name, body, headers, result) => {
     await expect(final(body, headers, result)).rejects.toMatchObject({ code: 'PARSE_FAILED' });
+  });
+
+  it.each(['&', 'a'])(
+    'has its own limit, not that of markup, for text of %s',
+    async (character) => {
+      const text = character.repeat(1024 * 1024);
+      const page = await final(text, { 'content-type': 'text/plain' }, { type: 'text' });
+      expect(page.content?.type === 'text' && page.content.text === text).toBe(true);
+    },
+  );
+
+  it('never has the status of one document and the body of another', async () => {
+    let answers = 0;
+    network.routes.set(
+      `${SITE}/`,
+      reply(
+        200,
+        `<button id="go">Go</button><script>
+          let opened;
+          document.querySelector('#go').onclick = () => { opened = open('/result'); };
+          addEventListener('pagehide', () => {
+            opened.location.reload();
+            const start = Date.now();
+            while (Date.now() - start < 300);
+          });
+        </script>`,
+      ),
+    );
+    network.routes.set(`${SITE}/result`, (request, response) => {
+      answers += 1;
+      const [status, body] = answers === 1 ? [200, 'first'] : [404, 'second'];
+      reply(status, body, { 'content-type': 'text/plain' })(request, response);
+    });
+    const outcome = await interact({
+      host: SITE,
+      path: '/',
+      steps: [{ click: '#go', popup: true, destination: { host: SITE, pathPrefix: '/result' } }],
+      result: { type: 'text' },
+    }).catch((error: unknown) => error);
+    if (outcome instanceof Error) expect(outcome).toMatchObject({ code: 'PARSE_FAILED' });
+    else expect(outcome).toMatchObject({ status: 200, content: { text: 'first' } });
+    expect(answers).toBe(2);
   });
 
   it('is still a refusal if the source refuses', async () => {
