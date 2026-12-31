@@ -33,6 +33,11 @@ export function createAppRouter(
         component: () => import('./views/PluginsView.vue'),
         meta: { title: 'Plugins' },
       },
+      {
+        path: '/presets',
+        component: () => import('./views/GardarrView.vue'),
+        meta: { title: 'Presets' },
+      },
       { path: '/diagnostics', component: DiagnosticsView, meta: { title: 'Diagnostics' } },
       { path: SIGN_IN, component: SignInView, meta: { title: 'Sign in', isPublic: true } },
       { path: '/:rest(.*)*', component: NotFoundView, meta: { title: 'Not found' } },
