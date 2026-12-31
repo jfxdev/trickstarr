@@ -165,3 +165,61 @@ it('admits each of two identical approved ad subresource requests', async () => 
   expect(result?.html).toContain('id="two"');
   expect(network.paths(AD)).toEqual(['/px', '/px']);
 });
+
+// Loads as many ads as it can, and more whenever one fails.
+const flood = (count: number, body = '') =>
+  reply(
+    200,
+    `<body>${body}<script>
+      for (let i = 0; i < ${String(count)}; i += 1) fetch('https://${AD}/px?i=' + i).catch(() => {});
+    </script></body>`,
+  );
+
+it('reaches the next documents while ads use up their share', async () => {
+  await under.runtime.close(0);
+  under = startRuntime(network, { renderMaxRequests: 20, requestsPerSecond: 10, burst: 10 });
+  network.routes.set(
+    `${CDN}/offer`,
+    flood(100, `<a id="next" href="https://${SITE}/done">Next</a>`),
+  );
+  network.routes.set(`${SITE}/done`, reply(200, '<p id="done">done</p>'));
+  const result = await scraper(true).interact?.({
+    host: SITE,
+    path: '/',
+    steps: [
+      { click: '#start', destination: { host: CDN, pathPrefix: '/offer' } },
+      { click: '#next', destination: { host: SITE, waitForSelector: '#done' } },
+    ],
+  });
+  expect(result?.html).toContain('id="done"');
+  expect(network.paths(AD).length).toBeGreaterThan(0);
+  expect(network.paths(AD).length).toBeLessThanOrEqual(8);
+  expect(network.paths(SITE)).toEqual(['/', '/done']);
+});
+
+it('leaves nothing behind when it is cancelled while ads wait', async () => {
+  await under.runtime.close(0);
+  under = startRuntime(network, { requestsPerSecond: 1, burst: 1 });
+  network.routes.set(`${CDN}/offer`, flood(30));
+  const gate = new AbortController();
+  const pending = under
+    .scraper('scoped', { capabilities, allowedHosts: [SITE, CDN], adHosts }, gate.signal)
+    .interact?.({
+      host: SITE,
+      path: '/',
+      steps: [
+        {
+          click: '#start',
+          destination: { host: CDN, pathPrefix: '/offer', waitForSelector: '#x' },
+        },
+      ],
+    });
+  const cancelled = expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+  await expect.poll(() => network.paths(AD).length, { timeout: 8000 }).toBe(1);
+  gate.abort();
+  await cancelled;
+  expect(under.runtime.status('scoped')).toMatchObject({ active: 0, health: 'healthy' });
+  const sent = network.received.length;
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  expect(network.received).toHaveLength(sent);
+});

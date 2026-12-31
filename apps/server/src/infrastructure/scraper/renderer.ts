@@ -194,7 +194,7 @@ export function createRenderer(options: RendererOptions): Renderer {
               url.pathname === path,
           )
         ) {
-          if ((traffic.requests += 1) <= maxRequests && proxy.approveScript(url)) {
+          if (proxy.approveScript(url)) {
             await route.continue();
           } else {
             traffic.denied += 1;
@@ -225,7 +225,7 @@ export function createRenderer(options: RendererOptions): Renderer {
             (url.hostname === suffix || url.hostname.endsWith(`.${suffix}`)),
         )
       ) {
-        if ((traffic.requests += 1) <= maxRequests && proxy.approveAd(url)) {
+        if (proxy.approveAd(url)) {
           await route.continue();
         } else {
           traffic.denied += 1;
@@ -245,13 +245,16 @@ export function createRenderer(options: RendererOptions): Renderer {
       return;
     }
 
+    // The proxy of a session has the count, and keeps enough of it for the documents.
+    const full = () =>
+      interactive ? !topNavigation && !proxy.hasRoom : (traffic.requests += 1) > maxRequests;
     if (
       url === undefined ||
       !isAllowedUrl(url, call.allowedHosts) ||
       !isReadMethod(request.method())
     ) {
       traffic.denied += 1;
-    } else if (UNNEEDED_TYPES.has(type) || (traffic.requests += 1) > maxRequests) {
+    } else if (UNNEEDED_TYPES.has(type) || full()) {
       // Not counted as ads or refusals.
     } else if (
       !topNavigation &&
@@ -912,7 +915,7 @@ export function createRenderer(options: RendererOptions): Renderer {
       maxRequests,
       maxBytes,
       signal: call.signal,
-      admit: (host, signal) => call.pace(host, signal),
+      admit: (host, signal, lane) => call.pace(host, signal, lane),
       onExhausted: (reason) => {
         end(opened, traffic, reason);
       },

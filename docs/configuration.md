@@ -72,5 +72,7 @@ scraper: { requestsPerSecond: 0.5, browserContexts: 1 }
 ```
 
 - Each request of a rendered page is rate limited like any other, so pages with many of them are slow.
+- In a browser session, scripts and ads of other hosts get [fixed shares](adr/039-session-budgets.md) of `renderMaxRequests`
+  and `renderMaxBytes`, and never hold up its documents.
 - A source that limits, refuses or challenges is left alone for a cooldown period. That affects neither `/healthz` nor
   `/readyz`.

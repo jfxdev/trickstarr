@@ -86,7 +86,7 @@ With SDK `^0.4.0`, a manifest may also declare `browserScripts` (`{ pageHost, ho
 `adHosts` (`{ pageHost, suffix }`). They load **only as subresources** of declared `pageHost`
 pages in `interact` sessions — never as top-level documents, `fetch`/`render` targets or iframe
 documents. They carry no session cookies or `Referer`, drop `Set-Cookie`, and count against session
-request/byte budgets. See [ADR 034](../../docs/adr/034-interactive-browser-sessions.md) and
+request/byte budgets, of which scripts and ads get only a share ([ADR 039](../../docs/adr/039-session-budgets.md)). See [ADR 034](../../docs/adr/034-interactive-browser-sessions.md) and
 [ADR 036](../../docs/adr/036-session-hops-navigation-and-subresources.md).
 
 ## Manifest
