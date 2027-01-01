@@ -23,7 +23,7 @@ rendering and no state library: one search and one session are two small modules
   The boundary rule refuses any other import from the server, the SDK or Node.js, also in `.vue` files.
 - **It calls the same routes as every client,** mounted once more under `/ui/api/v1` (ADR 021). So there is no second
   contract for searches, resolutions or providers. `/ui/api` adds only the session, the state of the service and
-  plugin management ([ADR 023](023-administrative-api.md)). These belong to the image and are not part of the public
+  plugin management ([ADR 023](023-administrative-api.md)), and sending to Gardarr ([ADR 041](041-gardarr-integration.md)). These belong to the image and are not part of the public
   document.
 - **What the server cannot do is said and not simulated.** Nothing pretends to restart the server.
 
@@ -126,8 +126,8 @@ since the original budget had no headroom left for manifest review facts. The CS
 
 |            | Raw      | Compressed | Budget |
 | ---------- | -------- | ---------- | ------ |
-| JavaScript | 287.0 kB | 95.0 kB    | 150 kB |
-| CSS        | 18.5 kB  | 4.9 kB     | 6 kB   |
+| JavaScript | 313.8 kB | 104.1 kB   | 150 kB |
+| CSS        | 20.5 kB  | 5.5 kB     | 6 kB   |
 
 About half of the JavaScript is Vue and its router, and a quarter is PrimeVue. At 1.6 Mbit/s, a slow mobile connection,
 the JavaScript budget takes about 0.75 seconds, once: afterwards the files come from the cache. The page of the plugins, with recovery
@@ -141,6 +141,9 @@ still counts everything together. Whoever hits the limit should split first and 
 
 `import()` is refused everywhere but in the router, and there only with fixed paths. If a page is gone because the
 server was updated meanwhile, the browser loads the application again.
+
+**The page of the presets for Gardarr** (ADR 041) is loaded when it is opened, too, and appears in the navigation only if Gardarr is configured.
+The form for sending is part of the panel of a release. Both together took about 8 kB of JavaScript and 0.5 kB of CSS.
 
 ### Tests
 

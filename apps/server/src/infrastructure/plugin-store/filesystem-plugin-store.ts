@@ -58,6 +58,8 @@ export interface FilesystemPluginStoreOptions {
   readonly directory: string;
   readonly logger: Logger;
   readonly mode?: PluginStoreMode;
+  /** Of this directory, if this process has it already. Whoever took it releases it, after the store is closed. */
+  readonly ownership?: Ownership;
 }
 
 export interface FilesystemPluginStore extends PluginStore {
@@ -132,6 +134,7 @@ export async function openFilesystemPluginStore({
   directory,
   logger,
   mode = 'managed',
+  ownership: shared,
 }: FilesystemPluginStoreOptions): Promise<FilesystemPluginStore> {
   const root = await resolveRoot(directory).catch(() => {
     throw new PluginManagementError(
@@ -143,7 +146,7 @@ export async function openFilesystemPluginStore({
 
   let ownership: Ownership;
   try {
-    ownership = acquireOwnership(root);
+    ownership = shared ?? acquireOwnership(root);
   } catch (error) {
     throw storeFailure(error);
   }
@@ -615,7 +618,7 @@ export async function openFilesystemPluginStore({
       closed = true;
       await last;
       backupStream?.destroy();
-      ownership.release();
+      if (shared === undefined) ownership.release();
     },
   });
 }

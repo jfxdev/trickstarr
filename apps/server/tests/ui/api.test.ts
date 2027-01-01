@@ -37,6 +37,7 @@ describe('operator API of the web UI', () => {
       safeMode: false,
       pluginMode: 'manual',
       pluginRegistries: [],
+      gardarr: false,
     });
     expect(SERVER_VERSION).toMatch(/^\d+\.\d+\.\d+/);
   });

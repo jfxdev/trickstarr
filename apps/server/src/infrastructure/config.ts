@@ -177,6 +177,26 @@ const registryUrlSchema = z
     };
   });
 
+const privateAddressesSchema = z
+  .array(
+    z
+      .string()
+      .refine(
+        isPrivateNetwork,
+        'must be a private address, or a private network of at most /24 or, with IPv6, /64',
+      ),
+  )
+  .max(8)
+  .default([]);
+
+/** One Gardarr (ADR 041). Its token has no place in the file. */
+const gardarrSchema = z
+  .strictObject({
+    url: registryUrlSchema.refine(({ path }) => path === '/', 'must have no path'),
+    privateAddresses: privateAddressesSchema,
+  })
+  .transform(({ url: { host, port }, privateAddresses }) => ({ host, port, privateAddresses }));
+
 const registrySchema = z
   .strictObject({
     id: z
@@ -184,17 +204,7 @@ const registrySchema = z
       .refine(isRegistryId, 'must have only a-z, 0-9 and single hyphens, and must not be "npm"'),
     url: registryUrlSchema,
     authentication: z.enum(['bearer', 'none']).default('bearer'),
-    privateAddresses: z
-      .array(
-        z
-          .string()
-          .refine(
-            isPrivateNetwork,
-            'must be a private address, or a private network of at most /24 or, with IPv6, /64',
-          ),
-      )
-      .max(8)
-      .default([]),
+    privateAddresses: privateAddressesSchema,
     caFile: directorySchema.refine(isAbsolute, 'must be an absolute path').optional(),
   })
   .transform(({ url, ...registry }): RegistrySettings => ({ ...registry, ...url }));
@@ -270,6 +280,7 @@ const fileSchema = z.strictObject({
   resolution: limitsSchema(RESOLUTION_CEILINGS),
   cache: limitsSchema(CACHE_CEILINGS, CACHE_MAY_BE_ZERO),
   plugins: pluginsSchema,
+  gardarr: gardarrSchema.optional(),
   providers: z
     .record(
       providerIdSchema,
@@ -292,6 +303,14 @@ export interface RegistrySettings extends PluginRegistry {
   readonly privateAddresses: readonly string[];
   /** Certificate authorities that replace those of the system, for this registry alone. */
   readonly caFile?: string | undefined;
+}
+
+/** Where the Gardarr of the operator is. Nobody but its client connects to it. */
+export interface GardarrSettings {
+  readonly host: string;
+  readonly port: number;
+  /** Private addresses that its name, and nothing else, may lead to. */
+  readonly privateAddresses: readonly string[];
 }
 
 export interface ServerSettings {
@@ -326,6 +345,8 @@ export interface Settings {
   };
   /** Besides the public npm registry. */
   readonly registries: readonly RegistrySettings[];
+  /** Absent unless the operator has configured it, and then nothing of it exists. */
+  readonly gardarr?: GardarrSettings;
   readonly declaration?: {
     readonly desired: readonly DeclarativePlugin[];
     readonly bundleDirectory: string | undefined;
@@ -472,6 +493,7 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
       limits: withDefaults(DEFAULT_PLUGIN_STORE, file.plugins.store),
     },
     registries,
+    ...(file.gardarr === undefined ? {} : { gardarr: file.gardarr }),
     ...(desired === undefined ? {} : { declaration: { desired, bundleDirectory } }),
     providers: Object.fromEntries(
       Object.entries(file.providers).map(([id, { enabled = false, ...provider }]) => [

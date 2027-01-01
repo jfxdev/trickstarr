@@ -35,7 +35,7 @@ of JSON that names the setting. It never repeats the value. Settings cannot chan
 There are two required secrets, `TRICKSTARR_PASSWORD` and `TRICKSTARR_API_KEY`, and one optional, `TRICKSTARR_REDIS_URL`,
 which may contain a password. Each can also be read from a file, which the variable of the same name with `_FILE` at the
 end names. That is how Docker secrets reach a container. Each private registry adds one more, its token, under the same rules
-([ADR 032](032-private-registries.md)).
+([ADR 032](032-private-registries.md)). So does Gardarr, if it is configured ([ADR 041](041-gardarr-integration.md)).
 
 - **Both ways at once are refused** for the same secret. A precedence would let a forgotten variable win over the file
   that was just changed, or the reverse, and a rotation would seem to work without having any effect.
@@ -51,12 +51,13 @@ Keys for cursors, release IDs, GUIDs and links are derived from the API key. A n
 
 ### What is kept
 
-**In the modes without a plugin store nothing is.** There is no database. In the managed and declarative modes `/data`
+**In the modes without a plugin store nothing is,** except presets for Gardarr if it is configured. There is no database. In the managed and declarative modes `/data`
 has the plugin store, with one lockfile and immutable artifacts (ADR 016).
 
 | State                                               | After a restart                                                   |
 | --------------------------------------------------- | ----------------------------------------------------------------- |
 | Installed plugins and which of them are enabled     | Kept in `/data`                                                   |
+| Presets for Gardarr                                 | Kept in `/data` (ADR 041)                                         |
 | Settings and secrets                                | Read again                                                        |
 | Release IDs, cursors, Torznab links                 | Valid until they expire, unless the API key or the plugin changed |
 | GUIDs                                               | The same, unless the API key changed (ADR 017)                    |
@@ -66,7 +67,7 @@ has the plugin store, with one lockfile and immutable artifacts (ADR 016).
 | Running searches, resolutions and plugin operations | Finished if the time to drain is enough, otherwise given up       |
 
 Backups therefore need `/data` ([safe mode and backups](026-plugin-recovery.md)), the YAML file and the secrets. A
-backup of the plugin store contains neither of the other two.
+backup of the plugin store contains neither of the other two, nor the presets.
 
 ### In Compose
 

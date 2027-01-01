@@ -68,7 +68,7 @@ describe('overview', () => {
     expect(page.text()).toContain('Asking the server…');
     expect(page.button('Refresh').disabled).toBe(true);
     await page.click('Diagnostics');
-    expect(server.to('GET status')[0]?.init.signal?.aborted).toBe(true);
+    expect(server.to('GET status').at(-1)?.init.signal?.aborted).toBe(true);
   });
 });
 

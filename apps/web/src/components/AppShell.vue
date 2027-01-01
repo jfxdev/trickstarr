@@ -9,12 +9,14 @@ import {
   Plug,
   Radar,
   Search,
+  Send,
   SlidersHorizontal,
   Sun,
 } from '@lucide/vue';
-import { computed, ref, shallowRef, useTemplateRef } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import type { ApiError } from '../api/client.js';
+import { hasGardarr, loadFeatures } from '../app/features.js';
 import { asApiError } from '../app/load.js';
 import { DOCS_URL } from '../app/links.js';
 import { signOut } from '../app/session.js';
@@ -31,9 +33,13 @@ const PAGES = [
   { to: '/plugins', text: 'Plugins', icon: Plug },
   { to: '/diagnostics', text: 'Diagnostics', icon: SlidersHorizontal },
 ];
+const PRESETS = { to: '/presets', text: 'Presets', icon: Send };
 const THEME_ICONS = { system: Monitor, light: Sun, dark: Moon };
 
+const route = useRoute();
 const router = useRouter();
+const pages = computed(() => (hasGardarr.value ? [...PAGES, PRESETS] : PAGES));
+watch(() => route.path, loadFeatures, { immediate: true });
 const main = useTemplateRef('main');
 const isHelpOpen = ref(false);
 const error = shallowRef<ApiError>();
@@ -70,7 +76,7 @@ async function leave(): Promise<void> {
     <div class="inner">
       <RouterLink to="/" class="home" aria-label="trickstarr. Discover"><BrandMark /></RouterLink>
       <nav aria-label="Pages">
-        <RouterLink v-for="{ to, text, icon } in PAGES" :key="to" :to="to">
+        <RouterLink v-for="{ to, text, icon } in pages" :key="to" :to="to">
           <component :is="icon" :size="18" class="glyph" aria-hidden="true" />
           {{ text }}
         </RouterLink>

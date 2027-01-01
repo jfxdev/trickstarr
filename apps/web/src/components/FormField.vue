@@ -2,11 +2,12 @@
 import { useId } from 'vue';
 
 const value = defineModel<string>({ required: true });
-defineProps<{
+const { maxlength = 200 } = defineProps<{
   label: string;
   issue?: string | undefined;
   placeholder?: string;
   inputmode?: 'numeric';
+  maxlength?: number;
 }>();
 const id = useId();
 </script>
@@ -19,7 +20,7 @@ const id = useId();
       v-model="value"
       class="input"
       type="text"
-      maxlength="200"
+      :maxlength="maxlength"
       autocomplete="off"
       :inputmode="inputmode"
       :placeholder="placeholder"

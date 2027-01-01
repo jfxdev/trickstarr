@@ -84,7 +84,7 @@ networks for one registry:
   therefore not lead anywhere that was not opened.
 - Only the configured host and port, only HTTPS, only `GET`.
 
-**Nobody else gets this.** A dialer has its policy from the start. That of the scraper, which serves all providers and
+**No source gets this.** Only Gardarr has the same rules for an address of its own ([ADR 041](041-gardarr-integration.md)). A dialer has its policy from the start. That of the scraper, which serves all providers and
 Chromium, is a constant that accepts public addresses only. The policy with private addresses is made in one module of the
 plugin sources, and lint keeps everything else from importing it. A provider that declares the host of the registry is
 refused like for any other private address, and an integration test shows it.

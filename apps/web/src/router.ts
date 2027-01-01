@@ -1,6 +1,7 @@
 import { nextTick } from 'vue';
 import { createRouter, createWebHistory, type RouterHistory } from 'vue-router';
 import { rememberDestination } from './app/destination.js';
+import { hasGardarr, loadFeatures } from './app/features.js';
 import { loadSession, sessionStatus } from './app/session.js';
 import DiagnosticsView from './views/DiagnosticsView.vue';
 import DiscoverView from './views/DiscoverView.vue';
@@ -18,6 +19,7 @@ declare module 'vue-router' {
 }
 
 export const SIGN_IN = '/sign-in';
+const NOT_FOUND = 'not-found';
 
 export function createAppRouter(
   history: RouterHistory = createWebHistory(new URL(document.baseURI).pathname),
@@ -33,9 +35,26 @@ export function createAppRouter(
         component: () => import('./views/PluginsView.vue'),
         meta: { title: 'Plugins' },
       },
+      {
+        path: '/presets',
+        component: () => import('./views/GardarrView.vue'),
+        meta: { title: 'Presets' },
+        // Without Gardarr there is no such page. If the server did not say, the page itself will.
+        beforeEnter: async (to) => {
+          await loadFeatures();
+          return hasGardarr.value === false
+            ? { name: NOT_FOUND, params: { rest: to.path.slice(1).split('/') } }
+            : true;
+        },
+      },
       { path: '/diagnostics', component: DiagnosticsView, meta: { title: 'Diagnostics' } },
       { path: SIGN_IN, component: SignInView, meta: { title: 'Sign in', isPublic: true } },
-      { path: '/:rest(.*)*', component: NotFoundView, meta: { title: 'Not found' } },
+      {
+        path: '/:rest(.*)*',
+        name: NOT_FOUND,
+        component: NotFoundView,
+        meta: { title: 'Not found' },
+      },
     ],
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- The replacement is experimental.
     scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },

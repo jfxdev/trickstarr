@@ -20,14 +20,14 @@ restart.
 | `TRICKSTARR_CONFIG_FILE`         | none        | Optional YAML file                                                                              |
 | `TRICKSTARR_PLUGIN_DIR`          | none        | Absolute path of the plugin directory; may be read-only                                         |
 | `TRICKSTARR_PLUGIN_MODE`         | `manual`    | `managed` and `declarative` use the [persistent plugin store](plugin-management.md)             |
-| `TRICKSTARR_DATA_DIR`            | `/data`     | Absolute path of the persistent directory, on a local disk; for managed and declarative modes   |
+| `TRICKSTARR_DATA_DIR`            | `/data`     | Absolute path of the persistent directory, on a local disk; for plugins and presets             |
 | `TRICKSTARR_SAFE_MODE`           | `false`     | [Start without external plugins](plugin-management.md#safe-mode)                                |
 | `TRICKSTARR_REDIS_URL`           | none        | Optional cache for what exceeds memory: [Searching](search.md)                                  |
 
 The password, the API key and the Redis URL can be read from files instead: set `TRICKSTARR_PASSWORD_FILE`,
 `TRICKSTARR_API_KEY_FILE` or `TRICKSTARR_REDIS_URL_FILE` to a path, and leave the variable itself out. See
 [Secrets in files](container.md#secrets-in-files). Each private registry has one more variable for its token,
-`TRICKSTARR_REGISTRY_<ID>_TOKEN`, or the same with `_FILE`.
+`TRICKSTARR_REGISTRY_<ID>_TOKEN`, or the same with `_FILE`, and [Gardarr](gardarr.md) has `TRICKSTARR_GARDARR_TOKEN`.
 
 To rotate a secret, change it and restart. A new API key also gives every release
 [a new GUID](api.md#credentials).
@@ -76,3 +76,7 @@ scraper: { requestsPerSecond: 0.5, browserContexts: 1 }
   and `renderMaxBytes`, and never hold up its documents.
 - A source that limits, refuses or challenges is left alone for a cooldown period. That affects neither `/healthz` nor
   `/readyz`.
+
+## Gardarr
+
+The section `gardarr:` turns on [sending magnet links to Gardarr](gardarr.md#set-it-up). Without it, nothing of this exists.

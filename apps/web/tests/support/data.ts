@@ -30,6 +30,7 @@ export const status = (more: Partial<ServiceStatusDto> = {}): ServiceStatusDto =
   safeMode: false,
   pluginMode: 'manual',
   pluginRegistries: [],
+  gardarr: false,
   ...more,
 });
 

@@ -3,6 +3,7 @@ import { createApp, nextTick } from 'vue';
 import { createMemoryHistory } from 'vue-router';
 import App from '../../src/App.vue';
 import { adoptSession } from '../../src/api/client.js';
+import { forgetFeatures } from '../../src/app/features.js';
 import { loadSession } from '../../src/app/session.js';
 import { createAppRouter } from '../../src/router.js';
 import { SIGNED_OUT } from './data.js';
@@ -40,6 +41,7 @@ export async function closeAll(): Promise<void> {
   localStorage.clear();
   await settle();
   adoptSession(SIGNED_OUT);
+  forgetFeatures();
 }
 
 /** The module keeps the state of the session. This asks the fake server for it again. */

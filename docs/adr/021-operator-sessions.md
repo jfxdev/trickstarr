@@ -1,7 +1,7 @@
 # ADR 021: Sessions for the web UI
 
 Status: accepted (issue #39). Extends [ADR 018](018-http-api.md), which had no session, because there was no UI.
-[ADR 023](023-administrative-api.md) adds plugin management and requires TLS.
+[ADR 023](023-administrative-api.md) adds plugin management and requires TLS, and [ADR 041](041-gardarr-integration.md) sending to Gardarr.
 
 ## Context
 

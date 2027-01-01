@@ -1,7 +1,8 @@
 # ADR 016: plugin manager and persistent artifact store
 
 Status: accepted (issue #10). The [lock](#ownership) was replaced in the follow-up to #10: a lease with a gap became a
-lock of the kernel, held for the life of the server. Since [ADR 035](035-plugin-processes.md), a committed change takes effect at once, and
+lock of the kernel, held for the life of the server. With Gardarr in the configuration, the server takes this lock
+earlier and shares it with the presets ([ADR 041](041-gardarr-integration.md)). Since [ADR 035](035-plugin-processes.md), a committed change takes effect at once, and
 [files of running plugins](#files-of-running-plugins) are not kept beyond their removal.
 
 ## Context
@@ -41,6 +42,7 @@ full disks and two processes at once. There is no database.
 <data directory>/                         /data by default
   plugins.lock.json                       the committed state, mode 0600
   .plugins.lock.json.<number>.tmp         the next one, while it is being written
+  gardarr-presets*.json                   not of the store, which leaves them alone (ADR 041)
   plugins/                                directories 0700
     artifacts/<id>/<version>/<number>-<artifact digest>/{manifest.json,plugin.mjs}   files 0400
     staging/<number>/                     one package, while it is being checked

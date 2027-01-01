@@ -20,6 +20,15 @@ export type {
   DiagnosticResultDto,
   DiagnosticStatusDto,
 } from './api/diagnostics/dto.js';
+export type {
+  GardarrOptionsDto,
+  GardarrPresetDraftDto,
+  GardarrPresetDto,
+  GardarrPresetsDto,
+  GardarrSendRequestDto,
+  GardarrSendResponseDto,
+  GardarrTagsDto,
+} from './api/gardarr/dto.js';
 export type { LoginRequestDto, ServiceStatusDto, SessionStateDto } from './api/ui/dto.js';
 export type { ApiErrorBody } from './api/errors.js';
 export type {

@@ -70,7 +70,7 @@ async function resolve(): Promise<void> {
     </fieldset>
 
     <div aria-live="polite" :aria-busy="isResolving">
-      <ResolutionResult v-if="resolution" :resolution="resolution" />
+      <ResolutionResult v-if="resolution" :resolution="resolution" :release-id="source.id" />
       <ErrorNotice v-else-if="error" :error="error">
         <button
           v-if="[404, 410].includes(error.status)"
