@@ -93,7 +93,7 @@ export function createGardarrSending(options: GardarrSendingOptions): GardarrSen
   const { gardarr, resolution, clock, logger, confirmAfterMs = CONFIRM_AFTER_MS } = options;
   /** Attempts that nobody could confirm. */
   const uncertain = new Map<string, Attempt>();
-  /** Other names of torrents by their v1 hash, for a check after the answer got lost on its way to the page. */
+  /** All names of torrents by their v1 hash, for a check after a lost answer and for a later link with fewer hashes. */
   const aliases = new Map<string, readonly string[]>();
   const flights = new Map<string, Promise<SendResult>>();
   const closing = new AbortController();
@@ -133,11 +133,14 @@ export function createGardarrSending(options: GardarrSendingOptions): GardarrSen
     uncertain.set(key, attempt);
   }
 
-  function rememberNames(infoHash: string, names: readonly string[]): void {
+  /** With those of an earlier link, because another source may leave out the v2 hash. */
+  function knownNames(infoHash: string, current: readonly string[]): readonly string[] {
+    const names = [...new Set([...current, ...(aliases.get(infoHash) ?? [])])];
     aliases.delete(infoHash);
     const [oldest] = aliases.keys();
     if (oldest !== undefined && aliases.size >= MAX_REMEMBERED) aliases.delete(oldest);
     aliases.set(infoHash, names);
+    return names;
   }
 
   const settlesIn = (attempt: Attempt | undefined): number =>
@@ -237,8 +240,7 @@ export function createGardarrSending(options: GardarrSendingOptions): GardarrSen
         'Gardarr does not have this category any more',
       );
     }
-    const names = namesOf(infoHashes);
-    rememberNames(infoHash, names);
+    const names = knownNames(infoHash, namesOf(infoHashes));
     const present = await locate(nodeId, names);
     if (present !== undefined) {
       uncertain.delete(key);

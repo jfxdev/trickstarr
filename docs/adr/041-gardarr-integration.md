@@ -155,6 +155,8 @@ torrents. To take the token out of reach of all plugins, remove the section, or 
 - A certificate has to be one that Node.js trusts. `caFile` can be added if somebody needs it.
 - Gardarr can change its API at any time. The client reads what it needs, ignores the rest, and says `GARDARR_ANSWER_INVALID` if something is missing.
 - `was_created: false` is taken at its word. A torrent that appears between the look and the request is reported as there before.
-- A torrent with both hashes is looked for under both names. How qBittorrent names it was not checked against a real one.
+- A torrent with both hashes is looked for under both names, as far as they are known. If a source names only the v1 hash, the other one is known only
+  from an earlier link, until a restart. A copy on another node can then be missed, and the operator gets a second one without being asked.
+  How qBittorrent names it was not checked against a real one.
 - A version from before this ADR refuses the section `gardarr` as an unknown key and does not start. Going back to one means taking it out first. The presets stay.
 - Trickstarr does not show progress, and does not pause or remove anything. That is what Gardarr is for.

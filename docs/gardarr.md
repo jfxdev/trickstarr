@@ -32,23 +32,23 @@ You also need HTTPS for Gardarr, with a certificate that is publicly trusted and
    | `url`              | HTTPS, with a host name that has a dot. No path, IP address, user or query. Another port than 443 is allowed            |
    | `privateAddresses` | Up to 8 private addresses, or networks no wider than `/24` (IPv6: `/64`). **List as little as possible.** For this only |
 
-3. **Pass on the token** as `TRICKSTARR_GARDARR_TOKEN`, or better as a file that `TRICKSTARR_GARDARR_TOKEN_FILE` names. With Compose, put it in
-   `docker/secrets/gardarr_token`, [readable for user 10001](container.md#secrets-in-files), and use this as `docker/compose.gardarr.yaml`:
+3. **Pass on the token** as the variable `TRICKSTARR_GARDARR_TOKEN`. With Compose, add `TRICKSTARR_GARDARR_TOKEN=…` to `docker/.env`, which only you
+   can read (`chmod 600`), and use this as `docker/compose.gardarr.yaml`:
 
    ```yaml
    services:
      trickstarr:
        environment:
          TRICKSTARR_CONFIG_FILE: /etc/trickstarr/trickstarr.yaml
-         TRICKSTARR_GARDARR_TOKEN_FILE: /run/secrets/gardarr_token
+         TRICKSTARR_GARDARR_TOKEN: ${TRICKSTARR_GARDARR_TOKEN?set it in docker/.env}
        volumes:
          - ./trickstarr.yaml:/etc/trickstarr/trickstarr.yaml:ro
-       secrets: [gardarr_token]
-
-   secrets:
-     gardarr_token:
-       file: ./secrets/gardarr_token
    ```
+
+   This mounts `docker/trickstarr.yaml`. Save the configuration of step 2 there, or name your own file in its place.
+
+   `TRICKSTARR_GARDARR_TOKEN_FILE` names a file instead, [readable for user 10001](container.md#secrets-in-files). Plugins can read such a file as easily
+   as the server.
 
 4. **Start it anew with this file,** from the root of the repository. If you use other files, such as `docker/compose.secrets.yaml`, name them here as well:
 
@@ -58,7 +58,7 @@ You also need HTTPS for Gardarr, with a certificate that is publicly trusted and
 
    The navigation now has **Presets**.
 
-**To rotate the token,** create a new one, change the file, restart, and revoke the old one. **To turn it off,** remove the section and the token, restart, and
+**To rotate the token,** create a new one, change `docker/.env`, run the command of step 4 again, and revoke the old one. `docker compose restart` would keep the old one. **To turn it off,** remove the section and the token, start anew, and
 revoke the token. The presets stay in `/data` until you delete `gardarr-presets*.json`. **Before you go back to a version of Trickstarr
 without this feature,** remove the section as well: that version does not know it and would not start.
 
@@ -83,13 +83,13 @@ The presets still work, but cannot be changed here.
 2. Choose **Send to Gardarr**, and a preset. Change what you want for this torrent; the preset stays as it is.
 3. **Send.** Trickstarr gets the magnet link from the source once more, checks that it is still the same torrent, and hands it over.
 
-| What you see                                            | Meaning                                                                                                                                                        |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **attic has the torrent**                               | It was handed over. **Not everything was applied** means that tags are missing or the category is another one. Correct that in Gardarr; sending again does not |
-| **attic has this torrent already**                      | Nothing was sent, and its category, tags and directory stay as they are                                                                                        |
-| **Already on cellar,** or **It may be on another node** | Nothing was sent yet. The other node has it, does not answer, or may still get it from an attempt a moment ago. Decide whether you want a second copy          |
-| **Nobody knows yet whether it arrived**                 | Gardarr has not confirmed it, but may have it or still add it. **Check again** asks, and sends nothing                                                         |
-| **It has probably not arrived**                         | A minute later the node still does not show it. You can send it again                                                                                          |
+| What you see                                            | Meaning                                                                                                                                                                                   |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **attic has the torrent**                               | It was handed over. **Not everything was applied** means that tags are missing or the category is another one. Correct that in Gardarr; sending again does not                            |
+| **attic has this torrent already**                      | Nothing was sent, and its category, tags and directory stay as they are                                                                                                                   |
+| **Already on cellar,** or **It may be on another node** | Nothing was sent yet. The other node has it, does not answer, or may still get it from an attempt a moment ago. Decide whether you want a second copy                                     |
+| **Nobody knows yet whether it arrived**                 | Gardarr has not confirmed it, but may have it or still add it. **Check again** asks, and sends nothing                                                                                    |
+| **It has probably not arrived**                         | The node does not show it, and Trickstarr knows of no attempt in the last minute. After a restart it has forgotten those, and Gardarr may still add it: wait a minute, then send it again |
 
 For a `.torrent` file or a torrent with only a v2 hash there is an explanation in place of the button, because Gardarr could not take it or be asked about it.
 

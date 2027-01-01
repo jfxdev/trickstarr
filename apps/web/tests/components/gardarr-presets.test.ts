@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { forgetFeatures, hasGardarr, loadFeatures } from '../../src/app/features.js';
 import { problem, provider, SIGNED_IN, status } from '../support/data.js';
 import { ATTIC, CELLAR, MOVIES, options, preset, presets, SERIES } from '../support/gardarr.js';
 import { closeAll, openApp, refreshSession, settle, type Page } from '../support/mount.js';
@@ -62,6 +63,18 @@ describe('the page of the presets', () => {
     const asked = server.to('GET status').length;
     await page.click('Discover');
     expect(server.to('GET status')).toHaveLength(asked);
+  });
+
+  it('is not taken from an answer for a session that is over', async () => {
+    const late = pending();
+    server.routes['GET status'] = () => late.promise;
+    const asked = loadFeatures();
+    forgetFeatures();
+    server.routes['GET status'] = status();
+    await loadFeatures();
+    late.resolve(json(status({ gardarr: true })));
+    await asked;
+    expect(hasGardarr.value).toBe(false);
   });
 
   it('does not exist without Gardarr', async () => {

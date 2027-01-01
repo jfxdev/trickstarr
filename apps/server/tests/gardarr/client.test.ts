@@ -279,9 +279,16 @@ describe('adding a torrent', () => {
   });
 
   it('does not know the result if the answer is about another torrent', async () => {
+    let answered = WANTED;
     network.routes.set(`${GARDARR}/v1/worker/${NODE.id}/task`, (_request, response) => {
-      response.writeHead(200).end(JSON.stringify({ hash: hash('another'), was_created: true }));
+      response
+        .writeHead(200)
+        .end(JSON.stringify({ hash: answered, category: 'Movies', was_created: true }));
     });
+    await expect(connect().client.add(NODE.id, torrent())).resolves.toMatchObject({
+      status: 'added',
+    });
+    answered = hash('another');
     await expect(connect().client.add(NODE.id, torrent())).resolves.toEqual({ status: 'unknown' });
   });
 

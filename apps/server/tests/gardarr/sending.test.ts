@@ -202,6 +202,22 @@ describe('a torrent that is there already', () => {
     expect(gardarr.has(NODE.id, WANTED)).toBeDefined();
   });
 
+  it('is found under its v2 name even if a later link leaves that out', async () => {
+    const v2 = `${'c'.repeat(40)}${'d'.repeat(24)}`;
+    let uri = magnetOf(WANTED, `&xt=urn:btmh:1220${v2}`);
+    const { sending } = service(() => magnet(uri));
+    await sending.send(request());
+    gardarr.torrents.clear();
+    gardarr.put(NODE.id, 'c'.repeat(40));
+    uri = magnetOf(WANTED);
+    for (let time = 0; time < 2; time += 1) {
+      await expect(sending.send(request({ nodeId: OTHER_NODE.id }))).resolves.toMatchObject({
+        outcome: { status: 'needs-confirmation', foundOn: ['attic'] },
+      });
+    }
+    expect(gardarr.added()).toHaveLength(1);
+  });
+
   it('may be on a node that does not answer', async () => {
     gardarr.nodes.push({ uuid: nodeId(3), name: 'shed', status: 'ERRORED' });
     gardarr.broken.add(OTHER_NODE.id);
