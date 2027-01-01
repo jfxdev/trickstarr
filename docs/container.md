@@ -53,7 +53,7 @@ neither ends the start: a second container and one on such a file system run wit
 ## Secrets in files
 
 Anyone who may use Docker on the host can see environment variables with `docker inspect`. To avoid that, use Docker
-secrets. Leave `TRICKSTARR_PASSWORD` and `TRICKSTARR_API_KEY` in `docker/.env` empty, and create two files:
+secrets, but [not together with plugins](#secrets-and-plugins), which can read these files. Leave `TRICKSTARR_PASSWORD` and `TRICKSTARR_API_KEY` in `docker/.env` empty, and create two files:
 
 ```sh
 mkdir -m 700 docker/secrets
@@ -75,6 +75,28 @@ Without Compose, mount the files and name them with `TRICKSTARR_PASSWORD_FILE`, 
 [Tell Trickstarr](private-registries.md#tell-trickstarr), [Send to Gardarr](gardarr.md#set-it-up).
 Setting both a variable and its file is refused. See
 [ADR 007](adr/007-configuration-and-persistence.md#secrets).
+
+## Secrets and plugins
+
+**If you run plugins, pass secrets as variables and not in files:** the password, the API key, the Redis URL, and the
+tokens of private registries. `docker/.env` with the mode `600`, as in [Start](#start), does that.
+
+A plugin runs as the same user as the server, so it can read every file that the server can, and that includes a mounted
+secret. The variables and the memory of the server are kept from it: the image has Node.js and its init process in a form that
+can be run but not read, and the debugger of Node.js cannot be turned on from outside. This only makes secrets harder to get.
+**It is no sandbox:** a plugin still reads and writes `/data`, opens connections, and can end the server. Install only plugins
+that you trust. [ADR 035](adr/035-plugin-processes.md#what-the-image-adds) lists what is protected and what is not.
+
+To keep it that way:
+
+- **Do not mount a secret as a file as well.** After a change from files to variables, remove the mounts and
+  [replace the secrets](#settings), because plugins could read the old ones.
+- **Do not set `init: true` or `--init`,** and do not wrap the start in a shell script. Both add a process that has the
+  variables and can be read. The image has an init process of its own.
+- **`sysctl fs.suid_dumpable` on the host must not be `1`,** which is meant for debugging and turns this off. The usual values
+  are `0` and `2`.
+- **A shell from `docker exec` has the variables, too,** for as long as it is open. Prefer
+  `docker exec -e TRICKSTARR_PASSWORD= -e TRICKSTARR_API_KEY= … sh`, with the names of your other secrets.
 
 ## Redis
 

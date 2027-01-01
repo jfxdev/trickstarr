@@ -3,8 +3,8 @@
 A provider connects Trickstarr to exactly one source. Real providers are separate projects with their
 own license and maintainers; this repository contains only synthetic examples.
 
-**A plugin is not sandboxed.** It runs in a process of its own, but with the rights of the server: it can find the server's
-environment and secrets, and can bypass the SDK. Verification proves that a plugin is the one you
+**A plugin is not sandboxed.** It runs in a process of its own, but with the rights of the server: it can read the server's
+files, [secrets in files](container.md#secrets-and-plugins) included, and can bypass the SDK. Verification proves that a plugin is the one you
 chose, not that it is safe. Only use sources you are authorized to access.
 
 ## Write one

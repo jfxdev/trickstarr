@@ -134,6 +134,6 @@ Trickstarr is [MIT licensed](LICENSE). The container image also contains softwar
 MPL and [more](docs/licensing.md). Everybody can download its
 [source code](docs/licensing.md#get-the-source-code).
 
-**Plugins are trusted code and are not sandboxed.** They run with the rights of the server and can read its secrets, so install only
-those whose author you trust. To report a vulnerability, follow the
+**Plugins are trusted code and are not sandboxed.** They run with the rights of the server and can read its files, so install only
+those whose author you trust, and [pass secrets as variables](docs/container.md#secrets-and-plugins). To report a vulnerability, follow the
 [security policy](SECURITY.md).

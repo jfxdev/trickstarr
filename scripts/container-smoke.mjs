@@ -15,6 +15,7 @@ assert.ok(image, 'Usage: container-smoke.mjs <image> [report.json]');
 
 const path = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const PROBE = readFileSync(path('tests/container/browser-probe.mjs'), 'utf8');
+const PLUGIN_PROBE = readFileSync(path('tests/container/plugin-probe.mjs'), 'utf8');
 const ADMIN_PROBE = readFileSync(path('tests/container/admin-probe.mjs'), 'utf8');
 const PORT = process.env.SMOKE_PORT ?? '18080';
 const password = randomBytes(18).toString('base64url');
@@ -52,7 +53,9 @@ function inspectImage() {
     docker(['image', 'inspect', image]).stdout,
   );
   assert.equal(config.User, '10001:10001');
-  assert.ok(config.Healthcheck, 'the image has no health check');
+  // Both get the secrets, and a signal must not open the debugger of Node.js in either.
+  assert.deepEqual(config.Entrypoint, ['/usr/bin/tini', '--', 'node', '--disable-sigusr1']);
+  assert.deepEqual(config.Healthcheck?.Test.slice(0, 3), ['CMD', 'node', '--disable-sigusr1']);
   const names = config.Env.map((entry) => entry.split('=')[0]);
   assert.deepEqual(
     names.filter((name) => /pass|secret|token|api_?key|proxy/i.test(name)),
@@ -283,6 +286,12 @@ function isConfined() {
     [],
     'the image contains more of the web UI than its files',
   );
+  const node = ['find', '/', '-xdev', '-type', 'f', '-name', 'node*', '-size', '+9M'];
+  assert.equal(inside(node, { status: null }).stdout, '/usr/local/bin/node', 'another Node.js');
+  for (const program of ['/usr/local/bin/node', '/usr/bin/tini']) {
+    const mode = inside(['stat', '-c', '%a %u', program]).stdout;
+    assert.equal(mode, '711 0', `${program} must be executable and not readable`);
+  }
   const setuid = inside(['find', '/usr', '-perm', '/6000', '-type', 'f']).stdout;
   assert.equal(setuid, '', 'the image contains setuid programs');
 }
@@ -314,7 +323,7 @@ function failsClosed() {
   assert.match(result.error ?? 'the browser started', /browser is not available/);
 }
 
-/** A plugin that does nothing, packed as its author would. In Base64. */
+/** A plugin that only looks around while it is loaded, packed as its author would. In Base64. */
 function syntheticPlugin() {
   const manifest = JSON.stringify({
     manifestVersion: 1,
@@ -334,7 +343,7 @@ function syntheticPlugin() {
     writeFileSync(join(directory, 'manifest.json'), manifest);
     writeFileSync(
       join(directory, 'plugin.mjs'),
-      `export default { manifest: ${manifest}, search() {}, resolve() {}, health() {} };`,
+      `${PLUGIN_PROBE}export default { manifest: ${manifest}, search() {}, resolve() {}, health() {} };`,
     );
     const files = ['manifest.json', 'plugin.mjs'];
     const packed = spawnSync('tar', ['-czf', '-', '-C', directory, ...files]);
@@ -343,6 +352,20 @@ function syntheticPlugin() {
   } finally {
     rmSync(directory, { recursive: true });
   }
+}
+
+/** What the plugin has found out about the processes that have the secrets in their variables and memory. */
+function keepsSecretsFromPlugins(name) {
+  const report = JSON.parse(docker(['exec', name, 'cat', '/tmp/plugin-probe.json']).stdout);
+  for (const pid of [1, report.server]) assert.ok(report.seen.includes(pid), `${pid} was missed`);
+  assert.deepEqual(
+    report.open,
+    [{ pid: report.comparison, open: ['environ', 'mem', 'maps', 'fd'] }],
+    'a plugin can look into another process',
+  );
+  assert.deepEqual(report.debuggers, { server: false, comparison: true });
+  assert.ok(report.options.includes('--disable-sigusr1'), 'others can debug the plugin');
+  assert.equal(report.oomScoreAdjustment, '200', 'the server may be ended before its plugins');
 }
 
 /**
@@ -386,6 +409,7 @@ async function ownsItsStore() {
     const second = docker(['run', '--rm', ...options, image], { status: 1 }).output;
     assert.match(second, /STORE_BUSY/);
     administer(names[0], 'install');
+    keepsSecretsFromPlugins(names[0]);
     docker(['kill', names[0]]);
     await starts(names[1]);
     administer(names[1], 'use');
@@ -514,7 +538,10 @@ try {
   await check('runs unprivileged on a read-only file system', isConfined);
   await check('Chromium runs inside its sandbox', sandboxWorks);
   await check('Chromium does not start without its sandbox', failsClosed);
-  await check('one server owns the plugin store, and the operator fills it over TLS', ownsItsStore);
+  await check(
+    'one server owns the plugin store, the operator fills it over TLS, and a plugin cannot look into the server',
+    ownsItsStore,
+  );
   await check('stops cleanly and keeps /data', stops);
   await check('secrets from files, their rotation, and the Redis profile', readsSecretFiles);
   console.log(JSON.stringify(report, null, 2));

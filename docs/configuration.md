@@ -32,6 +32,8 @@ The password, the API key and the Redis URL can be read from files instead: set 
 To rotate a secret, change it and restart. A new API key also gives every release
 [a new GUID](api.md#credentials).
 
+Plugins can read secrets in files, so [with plugins, use variables](container.md#secrets-and-plugins).
+
 ## The file
 
 ```yaml

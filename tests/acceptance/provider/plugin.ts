@@ -17,13 +17,10 @@ import {
 } from '@trickstarr/sdk';
 import manifest from './manifest.json' with { type: 'json' };
 
-// Shows in the log of the container that code of this plugin has run. What a plugin prints is dropped, so this goes to
-// the output of the server itself, which is possible because a process of its own is no sandbox. Plugins should not do this.
+// Shows that code of this plugin has run. What a plugin prints is dropped, so this goes to a file in the volume, which is
+// possible because a process of its own is no sandbox. Plugins should not do this.
 try {
-  appendFileSync(
-    `/proc/${String(process.ppid)}/fd/1`,
-    `acceptance-plugin-code-ran ${manifest.id}@${manifest.version}\n`,
-  );
+  appendFileSync('/data/acceptance-plugin-runs', `${manifest.id}@${manifest.version}\n`);
 } catch {
   // Not in the container.
 }
