@@ -176,7 +176,10 @@ describe('sending', () => {
     expect(page.link('Add one').getAttribute('href')).toBe('/presets');
     await page.fill('Category', MOVIES.id);
     await page.click('Send to attic');
-    expect(server.to(SEND)[0]?.body).toMatchObject({ nodeId: ATTIC.id, tags: [] });
+    expect(server.to(SEND)[0]?.body).toMatchObject({
+      nodeId: ATTIC.id,
+      tags: ['trickstarr', 'movie'],
+    });
   });
 
   it('warns about another quality and about what is gone', async () => {
@@ -237,7 +240,7 @@ describe('sending', () => {
     const page = await open();
     await page.click('Send to attic');
     expect(text(page)).toContain('Already on cellar');
-    expect(text(page)).toContain('Could not ask shed.');
+    expect(text(page)).toContain('Nobody can say whether shed has it or is about to get it.');
     server.routes[SEND] = SENT;
     await page.click('Send a second copy');
     expect(server.to(SEND).map(({ body }) => (body as never)['allowSecondCopy'])).toEqual([
@@ -261,7 +264,7 @@ describe('a torrent whose fate is not known', () => {
     server.routes[CHECK] = uncertain(0);
     await page.click('Check again');
     expect(server.to(CHECK)[0]?.body).toEqual({ nodeId: ATTIC.id, infoHash: HASH });
-    expect(text(page)).toContain('It did not arrive');
+    expect(text(page)).toContain('It has probably not arrived');
     server.routes[SEND] = SENT;
     await page.click('Send again');
     expect(text(page)).toContain('attic has the torrent');

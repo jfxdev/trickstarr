@@ -142,9 +142,9 @@ You need two things, because **the backup from the web UI contains only plugins:
 `docker/.env` or the files with the secrets, and in declarative or manual mode the bundles or plugin files.
 
 1. Put the configuration and the secrets in place, with the same mode for plugins.
-2. In manual mode, put the plugin files in place and start. The rest is for the other two modes.
+2. In manual mode, put the plugin files in place, start, and go on with step 5. Steps 3 and 4 are for the other two modes.
 3. Start the same version with an empty volume and `TRICKSTARR_SAFE_MODE=true`.
 4. Restore the backup under _Plugins_, check the next startup, and leave safe mode.
-5. With Gardarr, import the [presets](gardarr.md#register-presets) that you have exported.
+5. In every mode, if you use Gardarr: import the [presets](gardarr.md#register-presets) that you have exported.
 
 With the same API key, applications recognize their releases. Cache and sessions are not kept.

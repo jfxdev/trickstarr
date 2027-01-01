@@ -11,6 +11,13 @@ export interface SendableMagnet {
 }
 
 /**
+ * What qBittorrent may call the torrent. It is said to use the beginning of the v2 hash for a torrent that has both, so
+ * that is looked for, too.
+ */
+export const namesOf = ({ v1, v2 }: InfoHashes): readonly string[] =>
+  [v1, v2?.slice(0, 40)].filter((name) => name !== null && name !== undefined);
+
+/**
  * The only way for a magnet link to Gardarr. Whatever a provider has returned is untrusted: an address, a path, torrent
  * metadata, several links or a link to something else end here. Gardarr itself takes any text and answers as if it were
  * overloaded.

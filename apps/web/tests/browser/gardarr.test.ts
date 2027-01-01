@@ -62,7 +62,8 @@ describe.each([
     await dialog.getByLabel('Offered first for').selectOption({ label: 'Movies' });
     await dialog.getByLabel('Node').selectOption({ label: 'attic' });
     await dialog.getByLabel('Category', { exact: true }).selectOption({ label: 'Movies' });
-    await dialog.getByRole('button', { name: '+ trickstarr' }).click();
+    // The category has filled in its own.
+    await dialog.getByLabel('Tags, separated by commas').fill('trickstarr');
     await check('New preset');
     await dialog.getByRole('button', { name: 'Save' }).click();
     await page.getByText('Films 4K was saved.').waitFor();

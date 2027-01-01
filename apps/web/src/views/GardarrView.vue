@@ -34,7 +34,8 @@ const READ_ONLY: Readonly<Record<NonNullable<Presets['readOnly']>, string>> = {
 
 /** `null` for a new one. */
 const edited = shallowRef<Preset | null>();
-const imported = shallowRef<Imported>();
+/** With the state of the presets that the operator is asked about. */
+const imported = shallowRef<Imported & Pick<Presets, 'revision'> & { readonly count: number }>();
 const isBusy = ref(false);
 const failure = shallowRef<ApiError>();
 const wrongFile = ref(false);
@@ -90,8 +91,12 @@ async function choose(event: Event): Promise<void> {
   const [file] = field.files ?? [];
   if (file === undefined) return;
   done.value = undefined;
-  imported.value = await readExport(file);
-  wrongFile.value = imported.value === undefined;
+  const found = await readExport(file);
+  wrongFile.value = found === undefined;
+  if (found !== undefined && data.value !== undefined) {
+    const { revision, presets } = data.value;
+    imported.value = { ...found, revision, count: presets.length };
+  }
   // So that the same file can be chosen again.
   field.value = '';
 }
@@ -229,10 +234,10 @@ async function choose(event: Event): Promise<void> {
     @close="dismiss"
     @saved="finish"
   />
-  <ModalDialog v-if="imported && data" title="Import presets" :locked="isBusy" @close="dismiss">
+  <ModalDialog v-if="imported" title="Import presets" :locked="isBusy" @close="dismiss">
     <p>
-      This replaces all {{ data.presets.length }} presets with the {{ imported.names.length }} of
-      the file.
+      This replaces all {{ imported.count }} presets with the {{ imported.names.length }} of the
+      file.
     </p>
     <ul>
       <li v-for="(name, index) in imported.names" :key="index" class="wrap">{{ name }}</li>
@@ -246,7 +251,7 @@ async function choose(event: Event): Promise<void> {
         :disabled="isBusy"
         @click="
           run(
-            () => importPresets(imported?.presets ?? [], data?.revision ?? ''),
+            () => importPresets(imported?.presets ?? [], imported?.revision ?? ''),
             'The presets were imported.',
           )
         "

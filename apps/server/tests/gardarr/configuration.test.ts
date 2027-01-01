@@ -104,6 +104,7 @@ describe('the token of Gardarr', () => {
     const env = { [`${NAME}_FILE`]: join(directory, 'absent') };
     expect(loadGardarrAccess(env, undefined)).toBeUndefined();
     expect(hasGardarrToken(env)).toBe(true);
+    expect(hasGardarrToken({ ...env, [NAME]: '' })).toBe(true);
     expect(hasGardarrToken({ [NAME]: '' })).toBe(false);
     expect(hasGardarrToken({})).toBe(false);
   });

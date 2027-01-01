@@ -283,6 +283,20 @@ describe('an answer that proves nothing', () => {
     expect(gardarr.added()).toHaveLength(2);
   });
 
+  it('counts as a possible copy when the torrent is sent to another node', async () => {
+    gardarr.mode = 'offline';
+    const { sending, clock } = service();
+    await sending.send(request());
+    gardarr.mode = 'normal';
+    const elsewhere = request({ nodeId: OTHER_NODE.id });
+    await expect(sending.send(elsewhere)).resolves.toMatchObject({
+      outcome: { status: 'needs-confirmation', foundOn: [], unchecked: ['attic'] },
+    });
+    expect(gardarr.added()).toHaveLength(1);
+    clock.advance(SETTLE_MS);
+    await expect(sending.send(elsewhere)).resolves.toMatchObject({ outcome: sent });
+  });
+
   it('is settled later if the torrent appears after all', async () => {
     gardarr.mode = 'offline';
     const { sending, clock } = service();
@@ -297,6 +311,15 @@ describe('an answer that proves nothing', () => {
     await expect(sending.send(request())).resolves.toMatchObject({
       outcome: { status: 'already-there' },
     });
+  });
+
+  it('is settled under the other name of the torrent, if only the page missed the answer', async () => {
+    const v2 = `${'c'.repeat(40)}${'d'.repeat(24)}`;
+    const { sending } = service(() => magnet(magnetOf(WANTED, `&xt=urn:btmh:1220${v2}`)));
+    await expect(sending.send(request())).resolves.toMatchObject({ outcome: sent });
+    gardarr.torrents.clear();
+    gardarr.put(NODE.id, 'c'.repeat(40));
+    await expect(sending.check(NODE.id, WANTED)).resolves.toEqual({ status: 'already-there' });
   });
 
   it('after a restart is only known to Gardarr', async () => {

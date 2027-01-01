@@ -126,7 +126,7 @@ since the original budget had no headroom left for manifest review facts. The CS
 
 |            | Raw      | Compressed | Budget |
 | ---------- | -------- | ---------- | ------ |
-| JavaScript | 313.0 kB | 103.8 kB   | 150 kB |
+| JavaScript | 313.7 kB | 104.1 kB   | 150 kB |
 | CSS        | 20.5 kB  | 5.5 kB     | 6 kB   |
 
 About half of the JavaScript is Vue and its router, and a quarter is PrimeVue. At 1.6 Mbit/s, a slow mobile connection,

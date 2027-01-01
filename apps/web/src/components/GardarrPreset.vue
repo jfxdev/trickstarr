@@ -34,6 +34,8 @@ const { preset, options, revision } = defineProps<{
   isReadOnly: boolean;
 }>();
 const emit = defineEmits<{ close: []; saved: [Presets, string] }>();
+/** The state that the form was filled from. A later one could hide what somebody else has changed. */
+const seen = revision;
 
 const id = useId();
 const form = useTemplateRef('form');
@@ -77,8 +79,8 @@ async function save(): Promise<void> {
   await run(
     () =>
       preset === undefined || isCopy.value
-        ? createPreset(draft, revision)
-        : updatePreset(preset.id, draft, revision),
+        ? createPreset(draft, seen)
+        : updatePreset(preset.id, draft, seen),
     `${name} was saved.`,
   );
 }
@@ -130,7 +132,7 @@ function copy(): void {
           type="button"
           class="button strong"
           :disabled="isBusy"
-          @click="run(() => removePreset(preset.id, revision), `${preset.name} was deleted.`)"
+          @click="run(() => removePreset(preset.id, seen), `${preset.name} was deleted.`)"
         >
           Delete
         </button>

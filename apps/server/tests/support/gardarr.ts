@@ -187,14 +187,15 @@ export function installGardarr(network: FixtureNetwork): FakeGardarr {
       refuse(response, 401, 'invalid token');
       return;
     }
-    const [, , place, node = '', , infoHash] = url.split('/');
+    // Only the exact routes of Gardarr, so that a wrong path of the client fails here, too.
+    const [, node = '', infoHash] = /^\/v1\/worker\/([^/?]+)\/task(?:\/([^/?]+))?$/.exec(url) ?? [];
     if (method === 'GET' && url === '/v1/workers/') {
       answer(response, 200, fake.nodes);
     } else if (method === 'GET' && url === '/v1/categories') {
       answer(response, 200, fake.categories);
     } else if (method === 'GET' && url === '/v1/tags') {
       answer(response, 200, fake.tags);
-    } else if (place !== 'worker' || !fake.nodes.some(({ uuid }) => uuid === node)) {
+    } else if (!fake.nodes.some(({ uuid }) => uuid === node)) {
       refuse(response, 404, 'not found');
     } else if (method === 'POST' && infoHash === undefined) {
       add(node, body, response);

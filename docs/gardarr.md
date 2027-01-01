@@ -50,7 +50,13 @@ You also need HTTPS for Gardarr, with a certificate that is publicly trusted and
        file: ./secrets/gardarr_token
    ```
 
-4. **Restart.** The navigation now has **Presets**.
+4. **Start it anew with this file,** from the root of the repository. If you use other files, such as `docker/compose.secrets.yaml`, name them here as well:
+
+   ```sh
+   docker compose -f docker/compose.yaml -f docker/compose.gardarr.yaml up -d --wait
+   ```
+
+   The navigation now has **Presets**.
 
 **To rotate the token,** create a new one, change the file, restart, and revoke the old one. **To turn it off,** remove the section and the token, restart, and
 revoke the token. The presets stay in `/data` until you delete `gardarr-presets*.json`. **Before you go back to a version of Trickstarr
@@ -61,7 +67,7 @@ without this feature,** remove the section as well: that version does not know i
 A preset is what you would otherwise choose each time: node, category, tags and directory. Under **Presets → New preset**:
 
 - **For** decides for which kind of release the preset is offered first.
-- Choosing a category fills in its default tags, and its preferred node if you have not chosen one. **What you save counts,** also if the category prefers another node.
+- Choosing a category fills in its default tags and its preferred node, each only if you have not chosen any. **What you save counts,** also if the category prefers another node.
 - Without a directory, Gardarr uses the first one of the category. An own one has to be an absolute path as the node sees it.
 - If a node or category disappears from Gardarr, the preset says so and cannot be used until you choose another one.
 
@@ -81,26 +87,26 @@ The presets still work, but cannot be changed here.
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **attic has the torrent**                               | It was handed over. **Not everything was applied** means that tags are missing or the category is another one. Correct that in Gardarr; sending again does not |
 | **attic has this torrent already**                      | Nothing was sent, and its category, tags and directory stay as they are                                                                                        |
-| **Already on cellar,** or **It may be on another node** | Nothing was sent yet. Decide whether you want a second copy                                                                                                    |
+| **Already on cellar,** or **It may be on another node** | Nothing was sent yet. The other node has it, does not answer, or may still get it from an attempt a moment ago. Decide whether you want a second copy          |
 | **Nobody knows yet whether it arrived**                 | Gardarr has not confirmed it, but may have it or still add it. **Check again** asks, and sends nothing                                                         |
-| **It did not arrive**                                   | A minute later the node still does not have it. You can send it again                                                                                          |
+| **It has probably not arrived**                         | A minute later the node still does not show it. You can send it again                                                                                          |
 
 For a `.torrent` file or a torrent with only a v2 hash there is an explanation in place of the button, because Gardarr could not take it or be asked about it.
 
 ## If it does not work
 
-| Code                                            | What to do                                                                                                                  |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `GARDARR_UNAVAILABLE`                           | Gardarr does not answer, its certificate is not trusted, or its name leads to an address that is not in `privateAddresses`  |
-| `GARDARR_TOKEN_REFUSED`                         | The token is wrong or was revoked. Trickstarr asks again after five minutes, or after a restart                             |
-| `GARDARR_RATE_LIMITED`                          | Gardarr accepts nothing from this address for 15 minutes, usually after wrong tokens                                        |
-| `GARDARR_ANSWER_INVALID`                        | Gardarr answers in a way that this version does not know. Has it been updated?                                              |
-| `GARDARR_NODE_INACTIVE`, `GARDARR_NODE_UNKNOWN` | Look at the node in Gardarr, or choose another one                                                                          |
-| `GARDARR_CATEGORY_UNKNOWN`                      | The category was removed or created anew. Choose it again in the preset                                                     |
-| `GARDARR_REJECTED`                              | Gardarr has refused the torrent, and nothing was added. Its log says why                                                    |
-| `GARDARR_SEND_PENDING`                          | An earlier attempt may still take effect. Check it, or wait for a minute                                                    |
-| `ARTIFACT_CHANGED`                              | The source now leads to another torrent than the one you have seen. Resolve the release again                               |
-| `ARTIFACT_NOT_MAGNET`, `MAGNET_UNSUPPORTED`     | The source delivers no magnet link that can be sent                                                                         |
-| `PRESETS_CHANGED`                               | Somebody else, or another window, has changed the presets. The page has loaded them again                                   |
-| `PRESETS_UNREADABLE`                            | The file is damaged. The page offers the state before the last change, or to start over. The damaged file is kept beside it |
-| `PRESETS_READ_ONLY`                             | See [Register presets](#register-presets), or the disk is full                                                              |
+| Code                                            | What to do                                                                                                                      |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `GARDARR_UNAVAILABLE`                           | Gardarr does not answer, its certificate is not trusted, or its name leads to an address that is not in `privateAddresses`      |
+| `GARDARR_TOKEN_REFUSED`                         | The token is wrong or was revoked. Trickstarr asks again after five minutes, or after a restart                                 |
+| `GARDARR_RATE_LIMITED`                          | Gardarr accepts nothing from this address for 15 minutes, usually after wrong tokens                                            |
+| `GARDARR_ANSWER_INVALID`                        | Gardarr answers in a way that this version does not know. Has it been updated?                                                  |
+| `GARDARR_NODE_INACTIVE`, `GARDARR_NODE_UNKNOWN` | Look at the node in Gardarr, or choose another one                                                                              |
+| `GARDARR_CATEGORY_UNKNOWN`                      | The category was removed or created anew. Choose it again in the preset                                                         |
+| `GARDARR_REJECTED`                              | Gardarr has refused the torrent, and nothing was added. Its log says why                                                        |
+| `GARDARR_SEND_PENDING`                          | An earlier attempt may still take effect. Check it, or wait for a minute                                                        |
+| `ARTIFACT_CHANGED`                              | The source now leads to another torrent than the one you have seen. Resolve the release again                                   |
+| `ARTIFACT_NOT_MAGNET`, `MAGNET_UNSUPPORTED`     | The source delivers no magnet link that can be sent                                                                             |
+| `PRESETS_CHANGED`                               | Somebody else, or another window, has changed the presets. Close the form: the page loads them again. Then open the preset anew |
+| `PRESETS_UNREADABLE`                            | The file is damaged. The page offers the state before the last change, or to start over. The damaged file is kept beside it     |
+| `PRESETS_READ_ONLY`                             | See [Register presets](#register-presets), or the disk is full                                                                  |

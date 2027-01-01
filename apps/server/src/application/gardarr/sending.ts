@@ -6,12 +6,11 @@ import {
   type GardarrNode,
   type GardarrTorrent,
 } from '../../domain/gardarr.js';
-import type { InfoHashes } from '../artifacts/info-hashes.js';
 import type { ProviderIdentity } from '../execution/provider-executor.js';
 import { sleep } from '../network/failure.js';
 import type { ArtifactResolutionService } from '../resolution/resolution-service.js';
 import type { ResolutionFailure } from '../resolution/result.js';
-import { requireMagnet, type SendableMagnet } from './magnet.js';
+import { namesOf, requireMagnet, type SendableMagnet } from './magnet.js';
 import type { Gardarr } from './ports.js';
 
 /** What the operator has seen and chosen. There is no place for a magnet link. */
@@ -88,19 +87,14 @@ interface Attempt {
   readonly names: readonly string[];
 }
 
-/**
- * What qBittorrent may call the torrent. It is said to use the beginning of the v2 hash for a torrent that has both, so
- * that is looked for, too.
- */
-const namesOf = ({ v1, v2 }: InfoHashes): readonly string[] =>
-  [v1, v2?.slice(0, 40)].filter((name) => name !== null && name !== undefined);
-
 const keyOf = (nodeId: string, infoHash: string): string => `${nodeId}:${infoHash}`;
 
 export function createGardarrSending(options: GardarrSendingOptions): GardarrSending {
   const { gardarr, resolution, clock, logger, confirmAfterMs = CONFIRM_AFTER_MS } = options;
   /** Attempts that nobody could confirm. */
   const uncertain = new Map<string, Attempt>();
+  /** Other names of torrents by their v1 hash, for a check after the answer got lost on its way to the page. */
+  const aliases = new Map<string, readonly string[]>();
   const flights = new Map<string, Promise<SendResult>>();
   const closing = new AbortController();
   let waiting = 0;
@@ -137,6 +131,13 @@ export function createGardarrSending(options: GardarrSendingOptions): GardarrSen
       uncertain.delete(known);
     }
     uncertain.set(key, attempt);
+  }
+
+  function rememberNames(infoHash: string, names: readonly string[]): void {
+    aliases.delete(infoHash);
+    const [oldest] = aliases.keys();
+    if (oldest !== undefined && aliases.size >= MAX_REMEMBERED) aliases.delete(oldest);
+    aliases.set(infoHash, names);
   }
 
   const settlesIn = (attempt: Attempt | undefined): number =>
@@ -190,13 +191,19 @@ export function createGardarrSending(options: GardarrSendingOptions): GardarrSen
     return [node, nodes.filter((other) => other !== node)];
   }
 
-  /** Where else it is, and who could not say so. */
-  async function elsewhere(others: readonly GardarrNode[], names: readonly string[]) {
+  /** Where else it is, and where nobody can say so: the node does not answer, or an attempt may still take effect. */
+  async function elsewhere(
+    others: readonly GardarrNode[],
+    infoHash: string,
+    names: readonly string[],
+  ) {
     const answers = await Promise.all(
       others.map(async ({ id, name, active }) => {
         if (!active) return { name, found: undefined };
         try {
-          return { name, found: (await locate(id, names)) !== undefined };
+          if ((await locate(id, names)) !== undefined) return { name, found: true };
+          const isPending = settlesIn(uncertain.get(keyOf(id, infoHash))) > 0;
+          return { name, found: isPending ? undefined : false };
         } catch {
           return { name, found: undefined };
         }
@@ -231,13 +238,14 @@ export function createGardarrSending(options: GardarrSendingOptions): GardarrSen
       );
     }
     const names = namesOf(infoHashes);
+    rememberNames(infoHash, names);
     const present = await locate(nodeId, names);
     if (present !== undefined) {
       uncertain.delete(key);
       return earlier === undefined ? { status: 'already-there' } : asSent(earlier, present);
     }
     if (!allowSecondCopy) {
-      const { foundOn, unchecked } = await elsewhere(others, names);
+      const { foundOn, unchecked } = await elsewhere(others, infoHash, names);
       if (foundOn.length + unchecked.length > 0) {
         return { status: 'needs-confirmation', foundOn, unchecked };
       }
@@ -315,7 +323,7 @@ export function createGardarrSending(options: GardarrSendingOptions): GardarrSen
         const key = keyOf(nodeId, infoHash);
         const attempt = uncertain.get(key);
         await nodeOf(nodeId);
-        const found = await locate(nodeId, attempt?.names ?? [infoHash]);
+        const found = await locate(nodeId, attempt?.names ?? aliases.get(infoHash) ?? [infoHash]);
         if (found === undefined) return { status: 'uncertain', retryAfterMs: settlesIn(attempt) };
         uncertain.delete(key);
         return attempt === undefined ? { status: 'already-there' } : asSent(attempt, found);

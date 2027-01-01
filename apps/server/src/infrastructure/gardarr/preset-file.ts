@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { rename, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Logger } from '@trickstarr/sdk';
 import type { PresetStorage, StoredPresets } from '../../application/gardarr/ports.js';
@@ -12,12 +12,14 @@ import { FileProblem, readCanonicalFile } from '../plugins/confined-file.js';
 export const PRESETS_FILE = 'gardarr-presets.json';
 export const EARLIER_FILE = 'gardarr-presets.previous.json';
 export const DAMAGED_FILE = 'gardarr-presets.damaged.json';
-const TEMPORARY = '.gardarr-presets.tmp';
+const TEMPORARY = /^\.gardarr-presets\..+\.tmp$/;
 export const PRESETS_SCHEMA_VERSION = 1;
 export const MAX_PRESETS_BYTES = 256 * 1024;
 /** Changes that may wait for each other. */
 const MAX_PENDING = 16;
 const NO_FILE = 'none';
+/** For a file that is replaced just while it is opened. */
+const READ_ATTEMPTS = 5;
 
 export interface PresetFileOptions {
   /** The canonical data directory. */
@@ -62,15 +64,28 @@ export function createPresetFile(options: PresetFileOptions): PresetStorage {
   const { root, ownership, logger } = options;
   const readOnly = options.readOnly ?? (ownership === undefined ? 'unavailable' : undefined);
   const at = (name: string): string => join(root, name);
+  /** Of this server alone, so that one that has lost the directory cannot touch what its successor writes. */
+  const temporary = `.gardarr-presets.${randomUUID()}.tmp`;
 
   /** The bytes, `undefined` if there is no file, or `null` if it is not one that may be read. */
   async function load(name: string): Promise<Buffer | null | undefined> {
-    try {
-      return await readCanonicalFile(at(name), 'the file', MAX_PRESETS_BYTES);
-    } catch (error) {
-      if (!(error instanceof FileProblem)) throw error;
-      return error.code === 'NOT_FOUND' ? undefined : null;
+    for (let attempts = READ_ATTEMPTS; ; attempts -= 1) {
+      try {
+        return await readCanonicalFile(at(name), 'the file', MAX_PRESETS_BYTES);
+      } catch (error) {
+        if (!(error instanceof FileProblem)) throw error;
+        if (error.code === 'NOT_FOUND') return undefined;
+        if (error.code !== 'UNSAFE_PATH' || attempts <= 1) return null;
+      }
     }
+  }
+
+  /** Tells a file that cannot be read from the next one. */
+  async function identityOf(name: string): Promise<string> {
+    const found = await lstat(at(name), { bigint: true }).catch(() => undefined);
+    return found === undefined
+      ? 'unreadable'
+      : ['unreadable', found.ino, found.size, found.mtimeNs, found.ctimeNs].join(' ');
   }
 
   async function inspect(): Promise<{ stored: StoredPresets; bytes?: Buffer; earlier?: Buffer }> {
@@ -88,7 +103,7 @@ export function createPresetFile(options: PresetFileOptions): PresetStorage {
       bytes === undefined
         ? NO_FILE
         : createHash('sha256')
-            .update(bytes ?? '')
+            .update(bytes ?? (await identityOf(PRESETS_FILE)))
             .digest('hex');
     return {
       stored: {
@@ -107,9 +122,11 @@ export function createPresetFile(options: PresetFileOptions): PresetStorage {
   }
 
   async function write(name: string, bytes: Buffer): Promise<void> {
-    // Of a change that was interrupted. Nobody else uses the name, because this server has the lock.
-    await rm(at(TEMPORARY), { recursive: true, force: true });
-    await replaceFile(at(name), at(TEMPORARY), bytes, () => {
+    owner().assertHeld();
+    // Of changes that were interrupted. Nobody else has one, because this server has the lock.
+    const left = (await readdir(root)).filter((entry) => TEMPORARY.test(entry));
+    await Promise.all(left.map((entry) => rm(at(entry), { recursive: true, force: true })));
+    await replaceFile(at(name), at(temporary), bytes, () => {
       owner().assertHeld();
     });
     await syncDirectory(root);

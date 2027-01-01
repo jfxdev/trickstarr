@@ -111,6 +111,20 @@ describe('presets', () => {
     expect(readdirSync(root)).toEqual([PRESETS_FILE]);
   });
 
+  it('can be read again whatever a node or category is called', async () => {
+    const { presets, state } = open();
+    // The accent joins the letter only after the mark between them is gone.
+    state.options = {
+      ...state.options,
+      nodes: [{ id: NODE.id, name: 'caf\u0065\u200e\u0301', active: true }],
+    };
+    await presets.create(draft(), 'none');
+    await expect(open().presets.list()).resolves.toMatchObject({
+      condition: 'ready',
+      presets: [{ node: { name: 'caf\u00e9' } }],
+    });
+  });
+
   it('are listed by name', async () => {
     const { presets } = open();
     let { revision } = await presets.create(draft({ name: 'series' }), 'none');
@@ -293,6 +307,17 @@ describe('the file of the presets', () => {
     expect(content(DAMAGED_FILE)).toBe('{');
   });
 
+  it('is told from the next one that cannot be read either', async () => {
+    const { presets } = open();
+    writeFileSync(at(PRESETS_FILE), ' '.repeat(MAX_PRESETS_BYTES + 1));
+    const { revision } = await presets.list();
+    await expect(presets.list()).resolves.toMatchObject({ revision });
+    const other = 'x'.repeat(MAX_PRESETS_BYTES + 2);
+    writeFileSync(at(PRESETS_FILE), other);
+    await expect(presets.recover('nothing', revision)).rejects.toThrow(failing('PRESETS_CHANGED'));
+    expect(content()).toBe(other);
+  });
+
   it('is missed if there is only the copy', async () => {
     const { presets } = open();
     const { revision } = await presets.create(draft(), 'none');
@@ -329,7 +354,7 @@ describe('the file of the presets', () => {
   });
 
   it('survives what an interrupted change has left behind', async () => {
-    mkdirSync(at('.gardarr-presets.tmp'));
+    mkdirSync(at('.gardarr-presets.earlier.tmp'));
     await expect(open().presets.create(draft(), 'none')).resolves.toMatchObject({
       presets: { length: 1 },
     });
@@ -350,8 +375,11 @@ describe('the file of the presets', () => {
     const { revision } = await presets.create(draft(), 'none');
     const before = content();
     state.lost = true;
+    // Of the server that has the directory now.
+    writeFileSync(at('.gardarr-presets.successor.tmp'), 'half');
     await expect(presets.remove(nodeId(1), revision)).rejects.toThrow(failing('PRESETS_READ_ONLY'));
     expect(content()).toBe(before);
+    expect(content('.gardarr-presets.successor.tmp')).toBe('half');
     expect(logger.entries).toMatchObject([{ level: 'error', fields: { reason: 'LOCK_LOST' } }]);
   });
 

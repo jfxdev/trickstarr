@@ -13,8 +13,8 @@ import {
   SlidersHorizontal,
   Sun,
 } from '@lucide/vue';
-import { computed, ref, shallowRef, useTemplateRef } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import type { ApiError } from '../api/client.js';
 import { hasGardarr, loadFeatures } from '../app/features.js';
 import { asApiError } from '../app/load.js';
@@ -36,9 +36,10 @@ const PAGES = [
 const PRESETS = { to: '/presets', text: 'Presets', icon: Send };
 const THEME_ICONS = { system: Monitor, light: Sun, dark: Moon };
 
+const route = useRoute();
 const router = useRouter();
 const pages = computed(() => (hasGardarr.value ? [...PAGES, PRESETS] : PAGES));
-void loadFeatures();
+watch(() => route.path, loadFeatures, { immediate: true });
 const main = useTemplateRef('main');
 const isHelpOpen = ref(false);
 const error = shallowRef<ApiError>();

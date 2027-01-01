@@ -30,4 +30,4 @@ export function loadGardarrAccess(
 
 /** Whether somebody has set the token. Its value is not read. */
 export const hasGardarrToken = (env: NodeJS.ProcessEnv): boolean =>
-  Boolean(env[NAME] ?? env[`${NAME}_FILE`]);
+  [env[NAME], env[`${NAME}_FILE`]].some(Boolean);

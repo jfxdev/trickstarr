@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { problem, provider, SIGNED_IN, status } from '../support/data.js';
 import { ATTIC, CELLAR, MOVIES, options, preset, presets, SERIES } from '../support/gardarr.js';
 import { closeAll, openApp, refreshSession, settle, type Page } from '../support/mount.js';
-import { fakeServer, json } from '../support/server.js';
+import { fakeServer, json, pending } from '../support/server.js';
 
 const FILMS = preset('Films', { directory: '/downloads/movies' });
 const SHOWS = preset('Shows', { mediaType: null, node: CELLAR, category: SERIES, tags: [] });
@@ -35,6 +35,10 @@ async function openPreset(name: string): Promise<Page> {
   await settle();
   return page;
 }
+const value = (page: Page, label: string): string => {
+  const found = page.all('dialog label').find(({ textContent }) => textContent.trim() === label);
+  return page.one<HTMLInputElement>(`[id="${found?.getAttribute('for') ?? ''}"]`).value;
+};
 const isDisabled = (page: Page, name: string) => page.button(name).disabled;
 
 describe('the page of the presets', () => {
@@ -46,6 +50,31 @@ describe('the page of the presets', () => {
     await refreshSession();
     const other = await openApp();
     expect(other.all('nav a').map((link) => link.textContent.trim())).not.toContain('Presets');
+  });
+
+  it('is asked for again on the next page, until the server has said whether there is one', async () => {
+    server.routes['GET status'] = () => json(problem('OVERLOADED', 'Busy'), 503);
+    const page = await openApp();
+    expect(page.all('nav a').map((link) => link.textContent.trim())).not.toContain('Presets');
+    server.routes['GET status'] = status({ gardarr: true });
+    await page.click('Providers');
+    expect(page.link('Presets').getAttribute('href')).toBe('/presets');
+    const asked = server.to('GET status').length;
+    await page.click('Discover');
+    expect(server.to('GET status')).toHaveLength(asked);
+  });
+
+  it('does not exist without Gardarr', async () => {
+    server.routes['GET status'] = status();
+    const page = await openApp('/presets');
+    expect(document.title).toBe('Not found · trickstarr.');
+    expect(page.router.currentRoute.value.path).toBe('/presets');
+    expect(server.calls.some(({ name }) => name.includes('gardarr'))).toBe(false);
+  });
+
+  it('opens if the server does not say whether there is Gardarr', async () => {
+    server.routes['GET status'] = () => json(problem('OVERLOADED', 'Busy'), 503);
+    expect(rows(await openApp('/presets'))).toHaveLength(2);
   });
 
   it('lists what is chosen for each', async () => {
@@ -97,9 +126,10 @@ describe('a preset', () => {
 
     await page.fill('Name', ' Films 4K ');
     await page.fill('Offered first for', 'movie');
-    await page.fill('Node', ATTIC.id);
     await page.fill('Category', MOVIES.id);
-    await page.click('+ trickstarr');
+    expect(value(page, 'Node')).toBe(ATTIC.id);
+    expect(value(page, 'Tags, separated by commas')).toBe('trickstarr, movie');
+    await page.fill('Tags, separated by commas', 'trickstarr');
     await page.click('Show the tags of Gardarr');
     await page.click('+ 4k');
     await page.fill('Directory, or empty for that of the category', '/downloads/movies/4k');
@@ -116,6 +146,29 @@ describe('a preset', () => {
     ]);
     expect(page.all('dialog')).toHaveLength(0);
     expect(page.text()).toContain('Films 4K was saved.');
+  });
+
+  it('keeps what was chosen before the category', async () => {
+    const page = await openApp('/presets');
+    await page.click('New preset');
+    await page.fill('Node', CELLAR.id);
+    await page.fill('Tags, separated by commas', 'mine');
+    await page.fill('Category', MOVIES.id);
+    expect(value(page, 'Node')).toBe(CELLAR.id);
+    expect(value(page, 'Tags, separated by commas')).toBe('mine');
+  });
+
+  it('gets no node from a category that prefers one that is gone', async () => {
+    server.routes['GET gardarr/options'] = options({
+      nodes: [
+        { ...CELLAR, active: true },
+        { id: 'shed', name: 'shed', active: true },
+      ],
+    });
+    const page = await openApp('/presets');
+    await page.click('New preset');
+    await page.fill('Category', MOVIES.id);
+    expect(value(page, 'Node')).toBe('');
   });
 
   it('shows the tags of Gardarr only when asked, and says why it cannot', async () => {
@@ -159,6 +212,22 @@ describe('a preset', () => {
     server.routes['GET gardarr/presets'] = presets([SHOWS], { revision: 'r2' });
     await page.click('Cancel');
     expect(rows(page)).toEqual([expect.stringContaining('Shows')]);
+  });
+
+  it('is never saved over a change that the form does not show', async () => {
+    const later = pending();
+    const page = await openApp('/presets');
+    server.routes['GET gardarr/presets'] = () => later.promise;
+    page.button('Refresh').click();
+    page.all('ul[aria-label="Presets"] button')[0]?.click();
+    await settle();
+    // Somebody else has renamed it, and the page hears of it while the form is open.
+    later.resolve(json(presets([{ ...FILMS, name: 'Cinema' }], { revision: 'r2' })));
+    await settle();
+    const update = `POST gardarr/presets/${FILMS.id}/update`;
+    server.routes[update] = () => json(problem('PRESETS_CHANGED', 'Changed'), 409);
+    await page.click('Save');
+    expect(server.to(update)[0]?.body).toMatchObject({ revision: 'r1' });
   });
 
   it('can only be looked at if nothing can be written', async () => {
@@ -234,6 +303,21 @@ describe('the file of the presets', () => {
       presets: [FILMS, SHOWS],
     });
     expect(rows(page)).toHaveLength(1);
+  });
+
+  it('replaces only the presets that the operator was asked about', async () => {
+    const later = pending();
+    const page = await openApp('/presets');
+    server.routes['GET gardarr/presets'] = () => later.promise;
+    page.button('Refresh').click();
+    await choose(page, JSON.stringify({ schemaVersion: 1, presets: [SHOWS] }));
+    later.resolve(json(presets([FILMS], { revision: 'r2' })));
+    await settle();
+    expect(page.text()).toContain('This replaces all 2 presets with the 1 of the file.');
+    server.routes['POST gardarr/presets/import'] = () =>
+      json(problem('PRESETS_CHANGED', 'Changed'), 409);
+    await page.click('Replace');
+    expect(server.to('POST gardarr/presets/import')[0]?.body).toMatchObject({ revision: 'r1' });
   });
 
   it.each([

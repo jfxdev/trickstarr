@@ -243,7 +243,8 @@ const toggle = (event: Event): void => {
           "
         >
           <p v-if="outcome.unchecked.length > 0" class="wrap">
-            Could not ask {{ outcome.unchecked.join(' and ') }}.
+            Nobody can say whether {{ outcome.unchecked.join(' and ') }} has it or is about to get
+            it.
           </p>
           Nothing was sent yet. A second copy on {{ node?.name }} downloads and takes space again.
         </NoticeBox>
@@ -251,8 +252,9 @@ const toggle = (event: Event): void => {
           Gardarr did not confirm the torrent, which can still appear on {{ node?.name }}. Sending
           it again is possible in {{ formatDuration(outcome.retryAfterMs) }}.
         </NoticeBox>
-        <NoticeBox v-else tone="warn" title="It did not arrive">
-          {{ node?.name }} does not have the torrent. You can send it again.
+        <NoticeBox v-else tone="warn" title="It has probably not arrived">
+          {{ node?.name }} did not show the torrent. You can send it again; the server looks for it
+          first.
         </NoticeBox>
       </template>
       <ErrorNotice v-if="error" :error="error" :title="gardarrErrorTitle(error.code)" />

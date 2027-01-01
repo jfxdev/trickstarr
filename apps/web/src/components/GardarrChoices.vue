@@ -21,6 +21,18 @@ const id = useId();
 const set = (more: Partial<Choices>): void => {
   choices.value = { ...choices.value, ...more };
 };
+/** Fills in what the category suggests, where nothing was chosen yet. */
+function choose(field: 'nodeId' | 'categoryId', value: string): void {
+  const chosen = field === 'categoryId' && options?.categories.find(({ id }) => id === value);
+  const { nodeId, tags } = choices.value;
+  const preferred = chosen ? chosen.preferredNodeId : null;
+  const isKnown = options?.nodes.some(({ id }) => id === preferred) === true;
+  set({
+    ...(nodeId === '' && preferred !== null && isKnown ? { nodeId: preferred } : {}),
+    ...(tags.trim() === '' && chosen ? { tags: textOf(chosen.defaultTags) } : {}),
+    [field]: value,
+  });
+}
 const selects = computed(
   () =>
     [
@@ -71,7 +83,7 @@ async function showTags(): Promise<void> {
         :value="choices[field]"
         :aria-invalid="issues[field] !== undefined"
         :aria-describedby="issues[field] ? `${id}-${field}-issue` : undefined"
-        @change="set({ [field]: ($event.target as HTMLSelectElement).value })"
+        @change="choose(field, ($event.target as HTMLSelectElement).value)"
       >
         <option value="" disabled>Choose one</option>
         <option v-for="item in items" :key="item.id" :value="item.id">

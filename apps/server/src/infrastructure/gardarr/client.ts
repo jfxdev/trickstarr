@@ -1,6 +1,6 @@
 import { isProviderError, type Clock, type Logger, type ScraperResponse } from '@trickstarr/sdk';
 import type { Addition, Gardarr } from '../../application/gardarr/ports.js';
-import { requireMagnet } from '../../application/gardarr/magnet.js';
+import { namesOf, requireMagnet } from '../../application/gardarr/magnet.js';
 import {
   GardarrError,
   isInfoHash,
@@ -159,7 +159,7 @@ export function createGardarrClient(options: GardarrClientOptions): Gardarr {
 
     async add(nodeId, { magnet, infoHash, category, tags, directory }): Promise<Addition> {
       // Right before the request, and for every caller. Nothing that is refused here is ever sent.
-      const { uri } = requireMagnet(magnet, infoHash);
+      const { uri, infoHashes } = requireMagnet(magnet, infoHash);
       assertNode(nodeId);
       const fields = problemsOfChoices({ tags, directory });
       if (fields.length > 0) {
@@ -196,7 +196,10 @@ export function createGardarrClient(options: GardarrClientOptions): Gardarr {
       const { status } = response;
       if (status === 200) {
         const added = parseTorrent(answerOf(response));
-        if (added === undefined) return { status: 'unknown' };
+        // An answer about another torrent says nothing about this one, which may have been added all the same.
+        if (added === undefined || !namesOf(infoHashes).includes(added.hash)) {
+          return { status: 'unknown' };
+        }
         return {
           status: added.wasCreated ? 'added' : 'known',
           torrent: { category: added.category, tags: added.tags },

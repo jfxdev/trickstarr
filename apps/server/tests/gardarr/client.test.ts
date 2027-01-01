@@ -278,6 +278,13 @@ describe('adding a torrent', () => {
     await expect(connect().client.add(NODE.id, torrent())).resolves.toEqual({ status: 'unknown' });
   });
 
+  it('does not know the result if the answer is about another torrent', async () => {
+    network.routes.set(`${GARDARR}/v1/worker/${NODE.id}/task`, (_request, response) => {
+      response.writeHead(200).end(JSON.stringify({ hash: hash('another'), was_created: true }));
+    });
+    await expect(connect().client.add(NODE.id, torrent())).resolves.toEqual({ status: 'unknown' });
+  });
+
   it('knows that nothing was added after a refusal', async () => {
     gardarr.mode = 'rejected';
     await expect(connect().client.add(NODE.id, torrent())).rejects.toThrow(

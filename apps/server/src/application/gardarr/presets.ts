@@ -34,11 +34,16 @@ export interface GardarrPresetsOptions {
 const byName = (one: GardarrPreset, other: GardarrPreset): number =>
   nameKey(one.name) < nameKey(other.name) ? -1 : 1;
 
-/** A name to show, whatever Gardarr calls it. The ID is what counts. */
+/**
+ * A name to show, whatever Gardarr calls it. The ID is what counts. Sanitized twice, because letters can combine once a
+ * character between them is gone, and the file has to pass the same check when it is read.
+ */
 const referenceTo = ({ id, name }: NamedReference): NamedReference => ({
   id,
   name:
-    sanitizeText(name).replace(/\s+/g, ' ').slice(0, PRESET_LIMITS.referenceLength).trim() || id,
+    sanitizeText(sanitizeText(name).replace(/\s+/g, ' '))
+      .slice(0, PRESET_LIMITS.referenceLength)
+      .trim() || id,
 });
 
 export function createGardarrPresets(options: GardarrPresetsOptions): GardarrPresets {

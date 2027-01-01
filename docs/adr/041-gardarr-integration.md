@@ -79,8 +79,9 @@ category, tags and a directory. Choosing one fills the form, and everything can 
 **They are kept in `gardarr-presets.json`** in the data directory, in every plugin mode, beside the plugin store and apart from it. It has a
 `schemaVersion`, at most 50 presets and 256 kB, and no secret.
 
-- **One lock for the directory.** The server takes that of ADR 016 before the plugin store does, and shares it. Without it, as on
-  macOS or if another server holds it, the presets can be used and not changed, and the server still starts.
+- **One lock for the directory.** The server takes that of ADR 016 before the plugin store does, and shares it. In manual and in safe mode it also starts
+  without the lock, as on macOS or if another server holds it: the presets can then be used and not changed. In managed and declarative mode the plugin
+  store needs the lock, and the server ends as before, with `STORE_BUSY` or `STORE_UNSUPPORTED`.
 - A change is written beside the file and takes its place in one step. The state before stays as `gardarr-presets.previous.json`.
 - Each change names the revision that it is based on. A page that is out of date gets `PRESETS_CHANGED` and overwrites nothing.
 - **A file that cannot be read is never replaced by itself.** The page offers the earlier copy or an empty list, and the damaged file is
@@ -91,18 +92,19 @@ category, tags and a directory. Choosing one fills the form, and everything can 
 
 **A request to add is never repeated.** Before it, the server asks the chosen node, and then all others:
 
-| Finding                                                            | Result                                                                                 |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| The chosen node has it                                             | `already-there`. Nothing is sent or changed                                            |
-| Another node has it, or could not be asked                         | `needs-confirmation`, with the names of the nodes. The operator may want a second copy |
-| Gardarr confirms                                                   | `sent`, and what it did not apply: missing tags, another category                      |
-| A timeout, a lost connection, a `503`, a `200` that makes no sense | Asked three times within a few seconds. If it is there, `sent`, otherwise `uncertain`  |
-| A refusal: another `4xx`                                           | An error, and nothing was added                                                        |
+| Finding                                                                              | Result                                                                                 |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| The chosen node has it                                                               | `already-there`. Nothing is sent or changed                                            |
+| Another node has it, could not be asked, or may still get it from an earlier attempt | `needs-confirmation`, with the names of the nodes. The operator may want a second copy |
+| Gardarr confirms                                                                     | `sent`, and what it did not apply: missing tags, another category                      |
+| A timeout, a lost connection, a `503`, a `200` that makes no sense                   | Asked three times within a few seconds. If it is there, `sent`, otherwise `uncertain`  |
+| A refusal: another `4xx`                                                             | An error, and nothing was added                                                        |
 
 - **`uncertain` is a state of its own,** and never shown as a failure, because sending again could be the wrong reaction. For a minute, as long as Gardarr may still be
   at work, another attempt for this torrent and node is refused as `GARDARR_SEND_PENDING`. The page offers to check again instead.
 - One torrent is sent at a time, and four may wait. Equal requests at the same time share one result.
-- A page that is closed does not interrupt what has begun. A restart forgets what was uncertain, and the first look at the node covers that.
+- A page that is closed does not interrupt what has begun. **A restart forgets what was uncertain.** The first
+  look at the node finds what has arrived by then, and cannot rule out that Gardarr is still adding it.
 - **After a refused token the client pauses** for five minutes, and after a `429` for at least 15, so that Trickstarr does not lock its own address out.
 
 ### Network and access
@@ -146,7 +148,8 @@ torrents. To take the token out of reach of all plugins, remove the section, or 
 
 ## Consequences
 
-- With the section, the server holds the lock of the data directory in manual mode, too. A second server with the same volume runs, and its presets are read-only.
+- With the section, the server holds the lock of the data directory in manual mode, too. A second server with the same volume runs there with read-only
+  presets. In managed and declarative mode it does not start, as before.
 - In declarative mode, plugins come from the file and presets from the page. They have different owners, and neither changes the other.
 - Safe mode shows and changes presets. It cannot send, because no plugin can resolve a release.
 - A certificate has to be one that Node.js trusts. `caFile` can be added if somebody needs it.
